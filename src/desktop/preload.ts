@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { CH_ASSISTANT, CH_EVENT, CH_IPC, CH_LOCAL } from './bridge/channels.js';
+import { CH_ASSISTANT, CH_EVENT, CH_IPC, CH_LOCAL, CH_MEDIA } from './bridge/channels.js';
 import type { AssistantAttachment, AssistantSettings } from './assistant/types.js';
 
 contextBridge.exposeInMainWorld('studio', {
@@ -55,6 +55,14 @@ contextBridge.exposeInMainWorld('studio', {
     preset?: string;
     region?: { x: number; y: number; w: number; h: number };
   }) => ipcRenderer.invoke(CH_IPC.videoOps, req),
+  // 本地媒体处理：画面裁切 / 片段截图 / 音频变速 / 音频切分 / 智能切分
+  mediaCrop: (req: { id: string; file: string; ratio: string }) => ipcRenderer.invoke(CH_MEDIA.crop, req),
+  mediaFrame: (req: { id: string; file: string; at: number }) => ipcRenderer.invoke(CH_MEDIA.frame, req),
+  audioSpeed: (req: { id: string; file: string; factor: number }) => ipcRenderer.invoke(CH_MEDIA.audioSpeed, req),
+  audioTrim: (req: { id: string; file: string; start: number; end: number }) =>
+    ipcRenderer.invoke(CH_MEDIA.audioTrim, req),
+  audioSmartSplit: (req: { id: string; file: string; noise?: number; minSilence?: number }) =>
+    ipcRenderer.invoke(CH_MEDIA.audioSplit, req),
   canvasSnapshotSave: (id: string, name: string) => ipcRenderer.invoke(CH_IPC.canvasSnapshotSave, { id, name }),
   canvasSnapshotList: (id: string) => ipcRenderer.invoke(CH_IPC.canvasSnapshotList, { id }),
   canvasSnapshotRestore: (id: string, file: string) => ipcRenderer.invoke(CH_IPC.canvasSnapshotRestore, { id, file }),
@@ -89,6 +97,19 @@ contextBridge.exposeInMainWorld('studio', {
     ipcRenderer.on(CH_IPC.videoProgress, fn as never);
     return () => ipcRenderer.removeListener(CH_IPC.videoProgress, fn as never);
   },
+  // 云端视频能力统一入口：op = vprompt（抽帧反推）/ dub（多语种翻配）/ mocap（动作捕捉）
+  videoAi: (req: {
+    op: 'vprompt' | 'dub' | 'mocap';
+    id: string;
+    file?: string;
+    frames?: number;
+    lang?: string;
+    driver?: string;
+    subject?: string;
+    subjectKind?: 'image' | 'video';
+    provider?: 'ark' | 'kling' | 'happywan';
+    model?: string;
+  }) => ipcRenderer.invoke(CH_IPC.videoAi, req),
   videoCancel: (id: string) => ipcRenderer.invoke(CH_IPC.videoCancel, { id }),
   mediaSaveAs: (req: { file: string; name?: string }) => ipcRenderer.invoke(CH_IPC.mediaSaveAs, req),
   canvasSnapshot: (id: string, rect: { x: number; y: number; width: number; height: number }) =>
@@ -133,11 +154,13 @@ contextBridge.exposeInMainWorld('studio', {
     file: string;
     prompt: string;
     mask?: string;
+    maskPath?: string;
     size?: string;
     model?: string;
     negative?: string;
     seed?: number;
   }) => ipcRenderer.invoke(CH_IPC.imageEdit, req),
+  describeImage: (req: { id: string; file: string }) => ipcRenderer.invoke(CH_IPC.imageDescribe, req),
   imageOps: (req: {
     id: string;
     action: 'erase' | 'cutout' | 'outpaint' | 'whitemodel' | 'panorama';

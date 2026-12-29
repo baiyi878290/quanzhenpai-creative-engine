@@ -1273,6 +1273,77 @@
   .cv-allf-item{text-align:left;font-size: var(--fs-sm);color:var(--sub);padding: var(--space-4) var(--space-5);border:1px solid var(--border);border-radius:var(--cv-radius-md);background:transparent;cursor:pointer;transition:background var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease)}
   .cv-allf-item:hover:not([aria-disabled="true"]){background:var(--state-hover);color:var(--text)}
   .cv-allf-item[aria-disabled="true"]{opacity:.4;color:var(--muted);cursor:not-allowed}
+  /* 切换视图：左下角菜单 + 故事板卡片流 */
+  .cv-view-menu{left:0;right:auto;top:auto;bottom:36px;min-width:136px}
+  .cv-view-menu button.on{color:var(--amber)}
+  .cv-sb{position:absolute;inset:0;z-index:var(--z-modal);background:var(--cv-bg);display:none;flex-direction:column}
+  .cv-sb.show{display:flex}
+  .cv-sb-head{display:flex;align-items:center;gap: var(--space-4);height:46px;padding:0 14px;border-bottom:1px solid var(--cv-border);background:var(--cv-panel-veil)}
+  .cv-sb-back{font-size: var(--fs-sm);color:var(--cv-text-dim);padding: var(--space-2) var(--space-4);border:1px solid var(--cv-border);border-radius:6px}
+  .cv-sb-back:hover{background:var(--ctl-hover);color:var(--text)}
+  .cv-sb-title{font-size: var(--fs-base);color:var(--text)}
+  .cv-sb-esc{margin-left:auto;font-size: var(--fs-xs);color:var(--muted)}
+  .cv-sb-note{font-size: var(--fs-xs);color:var(--muted)}
+  .cv-sb-body{flex:1;overflow:auto;padding: var(--space-6)}
+  .cv-sb-group + .cv-sb-group{margin-top: var(--space-6)}
+  .cv-sb-group-title{font-size: var(--fs-xs);color:var(--muted);letter-spacing:.4px;margin-bottom: var(--space-3)}
+  .cv-sb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(228px,1fr));gap: var(--space-4)}
+  .cv-sb-card{border:1px solid var(--border);border-radius:var(--cv-radius-md);background:var(--cv-panel-veil);display:flex;flex-direction:column;overflow:hidden}
+  .cv-sb-thumb{position:relative;aspect-ratio:16/9;background:var(--card-hi);display:flex;align-items:center;justify-content:center;color:var(--muted);font-size: var(--fs-sm)}
+  .cv-sb-thumb img,.cv-sb-thumb video{width:100%;height:100%;object-fit:cover;display:block}
+  .cv-sb-thumb .idx{position:absolute;left:8px;top:8px;padding:0 7px;border-radius:999px;background:rgba(0,0,0,.62);color:#fff;font-size: var(--fs-xs)}
+  .cv-sb-card-body{padding: var(--space-4);display:flex;flex-direction:column;gap:5px;flex:1}
+  .cv-sb-card-title{font-size: var(--fs-sm);color:var(--text)}
+  .cv-sb-card-text{font-size: var(--fs-xs);color:var(--muted);line-height:1.55;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  .cv-sb-card-body .btn{margin-top:auto;align-self:flex-start;font-size: var(--fs-xs)}
+  .cv-sb-empty{padding:64px 0;text-align:center;color:var(--muted);font-size: var(--fs-sm)}
+  /* 素材广场：8 个分类 tab + 本地素材卡片 */
+  #cvAssetSquarePanel{background:var(--panel);border-color:var(--border)}
+  .cv-sq-tabs{display:flex;flex-wrap:wrap;gap:2px;border-bottom:1px solid var(--border);padding-bottom:6px;margin-bottom:10px}
+  .cv-sq-tab{font-size: var(--fs-sm);color:var(--sub);padding: var(--space-2) var(--space-4);border-radius:6px}
+  .cv-sq-tab:hover{background:var(--state-hover);color:var(--text)}
+  .cv-sq-tab.on{color:var(--amber);background:var(--state-hover)}
+  .cv-sq-toolbar{display:flex;align-items:center;gap: var(--space-4);margin-bottom: var(--space-4)}
+  .cv-sq-hint{font-size: var(--fs-xs);color:var(--muted)}
+  .cv-sq-toolbar .btn{margin-left:auto;flex:none}
+  .cv-sq-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap: var(--space-3)}
+  .cv-sq-card{display:flex;flex-direction:column;border:1px solid var(--border);border-radius:var(--cv-radius-md);background:var(--card-hi);overflow:hidden;cursor:pointer;text-align:left}
+  .cv-sq-card:hover{border-color:var(--cv-border-strong)}
+  .cv-sq-thumb{aspect-ratio:4/3;background:var(--panel);display:flex;align-items:center;justify-content:center;overflow:hidden;color:var(--muted);font-size: var(--fs-xs)}
+  .cv-sq-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+  .cv-sq-swatch{display:flex;width:100%;height:100%}
+  .cv-sq-swatch i{flex:1}
+  .cv-sq-card-name{padding:6px 8px;font-size: var(--fs-xs);color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .cv-sq-card:hover .cv-sq-card-name{color:var(--text)}
+  .cv-sq-empty{grid-column:1/-1;padding:36px 0;text-align:center;color:var(--muted);font-size: var(--fs-sm)}
+  /* 发布与分享：分享 / 发布两 tab */
+  #cvPublishPanel{background:var(--panel);border-color:var(--border)}
+  .cv-share-tabs{display:flex;gap:2px;border-bottom:1px solid var(--border);margin-bottom:10px}
+  .cv-share-tabs .cv-sq-tab{font-size: var(--fs-base)}
+  .cv-share-radio{display:flex;align-items:center;gap:8px;padding:5px 0;font-size: var(--fs-sm);color:var(--sub);cursor:pointer}
+  .cv-share-member{display:flex;align-items:center;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--border);font-size: var(--fs-sm);color:var(--sub)}
+  .cv-share-owner{width:22px;height:22px;border-radius:50%;background:var(--card-hi);display:flex;align-items:center;justify-content:center;font-size: var(--fs-xs);color:var(--muted)}
+  .cv-share-offline{margin-top:6px;padding:9px 10px;border:1px solid var(--border);border-radius:8px;font-size: var(--fs-xs);color:var(--muted);line-height:1.65}
+  /* 图片标注编辑器：整屏浮层，滚轮缩放 / 空格、中键或 Alt 拖拽平移 */
+  #cvAnnotate{position:absolute;inset:0;z-index: var(--z-modal);background:rgba(9,9,9,.97);display:none;flex-direction:column}
+  #cvAnnotate.show{display:flex}
+  .cv-annot-head{display:flex;align-items:center;gap: var(--space-3);flex-wrap:wrap;padding: var(--space-3) var(--space-5);border-bottom:1px solid var(--cv-border);background: var(--cv-panel-veil);font-size: var(--cv-font-sm);color: var(--cv-text)}
+  .cv-annot-name{font-size: var(--cv-font-xs);color: var(--cv-text-dim);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .cv-annot-group{display:flex;align-items:center;gap:3px;padding-left: var(--space-4);border-left:1px solid var(--cv-border)}
+  .cv-annot-btn{font-size: var(--cv-font-xs);color: var(--cv-text-dim);padding:3px 9px;border:1px solid var(--cv-border);border-radius: var(--cv-radius-sm);background:transparent;cursor:pointer}
+  .cv-annot-btn:hover{background: var(--ctl-hover);color: var(--cv-text)}
+  .cv-annot-btn.on{border-color: var(--cv-accent);color: var(--cv-accent-ink);background: var(--cv-accent-soft)}
+  .cv-annot-swatch{width:20px;height:20px;border-radius:50%;border:2px solid transparent;box-shadow:0 0 0 1px var(--cv-border-strong);cursor:pointer}
+  .cv-annot-swatch.on{border-color: var(--cv-text)}
+  /* 掩膜模式：隐藏标注工具与配色，保留粗细档位当笔宽 */
+  #cvAnnotate.mask-mode #cvAnnotTools,#cvAnnotate.mask-mode #cvAnnotColors{display:none}
+  .cv-annot-tip{margin-left:auto;font-size: var(--cv-font-xs);color:var(--muted)}
+  .cv-annot-stage{position:relative;flex:1;overflow:hidden;cursor:crosshair;background: var(--cv-bg)}
+  .cv-annot-stage.panning{cursor:grabbing}
+  #cvAnnotCanvas{position:absolute;left:0;top:0;display:block}
+  .cv-annot-text{position:absolute;z-index:3;display:none;align-items:center;gap:6px;padding:6px;border:1px solid var(--cv-border-strong);border-radius: var(--cv-radius-md);background: var(--cv-panel);box-shadow: var(--cv-shadow-panel)}
+  .cv-annot-text.show{display:flex}
+  .cv-annot-text input{width:200px;padding:4px 7px;border:1px solid var(--border);border-radius:6px;background: var(--gray-900);color: var(--text);font-size: var(--cv-font-sm);outline:none}
   .exp-row{display:flex;align-items:center;gap: var(--space-4);padding:5px 0;border-bottom:1px solid var(--gray-750);font-size: var(--fs-base)}
   .exp-row .idx{width:20px;color:var(--gray-400)}
   .exp-row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -2388,9 +2459,11 @@
             <button class="cv-tb-btn" id="cvVersion" title="保存、恢复和删除画布版本">版本</button>
             <button class="cv-tb-btn" id="cvSettings" title="画布设置">⚙</button>
             <button class="cv-tb-btn" id="cvShortcutBtn" title="快捷键">?</button>
+            <button class="cv-tb-btn" id="cvNodesBtn" title="节点列表：查看与定位画布上的全部节点">节点列表</button>
             <button class="cv-tb-btn" id="cvTbSearch">搜索</button>
             <button class="cv-tb-btn" id="cvTbHistory">生成历史</button>
-            <button class="cv-tb-btn" id="cvTbShare">分享</button>
+            <button class="cv-tb-btn" id="cvAssetSquare" title="素材广场：从本地预设与提示词模板取用">素材广场</button>
+            <button class="cv-tb-btn" id="cvPublish" title="发布与分享：访问控制、分享摘要与项目目录" aria-label="发布与分享" data-permission-trigger>发布与分享</button>
             <button class="cv-tb-btn" id="cvAllFunc" title="全部功能：视频 / 图片 / 音频 / 小工具能力入口">全部功能</button>
             <button class="cv-tb-btn" id="cvTbMore">更多</button>
           </div>
@@ -2424,7 +2497,7 @@
           <button data-more="redo">重做</button>
         </div>
 
-        <!-- 底部左下：选择 / 小地图 / 显示连线 / 缩放 -->
+        <!-- 底部左下：选择 / 小地图 / 显示连线 / 缩放 / 切换视图 -->
         <div class="cv-bottomleft">
           <button class="cv-bl" id="cvToolSelect" title="选择工具">▣</button>
           <button class="cv-bl" id="cvToolHand" title="移动画布">✥</button>
@@ -2433,6 +2506,11 @@
           <div class="cv-zoomctl">
             <button class="cv-bl" id="cvFit" title="适配画布">⤢</button>
             <button class="cv-zoomval" id="cvZoomBtn" title="缩放比例">100%</button>
+          </div>
+          <button class="cv-bl" id="cvViewBtn" title="切换视图" aria-label="切换视图" aria-haspopup="menu" aria-expanded="false">▥</button>
+          <div class="cv-pop cv-view-menu" id="cvViewMenu" role="menu" aria-label="切换视图">
+            <button type="button" role="menuitemradio" aria-checked="true" data-view="canvas" class="on">节点画布</button>
+            <button type="button" role="menuitemradio" aria-checked="false" data-view="storyboard">故事板</button>
           </div>
         </div>
 
@@ -2480,6 +2558,17 @@
             <label class="cv-pop-ck"><input type="checkbox" id="cvSnap" /> 吸附对齐</label>
             <label class="cv-pop-ck"><input type="checkbox" id="cvMiniCk" /> 小地图</label>
           </div>
+        </div>
+
+        <!-- 故事板：按分镜组渲染的卡片流（非对话式分镜板） -->
+        <div class="cv-sb" id="cvStoryboardView" aria-hidden="true">
+          <div class="cv-sb-head">
+            <button class="cv-sb-back" id="cvSbBack" type="button">返回节点画布</button>
+            <span class="cv-sb-title">故事板</span>
+            <span class="cv-sb-note">按分镜组顺序排列，卡片流</span>
+            <span class="cv-sb-esc">按 ESC 退出</span>
+          </div>
+          <div class="cv-sb-body" id="cvSbBody"></div>
         </div>
 
         <!-- 图层面板：按 z 从高到低列出全部节点 -->
@@ -2773,6 +2862,60 @@
           </div>
         </div>
 
+        <div class="cv-panel" id="cvCloudPanel" style="width:468px">
+          <div class="cp-head">云端图片
+            <b id="cvCloudTitle" style="font-weight:500"></b>
+            <span style="color:var(--gray-400);font-size:11px" id="cvCloudTarget"></span>
+            <button class="btn" id="cvCloudClose" style="margin-left:auto;padding:2px 8px;font-size:11px">收起</button>
+          </div>
+          <div class="cp-body">
+            <div id="cvCloudParams"></div>
+            <div id="cvCloudMaskRow" style="margin-top:12px;display:none">
+              <div class="sect-t">掩膜（涂抹要处理 / 重绘的范围）</div>
+              <div style="display:flex;gap:6px;align-items:center;margin-top:5px">
+                <input class="mini-input" id="cvCloudMaskName" placeholder="未涂抹" readonly style="flex:1" />
+                <button class="btn" id="cvCloudMaskPaint">涂抹掩膜</button>
+                <button class="btn" id="cvCloudMaskClear">清除</button>
+              </div>
+              <label style="display:flex;align-items:center;gap:6px;margin-top:7px;font-size:11.5px;color:var(--muted)">
+                <input type="checkbox" id="cvCloudMaskSkip" style="width:13px;height:13px" />
+                不涂抹，交给后端按提示词处理
+              </label>
+            </div>
+            <div id="cvCloudHint" style="font-size:10.5px;color:var(--muted);margin-top:8px;line-height:1.6"></div>
+            <div style="display:flex;gap:6px;margin-top:10px;align-items:center">
+              <button class="btn primary" id="cvCloudRun" style="margin-left:auto">执行</button>
+            </div>
+            <div class="cv-status" id="cvCloudStatus"></div>
+          </div>
+        </div>
+
+        <div class="cv-panel" id="cvCloudVideoPanel" style="width:468px">
+          <div class="cp-head">云端视频
+            <b id="cvCloudVideoTitle" style="font-weight:500"></b>
+            <span style="color:var(--gray-400);font-size:11px" id="cvCloudVideoTarget"></span>
+            <button class="btn" id="cvCloudVideoClose" style="margin-left:auto;padding:2px 8px;font-size:11px">收起</button>
+          </div>
+          <div class="cp-body">
+            <div id="cvCloudVideoParams"></div>
+            <div id="cvCloudVideoNodes" style="display:none;margin-top:10px">
+              <div style="display:flex;gap:6px;align-items:center">
+                <span style="font-size:11.5px;color:var(--muted);flex:none;width:64px">驱动视频</span>
+                <select class="mini-input" id="cvCloudVideoDriver" style="flex:1"></select>
+              </div>
+              <div style="display:flex;gap:6px;align-items:center;margin-top:6px">
+                <span style="font-size:11.5px;color:var(--muted);flex:none;width:64px">目标素材</span>
+                <select class="mini-input" id="cvCloudVideoSubject" style="flex:1"></select>
+              </div>
+            </div>
+            <div id="cvCloudVideoHint" style="font-size:10.5px;color:var(--muted);margin-top:8px;line-height:1.6"></div>
+            <div style="display:flex;gap:6px;margin-top:10px;align-items:center">
+              <button class="btn primary" id="cvCloudVideoRun" style="margin-left:auto">执行</button>
+            </div>
+            <div class="cv-status" id="cvCloudVideoStatus"></div>
+          </div>
+        </div>
+
         <div class="cv-panel" id="cvComfyPanel" style="width:540px">
           <div class="cp-head">本地工作流（ComfyUI）
             <span style="color:var(--gray-400);font-size:11px" id="comfyWfInfo"></span>
@@ -2850,6 +2993,52 @@
             <button class="btn" id="cvAllfClose" style="margin-left:auto;padding:2px 8px;font-size:11px">收起</button>
           </div>
           <div class="cp-body" id="cvAllfBody"></div>
+        </div>
+
+        <!-- 素材广场：数据来自本机预设库与提示词模板，不联网 -->
+        <div class="cv-panel" id="cvAssetSquarePanel" style="width:680px">
+          <div class="cp-head">素材广场
+            <span class="cv-sq-hint">本地预设与提示词模板</span>
+            <button class="btn" id="cvAssetSquareClose" style="margin-left:auto;padding:2px 8px;font-size:11px">收起</button>
+          </div>
+          <div class="cp-body">
+            <div class="cv-sq-tabs" id="cvAssetSquareTabs" role="tablist" aria-label="素材分类"></div>
+            <div class="cv-sq-toolbar">
+              <span class="cv-sq-hint" id="cvAssetSquareHint"></span>
+              <button class="btn" id="cvAssetSquareCreateRole" type="button">创建角色</button>
+            </div>
+            <div class="cv-sq-grid" id="cvAssetSquareGrid"></div>
+          </div>
+        </div>
+
+        <!-- 发布与分享：离线诚实版，不伪造发布成功 -->
+        <div class="cv-panel" id="cvPublishPanel" style="width:520px">
+          <div class="cp-head">发布与分享
+            <button class="btn" id="cvPublishClose" style="margin-left:auto;padding:2px 8px;font-size:11px">收起</button>
+          </div>
+          <div class="cp-body">
+            <div class="cv-share-tabs" id="cvPublishTabs" role="tablist" aria-label="发布与分享">
+              <button type="button" role="tab" aria-selected="true" class="cv-sq-tab on" data-pane="share">分享</button>
+              <button type="button" role="tab" aria-selected="false" class="cv-sq-tab" data-pane="publish">发布</button>
+            </div>
+            <div id="cvPublishSharePane">
+              <div style="font-size:var(--fs-sm);color:var(--sub);margin-bottom:2px">谁可以访问</div>
+              <label class="cv-share-radio"><input type="radio" name="cvShareAccess" value="private" /> 仅自己可见</label>
+              <label class="cv-share-radio"><input type="radio" name="cvShareAccess" value="collaborators" /> 协作者</label>
+              <div class="cv-share-member"><span class="cv-share-owner">本</span>所有者：本机用户</div>
+              <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+                <button class="btn primary" id="cvShareCopy" type="button">复制分享摘要</button>
+                <button class="btn" id="cvShareOpenDir" type="button">打开项目目录</button>
+              </div>
+              <div class="cv-status" id="cvShareStatus"></div>
+            </div>
+            <div id="cvPublishPane" style="display:none">
+              <div class="cv-share-offline">发布需要连接云端服务，当前为离线模式。项目与素材只保存在本机，没有可用的发布上线、分享链接或协作权限。</div>
+              <div style="display:flex;justify-content:flex-end;margin-top:10px">
+                <button class="btn" id="cvPublishRun" type="button" disabled title="离线模式不可发布">发布</button>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="cv-panel" id="cvTransformPanel" style="width:460px">
@@ -2958,6 +3147,7 @@
             <button class="btn" id="cvVideoClose" style="margin-left:auto;padding:2px 8px;font-size:11px">收起</button>
           </div>
           <div class="cp-body">
+            <div id="vdVideoGroup">
             <div class="cv-set-row"><span>裁剪（秒）</span>
               <span style="display:flex;align-items:center;gap:6px">
                 <input class="mini-input" id="vdStart" type="number" min="0" step="0.1" value="0" aria-label="裁剪开始秒" style="width:100px" />
@@ -3025,6 +3215,70 @@
               <div style="font-size:10.5px;color:var(--muted)">与另一段视频生成 1 秒淡入淡出转场，输出 1280×720@30。</div>
               <div style="display:flex;justify-content:flex-end;margin-top:6px">
                 <button class="btn" id="vdRunTransition">转场并生成新节点</button>
+              </div>
+            </div>
+
+            <div style="border-top:1px solid var(--border);margin-top:4px;padding-top:6px">
+              <div class="cv-set-row"><span>画面裁切比例</span>
+                <select id="vdCropRatio" style="width:160px">
+                  <option value="9:16">9:16 竖屏</option>
+                  <option value="1:1">1:1 方形</option>
+                  <option value="16:9">16:9 横屏</option>
+                  <option value="4:5">4:5 竖版</option>
+                </select>
+              </div>
+              <div style="font-size:10.5px;color:var(--muted)">按所选比例从画面中心裁切，音轨原样保留。</div>
+              <div style="display:flex;justify-content:flex-end;margin:6px 0 8px">
+                <button class="btn" id="vdRunCrop">裁切并生成新节点</button>
+              </div>
+            </div>
+
+            <div class="cv-set-row" style="border-top:1px solid var(--border);padding-top:10px"><span>片段截图（秒）</span>
+              <input class="mini-input" id="vdShotTime" type="number" min="0" step="0.1" value="0" aria-label="截图时间点秒" style="width:100px" />
+            </div>
+            <div style="font-size:10.5px;color:var(--muted)">按该时间点取一帧 PNG，生成为图片节点。</div>
+            <div style="display:flex;justify-content:flex-end;margin:6px 0 8px">
+              <button class="btn" id="vdRunShot">截图并生成图片节点</button>
+            </div>
+            </div>
+
+            <div id="vdAudioGroup" style="display:none">
+              <div class="cv-set-row"><span>音频倍速</span>
+                <select id="vdAudioFactor" style="width:160px">
+                  <option value="0.5">0.5×</option>
+                  <option value="0.75">0.75×</option>
+                  <option value="1.25">1.25×</option>
+                  <option value="1.5">1.5×</option>
+                  <option value="2" selected>2.0×</option>
+                </select>
+              </div>
+              <div style="font-size:10.5px;color:var(--muted)">用 atempo 变速，音高不变；输出新 MP3 音频节点。</div>
+              <div style="display:flex;justify-content:flex-end;margin:6px 0 8px">
+                <button class="btn" id="vdRunAudioSpeed">变速并生成音频节点</button>
+              </div>
+
+              <div class="cv-set-row" style="border-top:1px solid var(--border);padding-top:10px"><span>自定义切分（秒）</span>
+                <span style="display:flex;align-items:center;gap:6px">
+                  <input class="mini-input" id="vdSplitStart" type="number" min="0" step="0.1" value="0" aria-label="切分开始秒" style="width:100px" />
+                  <span>至</span>
+                  <input class="mini-input" id="vdSplitEnd" type="number" min="0" step="0.1" placeholder="结束秒" aria-label="切分结束秒" style="width:100px" />
+                </span>
+              </div>
+              <div style="display:flex;justify-content:flex-end;margin:6px 0 8px">
+                <button class="btn" id="vdRunSplit">切分并生成音频节点</button>
+              </div>
+
+              <div class="cv-set-row" style="border-top:1px solid var(--border);padding-top:10px"><span>智能切分（静音检测）</span>
+                <span style="display:flex;align-items:center;gap:6px">
+                  <input class="mini-input" id="vdSilenceDb" type="number" step="1" value="-30" aria-label="静音阈值 dB" style="width:82px" />
+                  <span>dB</span>
+                  <input class="mini-input" id="vdSilenceMin" type="number" min="0.1" max="5" step="0.1" value="0.4" aria-label="最短静音秒" style="width:82px" />
+                  <span>秒</span>
+                </span>
+              </div>
+              <div style="font-size:10.5px;color:var(--muted)">silencedetect 探测静音段，在每段静音中点切开，逐段生成音频节点（最多 10 段）。</div>
+              <div style="display:flex;justify-content:flex-end;margin:6px 0 8px">
+                <button class="btn" id="vdRunSmart">智能切分并生成音频节点</button>
               </div>
             </div>
             <div class="cv-status" id="vdStatus" style="white-space:pre-wrap"></div>
@@ -3096,6 +3350,77 @@
             </div>
             <div id="verList" style="margin-top:10px;max-height:280px;overflow:auto"></div>
             <div class="cv-status" id="verStatus"></div>
+          </div>
+        </div>
+
+        <!-- 宫格切分：本地 canvas 等分图片，每格落成新节点，原图保留 -->
+        <div class="cv-panel" id="cvGridPanel" style="width:420px">
+          <div class="cp-head">宫格切分
+            <span style="color:var(--muted);font-size:11px" id="gsTarget"></span>
+            <button class="btn" id="cvGridClose" style="margin-left:auto;padding:2px 8px;font-size:11px">收起</button>
+          </div>
+          <div class="cp-body">
+            <div class="cv-set-row"><span>切分档位</span>
+              <select id="gsGrid">
+                <option value="2">2×2（4 张）</option>
+                <option value="3" selected>3×3（9 张）</option>
+                <option value="4">4×4（16 张）</option>
+              </select>
+            </div>
+            <div style="font-size:10.5px;color:var(--muted);margin-top:6px">按原图像素等分，每格独立落成新图片节点，原图不变。</div>
+            <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
+              <button class="btn primary" id="gsApply">切分并生成节点</button>
+            </div>
+            <div class="cv-status" id="gsStatus"></div>
+          </div>
+        </div>
+
+        <!-- 图片标注：整屏浮层，标注坐标存图像像素，缩放 / 平移后仍对齐 -->
+        <div id="cvAnnotate" role="dialog" aria-modal="true" aria-label="图片标注">
+          <div class="cv-annot-head">
+            <b id="cvAnnotTitle">标注</b>
+            <span class="cv-annot-name" id="cvAnnotName"></span>
+            <div class="cv-annot-group" id="cvAnnotMaskTools" role="group" aria-label="掩膜工具" style="display:none">
+              <button type="button" class="cv-annot-btn on" data-mask="brush" title="涂抹要处理的区域">涂抹</button>
+              <button type="button" class="cv-annot-btn" data-mask="eraser" title="擦掉涂抹">橡皮</button>
+              <button type="button" class="cv-annot-btn" id="cvAnnotMaskInvert">反选</button>
+              <button type="button" class="cv-annot-btn" id="cvAnnotMaskClear">清空</button>
+            </div>
+            <div class="cv-annot-group" id="cvAnnotTools" role="group" aria-label="标注工具">
+              <button type="button" class="cv-annot-btn on" data-annot="arrow" title="箭头">箭头</button>
+              <button type="button" class="cv-annot-btn" data-annot="rect" title="矩形">矩形</button>
+              <button type="button" class="cv-annot-btn" data-annot="ellipse" title="椭圆">椭圆</button>
+              <button type="button" class="cv-annot-btn" data-annot="text" title="文字">文字</button>
+              <button type="button" class="cv-annot-btn" data-annot="pen" title="自由画笔">画笔</button>
+            </div>
+            <div class="cv-annot-group" id="cvAnnotColors" role="group" aria-label="颜色">
+              <button type="button" class="cv-annot-swatch on" data-color="#e5484d" style="background:#e5484d" title="红"></button>
+              <button type="button" class="cv-annot-swatch" data-color="#f5a524" style="background:#f5a524" title="橙"></button>
+              <button type="button" class="cv-annot-swatch" data-color="#ffd60a" style="background:#ffd60a" title="黄"></button>
+              <button type="button" class="cv-annot-swatch" data-color="#2fd07a" style="background:#2fd07a" title="绿"></button>
+              <button type="button" class="cv-annot-swatch" data-color="#4aa8ff" style="background:#4aa8ff" title="蓝"></button>
+              <button type="button" class="cv-annot-swatch" data-color="#ffffff" style="background:#ffffff" title="白"></button>
+            </div>
+            <div class="cv-annot-group" id="cvAnnotWidths" role="group" aria-label="线宽">
+              <button type="button" class="cv-annot-btn" data-width="1" title="细">细</button>
+              <button type="button" class="cv-annot-btn on" data-width="2" title="中">中</button>
+              <button type="button" class="cv-annot-btn" data-width="3" title="粗">粗</button>
+            </div>
+            <div class="cv-annot-group">
+              <button type="button" class="cv-annot-btn" id="cvAnnotUndo">撤销</button>
+              <button type="button" class="cv-annot-btn" id="cvAnnotClear">清空</button>
+            </div>
+            <span class="cv-annot-tip">滚轮缩放 · 空格 / 中键拖拽平移 · Esc 取消</span>
+            <button type="button" class="cv-annot-btn" id="cvAnnotCancel">取消</button>
+            <button type="button" class="btn primary" id="cvAnnotSave">保存为新节点</button>
+          </div>
+          <div class="cv-annot-stage" id="cvAnnotStage">
+            <canvas id="cvAnnotCanvas"></canvas>
+            <div class="cv-annot-text" id="cvAnnotText">
+              <input id="cvAnnotTextInput" placeholder="输入文字，回车落笔" aria-label="标注文字" />
+              <button type="button" class="cv-annot-btn" id="cvAnnotTextOk">确认</button>
+              <button type="button" class="cv-annot-btn" id="cvAnnotTextCancel">取消</button>
+            </div>
           </div>
         </div>
       </div>

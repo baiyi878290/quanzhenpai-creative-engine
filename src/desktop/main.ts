@@ -36,7 +36,7 @@ import { FileGrants, type AccessMode, type GrantMode } from './fileGrants.js';
 import { CaptureService } from './capture.js';
 import { DownloadQueue } from './downloads.js';
 import { Diagnostics } from './diagnostics.js';
-import { CH_CAPTURE, CH_COMMAND, CH_DATA, CH_DIAG, CH_DOWNLOAD, CH_EVENT, CH_FILES, CH_IPC, CH_LEARN, CH_LOCAL, CH_MCP, CH_PRODUCE } from './bridge/channels.js';
+import { CH_CAPTURE, CH_COMMAND, CH_DATA, CH_DIAG, CH_DOWNLOAD, CH_EVENT, CH_FILES, CH_IPC, CH_LEARN, CH_LOCAL, CH_MCP, CH_MEDIA, CH_PRODUCE } from './bridge/channels.js';
 import { runProduction, type RoleAgentRequest } from './production.js';
 import { emptyReport, machineCheck, writeQualityFiles } from './quality.js';
 import { learnStats, mineCandidates, recall, recallText } from './experience.js';
@@ -2750,10 +2750,44 @@ interface ImageEditRequest {
   file: string;
   prompt: string;
   mask?: string;
+  /** 掩膜文件路径，与 mask 等价；云端图片能力统一用它传 */
+  maskPath?: string;
   size?: string;
   model?: string;
   negative?: string;
   seed?: number;
+}
+
+/** 云端图片能力的路径校验：源图必须落在项目目录内；掩膜允许外部文件，会先复制进项目目录 */
+function guardEditImageFiles(
+  id: string,
+  file: string,
+  mask?: string,
+): { ok: boolean; file?: string; mask?: string; error?: string } {
+  if (!id || typeof id !== 'string') return { ok: false, error: '缺少项目 ID' };
+  if (!file || typeof file !== 'string') return { ok: false, error: '缺少源图片路径' };
+  const root = path.resolve(store().dir(id)) + path.sep;
+  const source = path.resolve(file);
+  if (!source.startsWith(root)) return { ok: false, error: '源图片必须位于当前项目目录内' };
+  if (!fs.existsSync(source)) return { ok: false, error: '源图片不存在' };
+  let maskPath = '';
+  if (mask && typeof mask === 'string') {
+    const full = path.resolve(mask);
+    if (!fs.existsSync(full)) return { ok: false, error: '掩膜文件不存在' };
+    if (!/\.(png|jpe?g|webp)$/i.test(full)) return { ok: false, error: '掩膜必须是 PNG / JPG / WebP 图片' };
+    if (fs.statSync(full).size > 32 * 1024 * 1024) return { ok: false, error: '掩膜文件超过 32MB' };
+    if (full.startsWith(root)) {
+      maskPath = full;
+    } else {
+      // 外部掩膜复制进项目目录，后续请求只读项目内文件
+      const assetsDir = path.join(store().dir(id), 'assets');
+      fs.mkdirSync(assetsDir, { recursive: true });
+      const target = path.join(assetsDir, `mask-${Date.now()}.png`);
+      fs.copyFileSync(full, target);
+      maskPath = target;
+    }
+  }
+  return { ok: true, file: source, mask: maskPath };
 }
 
 async function editImageFile(
@@ -2765,9 +2799,10 @@ async function editImageFile(
       : payload.prompt;
     const base = (settings.imageBaseUrl || '').replace(/\/+$/, '');
     const key = settings.imageKey || process.env.AGENT_API_KEY || '';
-    if (!base) return { ok: false, error: '未配置图片接口地址' };
-    if (!key) return { ok: false, error: '未配置图片 API Key' };
-    if (!fs.existsSync(payload.file)) return { ok: false, error: '源图片不存在' };
+    if (!base) return { ok: false, error: '未配置图片接口地址，请在设置 → 模型接入配置图片接口' };
+    if (!key) return { ok: false, error: '未配置图片 API Key，请在设置 → 模型接入配置图片接口' };
+    const guarded = guardEditImageFiles(payload.id, payload.file, payload.maskPath || payload.mask);
+    if (!guarded.ok || !guarded.file) return { ok: false, error: guarded.error || '源图片校验失败' };
     try {
       const form = new FormData();
       form.append('model', payload.model || settings.imageModel);
@@ -2775,9 +2810,9 @@ async function editImageFile(
       form.append('size', payload.size || settings.imageSize || '1024x1024');
       if (payload.negative && payload.negative.trim()) form.append('negative_prompt', payload.negative.trim());
       if (typeof payload.seed === 'number' && Number.isFinite(payload.seed)) form.append('seed', String(Math.floor(payload.seed)));
-      form.append('image', new Blob([fs.readFileSync(payload.file)]), path.basename(payload.file));
-      if (payload.mask && fs.existsSync(payload.mask)) {
-        form.append('mask', new Blob([fs.readFileSync(payload.mask)]), path.basename(payload.mask));
+      form.append('image', new Blob([fs.readFileSync(guarded.file)]), path.basename(guarded.file));
+      if (guarded.mask) {
+        form.append('mask', new Blob([fs.readFileSync(guarded.mask)]), path.basename(guarded.mask));
       }
       const res = await desktopFetch(`${base}/images/edits`, {
         method: 'POST',
@@ -2803,6 +2838,56 @@ async function editImageFile(
 }
 
 ipcMain.handle(CH_IPC.imageEdit, (_event, payload: ImageEditRequest) => editImageFile(payload));
+
+/** 图片提示词反推：复用大语言模型接入（需视觉能力）读图，返回提示词原文 */
+async function describeImagePrompt(
+  payload: { id: string; file: string },
+): Promise<{ ok: boolean; prompt?: string; error?: string }> {
+  const guarded = guardEditImageFiles(payload.id, payload.file);
+  if (!guarded.ok || !guarded.file) return { ok: false, error: guarded.error || '源图片校验失败' };
+  const cfg = chatConfig(path.join(dataDir(), 'projects', payload.id));
+  if (!cfg.baseUrl) return { ok: false, error: '未配置大语言模型接口，请在设置 → 模型接入配置模型' };
+  if (!cfg.apiKey) return { ok: false, error: '未配置大语言模型 API Key，请在设置 → 模型接入配置模型' };
+  try {
+    const buffer = fs.readFileSync(guarded.file);
+    const ext = path.extname(guarded.file).slice(1).toLowerCase();
+    const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : 'image/png';
+    const res = await desktopFetch(`${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
+      body: JSON.stringify({
+        model: cfg.model,
+        temperature: 0.3,
+        messages: [{
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: '观察这张图片，输出一段可直接用于文生图的中文提示词：主体、动作、场景、构图、光线、色彩、风格。只输出提示词本身，不要解释、不要 Markdown。',
+            },
+            { type: 'image_url', image_url: { url: `data:${mime};base64,${buffer.toString('base64')}` } },
+          ],
+        }],
+      }),
+    });
+    if (!res.ok) {
+      const detail = (await res.text()).slice(0, 300);
+      const visionHint = /image|vision|multimodal|unsupported|content/i.test(detail)
+        ? '；当前模型接入不支持图片输入（视觉能力）'
+        : '';
+      return { ok: false, error: `图片反推接口返回 ${res.status}：${detail}${visionHint}` };
+    }
+    const json = (await res.json()) as { choices?: { message?: { content?: unknown } }[] };
+    const raw = json.choices?.[0]?.message?.content;
+    const text = typeof raw === 'string' ? raw.trim() : '';
+    if (!text) return { ok: false, error: '图片反推没有返回内容，当前模型接入可能不支持图片输入' };
+    return { ok: true, prompt: text };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+}
+
+ipcMain.handle(CH_IPC.imageDescribe, (_event, payload: { id: string; file: string }) => describeImagePrompt(payload));
 
 /** 本地图像处理：消除 / 抠图 / 扩图 / 白模参考 / 全景拼接（OpenCV，无需模型） */
 ipcMain.handle(
@@ -2963,6 +3048,265 @@ ipcMain.handle(
   },
 );
 
+/* ── 本地媒体处理：画面裁切 / 片段截图 / 音频变速 / 音频切分 / 智能切分 ── */
+const CROP_RATIOS: Record<string, number> = { '9:16': 9 / 16, '1:1': 1, '16:9': 16 / 9, '4:5': 4 / 5 };
+const AUDIO_SPEED_FACTORS = [0.5, 0.75, 1.25, 1.5, 2];
+
+/** 源文件必须落在项目目录内，避免把任意路径交给 ffmpeg */
+function projectSource(id: unknown, file: unknown): string | null {
+  if (typeof id !== 'string' || !/^[\w-]+$/.test(id)) return null;
+  if (typeof file !== 'string' || !file.trim()) return null;
+  let root = '';
+  try {
+    root = path.resolve(store().dir(id));
+  } catch {
+    return null;
+  }
+  const abs = path.resolve(file);
+  if (abs !== root && !abs.startsWith(root + path.sep)) return null;
+  return fs.existsSync(abs) ? abs : null;
+}
+
+/** ffmpeg 失败时把尾部日志带给渲染层，避免只回一句“失败” */
+function ffmpegTail(lines: string[], max = 500): string {
+  const text = lines.filter((line) => line && line.trim()).join('\n');
+  if (!text) return '无输出';
+  return text.length > max ? '…' + text.slice(-max) : text;
+}
+
+/** 系统 ffmpeg 是否可用，缺失时给可读提示而不是让 spawn 异常冒出去 */
+function hasFfmpeg(): boolean {
+  try {
+    return spawnSync('ffmpeg', ['-version'], { windowsHide: true }).status === 0;
+  } catch {
+    return false;
+  }
+}
+
+const FFMPEG_MISSING = '未检测到 ffmpeg，请先安装 ffmpeg 并加入系统 PATH 后再试';
+
+/** 读视频首条流的像素尺寸，失败返回 0 */
+function probeVideoSize(file: string): { width: number; height: number } {
+  try {
+    const out = execFileSync(
+      'ffprobe',
+      ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0:s=x', file],
+      { encoding: 'utf8' },
+    ).trim();
+    const [width, height] = out.split('x').map((value) => parseInt(value, 10) || 0);
+    return { width, height };
+  } catch {
+    return { width: 0, height: 0 };
+  }
+}
+
+/** 画面裁切：按比例居中裁切，输出新 mp4 落到项目 exports */
+ipcMain.handle(CH_MEDIA.crop, async (_event, payload: { id: string; file: string; ratio: string }) => {
+  const source = projectSource(payload?.id, payload?.file);
+  if (!source) return { ok: false, error: '源视频不存在或不在项目目录内' };
+  const ratio = CROP_RATIOS[String(payload?.ratio)];
+  if (!ratio) return { ok: false, error: '裁切比例只支持 9:16 / 1:1 / 16:9 / 4:5' };
+  if (!hasFfmpeg()) return { ok: false, error: FFMPEG_MISSING };
+  const size = probeVideoSize(source);
+  if (!size.width || !size.height) return { ok: false, error: '读取源视频尺寸失败，无法按比例裁切' };
+  let cw = size.width;
+  let ch = size.height;
+  if (size.width / size.height > ratio) cw = Math.round(size.height * ratio);
+  else ch = Math.round(size.width / ratio);
+  cw -= cw % 2;
+  ch -= ch % 2;
+  if (cw < 16 || ch < 16) return { ok: false, error: `裁切后尺寸过小（${cw}×${ch}）` };
+  const x = Math.floor((size.width - cw) / 2);
+  const y = Math.floor((size.height - ch) / 2);
+  const outDir = path.join(store().dir(payload.id), 'exports');
+  fs.mkdirSync(outDir, { recursive: true });
+  const name = `crop-${Date.now()}.mp4`;
+  const target = path.join(outDir, name);
+  const logs: string[] = [];
+  const ok = await runFfmpeg(
+    ['-y', '-i', source, '-vf', `crop=${cw}:${ch}:${x}:${y},setsar=1`,
+      '-c:v', 'libx264', '-crf', '20', '-preset', 'veryfast', '-c:a', 'copy', '-movflags', '+faststart', target],
+    (line) => logs.push(line),
+  );
+  if (!ok || !fs.existsSync(target)) return { ok: false, error: 'FFmpeg 裁切失败：' + ffmpegTail(logs) };
+  store().touch(payload.id);
+  return { ok: true, name, path: `file:///${target.replace(/\\/g, '/')}`, size: `${cw}x${ch}` };
+});
+
+/** 片段截图：按时间点取一帧 PNG 落到项目 assets */
+ipcMain.handle(CH_MEDIA.frame, async (_event, payload: { id: string; file: string; at: number }) => {
+  const source = projectSource(payload?.id, payload?.file);
+  if (!source) return { ok: false, error: '源视频不存在或不在项目目录内' };
+  const at = Number(payload?.at);
+  if (!Number.isFinite(at) || at < 0) return { ok: false, error: '截图时间点需为大于或等于 0 的数字' };
+  if (!hasFfmpeg()) return { ok: false, error: FFMPEG_MISSING };
+  const duration = probeSeconds(source);
+  if (duration > 0 && at > duration + 0.05) {
+    return { ok: false, error: `截图时间点超出视频时长（${duration.toFixed(2)} 秒）` };
+  }
+  const tmp = path.join(store().dir(payload.id), `tmp-frame-${Date.now()}.png`);
+  const logs: string[] = [];
+  try {
+    const ok = await runFfmpeg(
+      ['-y', '-ss', at.toFixed(3), '-i', source, '-frames:v', '1', '-q:v', '2', tmp],
+      (line) => logs.push(line),
+    );
+    if (!ok || !fs.existsSync(tmp)) return { ok: false, error: 'FFmpeg 截图失败：' + ffmpegTail(logs) };
+    const saved = saveImageResult(payload.id, 'frame', fs.readFileSync(tmp));
+    return { ...saved, at };
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+});
+
+/** 音频变速：atempo 链路（0.5–2.0 单级即可），输出新 mp3 落到项目 audio */
+ipcMain.handle(CH_MEDIA.audioSpeed, async (_event, payload: { id: string; file: string; factor: number }) => {
+  const source = projectSource(payload?.id, payload?.file);
+  if (!source) return { ok: false, error: '源音频不存在或不在项目目录内' };
+  const factor = Number(payload?.factor);
+  if (!AUDIO_SPEED_FACTORS.includes(factor)) {
+    return { ok: false, error: '音频倍速只支持 0.5 / 0.75 / 1.25 / 1.5 / 2.0' };
+  }
+  if (!hasFfmpeg()) return { ok: false, error: FFMPEG_MISSING };
+  const outDir = path.join(store().dir(payload.id), 'audio');
+  fs.mkdirSync(outDir, { recursive: true });
+  const name = `speed-${Date.now()}.mp3`;
+  const target = path.join(outDir, name);
+  const logs: string[] = [];
+  const ok = await runFfmpeg(
+    ['-y', '-i', source, '-vn', '-filter:a', atempoChain(factor), '-c:a', 'libmp3lame', '-q:a', '2', target],
+    (line) => logs.push(line),
+  );
+  if (!ok || !fs.existsSync(target)) return { ok: false, error: 'FFmpeg 变速失败：' + ffmpegTail(logs) };
+  store().touch(payload.id);
+  return { ok: true, name, path: `file:///${target.replace(/\\/g, '/')}`, factor };
+});
+
+/** 自定义切分：按起止秒裁出音频片段，输出新 mp3 落到项目 audio */
+ipcMain.handle(CH_MEDIA.audioTrim, async (_event, payload: { id: string; file: string; start: number; end: number }) => {
+  const source = projectSource(payload?.id, payload?.file);
+  if (!source) return { ok: false, error: '源音频不存在或不在项目目录内' };
+  const start = Number(payload?.start);
+  const end = Number(payload?.end);
+  if (!Number.isFinite(start) || start < 0) return { ok: false, error: '开始秒需为大于或等于 0 的数字' };
+  if (!Number.isFinite(end) || end <= start) return { ok: false, error: '结束秒需为数字，且必须大于开始秒' };
+  if (!hasFfmpeg()) return { ok: false, error: FFMPEG_MISSING };
+  const duration = probeSeconds(source);
+  if (duration > 0 && end > duration + 0.05) {
+    return { ok: false, error: `结束秒超出音频时长（${duration.toFixed(2)} 秒）` };
+  }
+  const outDir = path.join(store().dir(payload.id), 'audio');
+  fs.mkdirSync(outDir, { recursive: true });
+  const name = `trim-${Date.now()}.mp3`;
+  const target = path.join(outDir, name);
+  const logs: string[] = [];
+  const ok = await runFfmpeg(
+    ['-y', '-ss', start.toFixed(3), '-i', source, '-t', (end - start).toFixed(3),
+      '-vn', '-c:a', 'libmp3lame', '-q:a', '2', target],
+    (line) => logs.push(line),
+  );
+  if (!ok || !fs.existsSync(target)) return { ok: false, error: 'FFmpeg 切分失败：' + ffmpegTail(logs) };
+  store().touch(payload.id);
+  return { ok: true, name, path: `file:///${target.replace(/\\/g, '/')}`, start, end };
+});
+
+/** 从 silencedetect 日志里还原静音区间（unfinished 的尾部静音按音频总长补齐） */
+function parseSilences(lines: string[], duration: number): { start: number; end: number }[] {
+  const list: { start: number; end: number }[] = [];
+  let open: number | null = null;
+  for (const line of lines) {
+    const startHit = /silence_start:\s*(-?[\d.]+)/.exec(line);
+    if (startHit) {
+      open = Math.max(0, Number(startHit[1]));
+      continue;
+    }
+    const endHit = /silence_end:\s*(-?[\d.]+)/.exec(line);
+    if (endHit && open !== null) {
+      list.push({ start: open, end: Math.max(open, Number(endHit[1])) });
+      open = null;
+    }
+  }
+  if (open !== null && duration > open) list.push({ start: open, end: duration });
+  return list;
+}
+
+/** 智能切分：silencedetect 探静音段，按静音中点切成多段音频 */
+ipcMain.handle(
+  CH_MEDIA.audioSplit,
+  async (_event, payload: { id: string; file: string; noise?: number; minSilence?: number }) => {
+    const source = projectSource(payload?.id, payload?.file);
+    if (!source) return { ok: false, error: '源音频不存在或不在项目目录内' };
+    const noise = Math.min(-10, Math.max(-60, Number(payload?.noise) || -30));
+    const minSilence = Math.min(5, Math.max(0.1, Number(payload?.minSilence) || 0.4));
+    if (!hasFfmpeg()) return { ok: false, error: FFMPEG_MISSING };
+    const duration = probeSeconds(source);
+    if (duration <= 0) return { ok: false, error: '读取音频时长失败，无法智能切分' };
+    const detect: string[] = [];
+    const detected = await runFfmpeg(
+      ['-y', '-i', source, '-af', `silencedetect=noise=${noise}dB:d=${minSilence}`, '-f', 'null', '-'],
+      (line) => detect.push(line),
+    );
+    if (!detected) return { ok: false, error: '静音检测失败：' + ffmpegTail(detect) };
+    const silences = parseSilences(detect, duration);
+    const cuts: number[] = [];
+    silences.forEach((item) => {
+      const mid = (item.start + item.end) / 2;
+      if (mid > 0.25 && mid < duration - 0.25) cuts.push(Number(mid.toFixed(3)));
+    });
+    if (!cuts.length) {
+      return {
+        ok: false,
+        error: `未检测到可用静音段（阈值 ${noise}dB / 最短 ${minSilence}s），可放宽阈值或缩短最短静音后再试`,
+      };
+    }
+    // 开头整段静音直接跳过，避免首段是空白
+    let from = 0;
+    for (const item of silences) {
+      if (item.start <= 0.05) {
+        from = Math.min(item.end, duration);
+        break;
+      }
+    }
+    const ranges: { start: number; end: number }[] = [];
+    for (const cut of cuts) {
+      if (cut - from >= 0.2) {
+        ranges.push({ start: from, end: cut });
+        from = cut;
+      }
+    }
+    if (duration - from >= 0.2) ranges.push({ start: from, end: duration });
+    if (!ranges.length) return { ok: false, error: '静音段都集中在首尾或间隔过短，切不出有效片段，请调整阈值后再试' };
+    const limited = ranges.slice(0, 10);
+    const outDir = path.join(store().dir(payload.id), 'audio');
+    fs.mkdirSync(outDir, { recursive: true });
+    const stamp = Date.now();
+    const items: { name: string; path: string; start: number; end: number; duration: number }[] = [];
+    for (let index = 0; index < limited.length; index += 1) {
+      const range = limited[index];
+      const name = `split-${stamp}-${String(index + 1).padStart(2, '0')}.mp3`;
+      const target = path.join(outDir, name);
+      const logs: string[] = [];
+      const ok = await runFfmpeg(
+        ['-y', '-ss', range.start.toFixed(3), '-i', source, '-t', (range.end - range.start).toFixed(3),
+          '-vn', '-c:a', 'libmp3lame', '-q:a', '2', target],
+        (line) => logs.push(line),
+      );
+      if (!ok || !fs.existsSync(target)) {
+        return { ok: false, error: `第 ${index + 1} 段切分失败：` + ffmpegTail(logs) };
+      }
+      items.push({
+        name,
+        path: `file:///${target.replace(/\\/g, '/')}`,
+        start: range.start,
+        end: range.end,
+        duration: Number((range.end - range.start).toFixed(3)),
+      });
+    }
+    store().touch(payload.id);
+    return { ok: true, items, total: items.length, truncated: ranges.length > limited.length };
+  },
+);
+
 /* ── 画布命名版本 / 快照 ── */
 function snapshotDir(id: string): string {
   return path.join(store().dir(id), 'snapshots');
@@ -3029,6 +3373,265 @@ ipcMain.handle(CH_IPC.canvasSnapshotDelete, (_event, payload: { id: string; file
     return { ok: false, error: (err as Error).message };
   }
 });
+
+/* ── 云端视频能力（video:ai）：提示词反推 / 多语种翻配 / 动作捕捉 ──
+   创意片头不走这里，直接复用 video:generate。 */
+const VIDEO_LANG_LABELS: Record<string, string> = { en: '英语', ja: '日语', ko: '韩语', es: '西班牙语', zh: '中文' };
+
+/** 抽帧反推：本地均匀抽 3–5 帧 → 视觉模型读图 → 合成一段视频提示词 */
+async function describeVideoFrames(
+  payload: { id: string; file: string; frames?: number },
+): Promise<{ ok: boolean; prompt?: string; frames?: number; duration?: number; error?: string }> {
+  const source = projectSource(payload?.id, payload?.file);
+  if (!source) return { ok: false, error: '源视频不存在或不在项目目录内' };
+  if (!hasFfmpeg()) return { ok: false, error: FFMPEG_MISSING };
+  const duration = probeSeconds(source);
+  if (!(duration > 0)) return { ok: false, error: '读取视频时长失败，无法按间隔抽帧' };
+  const count = Math.max(3, Math.min(5, Math.round(Number(payload?.frames) || 4)));
+  const cfg = chatConfig(store().dir(payload.id));
+  if (!cfg.baseUrl) return { ok: false, error: '未配置大语言模型接口，请在设置 → 模型接入配置模型' };
+  if (!cfg.apiKey) return { ok: false, error: '未配置大语言模型 API Key，请在设置 → 模型接入配置模型' };
+  const tmpDir = path.join(store().dir(payload.id), `tmp-vframes-${Date.now()}`);
+  fs.mkdirSync(tmpDir, { recursive: true });
+  try {
+    const images: string[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const at = (duration * (i + 0.5)) / count;
+      const frame = path.join(tmpDir, `frame-${i + 1}.png`);
+      const logs: string[] = [];
+      const ok = await runFfmpeg(['-y', '-ss', at.toFixed(3), '-i', source, '-frames:v', '1', '-q:v', '2', frame], (line) => logs.push(line));
+      if (!ok || !fs.existsSync(frame)) return { ok: false, error: `第 ${i + 1} 帧抽取失败：${ffmpegTail(logs)}` };
+      images.push(`data:image/png;base64,${fs.readFileSync(frame).toString('base64')}`);
+    }
+    const res = await desktopFetch(`${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
+      body: JSON.stringify({
+        model: cfg.model,
+        temperature: 0.3,
+        messages: [{
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: `这是一段视频按时间顺序均匀抽出的 ${count} 帧画面。请据此输出一段可直接用于文生视频的中文提示词：主体、动作走向、场景、镜头运动、光线、色彩、风格与节奏。只输出提示词本身，不要解释、不要 Markdown。`,
+            },
+            ...images.map((url) => ({ type: 'image_url', image_url: { url } })),
+          ],
+        }],
+      }),
+    });
+    if (!res.ok) {
+      const detail = (await res.text()).slice(0, 300);
+      const visionHint = /image|vision|multimodal|unsupported|content/i.test(detail)
+        ? '；当前模型接入不支持图片输入（视觉能力）'
+        : '';
+      return { ok: false, error: `视频提示词反推接口返回 ${res.status}：${detail}${visionHint}` };
+    }
+    const json = (await res.json()) as { choices?: { message?: { content?: unknown } }[] };
+    const raw = json.choices?.[0]?.message?.content;
+    const text = typeof raw === 'string' ? raw.trim() : '';
+    if (!text) return { ok: false, error: '视频提示词反推没有返回内容，当前模型接入可能不支持图片输入' };
+    return { ok: true, prompt: text, frames: count, duration: Math.round(duration * 100) / 100 };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+/** 多语种翻配：抽音轨（本地）→ 语音识别 → 翻译 → 语音合成 → 与画面合成（本地） */
+async function dubVideo(
+  payload: { id: string; file: string; lang?: string },
+): Promise<{ ok: boolean; name?: string; path?: string; lang?: string; langLabel?: string; steps?: string[]; error?: string }> {
+  const source = projectSource(payload?.id, payload?.file);
+  if (!source) return { ok: false, error: '源视频不存在或不在项目目录内' };
+  if (!hasFfmpeg()) return { ok: false, error: FFMPEG_MISSING };
+  const lang = VIDEO_LANG_LABELS[String(payload?.lang || 'en')] ? String(payload.lang) : 'en';
+  const settings = readSettings();
+  const asr = settings.apiConfigs ? settings.apiConfigs.asr : undefined;
+  const tts = settings.apiConfigs ? settings.apiConfigs.tts : undefined;
+  const ready = (cfg?: ApiEndpointConfig) => Boolean(
+    cfg && String(cfg.baseUrl || '').trim() && !String(cfg.baseUrl).includes('{') && String(cfg.apiKey || '').trim(),
+  );
+  if (!ready(asr) || !ready(tts)) {
+    return { ok: false, error: '多语种翻配需要语音识别与语音合成接口，当前模型接入未配置该能力' };
+  }
+  const steps: string[] = [];
+  const dir = store().dir(payload.id);
+  const audioDir = path.join(dir, 'audio');
+  fs.mkdirSync(audioDir, { recursive: true });
+  try {
+    // 第一步：抽音轨（本地 ffmpeg，可独立完成）
+    const srcAudio = path.join(audioDir, `dub-src-${Date.now()}.mp3`);
+    const extractLogs: string[] = [];
+    const extracted = await runFfmpeg(['-y', '-i', source, '-vn', '-c:a', 'libmp3lame', '-q:a', '3', srcAudio], (line) => extractLogs.push(line));
+    if (!extracted || !fs.existsSync(srcAudio)) return { ok: false, error: '抽音轨失败：' + ffmpegTail(extractLogs), steps };
+    steps.push('抽音轨');
+    // 第二步：语音识别（OpenAI 兼容 /audio/transcriptions）
+    const form = new FormData();
+    form.append('model', asr?.model || 'whisper-1');
+    form.append('language', lang);
+    form.append('file', new Blob([fs.readFileSync(srcAudio)]), path.basename(srcAudio));
+    const asrRes = await desktopFetch(resolveEndpoint(asr as ApiEndpointConfig), {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${asr?.apiKey}` },
+      body: form,
+    });
+    if (!asrRes.ok) return { ok: false, error: `语音识别接口返回 ${asrRes.status}：${(await asrRes.text()).slice(0, 200)}`, steps };
+    const asrJson = (await asrRes.json()) as { text?: string; segments?: { text?: string }[] };
+    const transcript = String(asrJson.text || (asrJson.segments || []).map((item) => item.text || '').join('')).trim();
+    if (!transcript) return { ok: false, error: '语音识别没有返回文本', steps };
+    steps.push(`语音识别 ${transcript.length} 字`);
+    // 第三步：翻译（走设置 → 模型接入的大语言模型）
+    const cfg = chatConfig(dir);
+    if (!cfg.baseUrl || !cfg.apiKey) return { ok: false, error: '未配置大语言模型接口，请在设置 → 模型接入配置模型', steps };
+    const translateRes = await desktopFetch(`${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
+      body: JSON.stringify({
+        model: cfg.model,
+        temperature: 0.2,
+        messages: [
+          { role: 'system', content: `你是专业影视译制翻译。把用户台词完整翻译为${VIDEO_LANG_LABELS[lang]}，保留语气与口语感，只输出译文本身。` },
+          { role: 'user', content: transcript },
+        ],
+      }),
+    });
+    if (!translateRes.ok) return { ok: false, error: `翻译接口返回 ${translateRes.status}：${(await translateRes.text()).slice(0, 200)}`, steps };
+    const translateJson = (await translateRes.json()) as { choices?: { message?: { content?: unknown } }[] };
+    const rawTranslated = translateJson.choices?.[0]?.message?.content;
+    const translated = typeof rawTranslated === 'string' ? rawTranslated.trim() : '';
+    if (!translated) return { ok: false, error: '翻译没有返回内容', steps };
+    steps.push(`翻译为${VIDEO_LANG_LABELS[lang]}`);
+    // 第四步：语音合成（OpenAI 兼容 /audio/speech，音色可写在语音合成的附加参数 voice）
+    let ttsExtra: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(String(tts?.extra || '').trim() || '{}') as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ttsExtra = parsed as Record<string, unknown>;
+    } catch {
+      ttsExtra = {};
+    }
+    const ttsRes = await desktopFetch(resolveEndpoint(tts as ApiEndpointConfig), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tts?.apiKey}` },
+      body: JSON.stringify({
+        model: tts?.model || 'tts-1',
+        input: translated,
+        voice: String(ttsExtra.voice || 'alloy'),
+        response_format: 'mp3',
+      }),
+    });
+    if (!ttsRes.ok) return { ok: false, error: `语音合成接口返回 ${ttsRes.status}：${(await ttsRes.text()).slice(0, 200)}`, steps };
+    const ttsFile = path.join(audioDir, `dub-tts-${Date.now()}.mp3`);
+    fs.writeFileSync(ttsFile, Buffer.from(new Uint8Array(await ttsRes.arrayBuffer())));
+    if (!fs.existsSync(ttsFile) || fs.statSync(ttsFile).size === 0) return { ok: false, error: '语音合成接口没有返回音频数据', steps };
+    steps.push('语音合成');
+    // 第五步：与画面合成（画面直接 copy，音轨换成译制配音）
+    const outDir = path.join(dir, 'exports');
+    fs.mkdirSync(outDir, { recursive: true });
+    const name = `dub-${Date.now()}-${lang}.mp4`;
+    const target = path.join(outDir, name);
+    const muxLogs: string[] = [];
+    const muxed = await runFfmpeg(
+      ['-y', '-i', source, '-i', ttsFile, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-shortest', target],
+      (line) => muxLogs.push(line),
+    );
+    if (!muxed || !fs.existsSync(target)) return { ok: false, error: '与画面合成失败：' + ffmpegTail(muxLogs), steps };
+    steps.push('与画面合成');
+    store().touch(payload.id);
+    return { ok: true, name, path: `file:///${target.replace(/\\/g, '/')}`, lang, langLabel: VIDEO_LANG_LABELS[lang], steps };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message, steps };
+  }
+}
+
+/** 视频接口配置里是否暴露了动作驱动类参数：只在附加参数 / 附加请求头里找 motion 类键 */
+function videoMotionKeys(): string[] {
+  const settings = readSettings();
+  const hits: string[] = [];
+  for (const slot of ['video', 'videoKling', 'videoHappywan'] as const) {
+    const cfg = settings.apiConfigs ? settings.apiConfigs[slot] : undefined;
+    if (!cfg) continue;
+    for (const field of ['extra', 'headers'] as const) {
+      const text = String(cfg[field] || '').trim();
+      if (!text) continue;
+      try {
+        const parsed = JSON.parse(text) as Record<string, unknown>;
+        for (const key of Object.keys(parsed || {})) {
+          if (/motion|pose|driv|action|reference.?video/i.test(key)) hits.push(`${cfg.label || slot}.${key}`);
+        }
+      } catch {
+        if (/motion|pose|driv|action|reference.?video/i.test(text)) hits.push(`${cfg.label || slot}.${field}`);
+      }
+    }
+  }
+  return hits;
+}
+
+/** 深度动作捕捉：校验驱动视频与目标素材并构造请求；接口没有动作驱动参数时如实拒绝，不发普通图生视频 */
+function mocapRequest(payload: {
+  id: string;
+  driver?: string;
+  subject?: string;
+  subjectKind?: 'image' | 'video';
+  provider?: VideoProviderId;
+  model?: string;
+}): { ok: boolean; error?: string; request?: Record<string, unknown> } {
+  const driver = projectSource(payload?.id, payload?.driver);
+  if (!driver) return { ok: false, error: '驱动视频不存在或不在项目目录内' };
+  const subject = projectSource(payload?.id, payload?.subject);
+  if (!subject) return { ok: false, error: '目标素材不存在或不在项目目录内' };
+  if (path.resolve(driver) === path.resolve(subject)) return { ok: false, error: '驱动视频与目标素材不能是同一个文件' };
+  if (!/\.(mp4|mov|mkv|webm|avi)$/i.test(driver)) return { ok: false, error: '驱动素材必须是视频文件' };
+  const kind = payload.subjectKind === 'video' ? 'video' : 'image';
+  if (kind === 'image' && !/\.(png|jpe?g|webp)$/i.test(subject)) return { ok: false, error: '目标素材按图片处理时必须是 PNG / JPG / WebP' };
+  const request = {
+    op: 'mocap',
+    mode: 'reference',
+    provider: payload.provider || 'ark',
+    model: payload.model || '',
+    driverVideo: driver,
+    target: subject,
+    targetKind: kind,
+    references: [
+      { kind: 'video', name: path.basename(driver), path: driver },
+      { kind, name: path.basename(subject), path: subject },
+    ],
+  };
+  const hits = videoMotionKeys();
+  if (!hits.length) return { ok: false, error: '当前视频接口不支持动作驱动（需 reference video / motion 参数）', request };
+  return {
+    ok: false,
+    error: `视频接口附加参数里有动作用键（${hits.slice(0, 4).join('、')}），但视频服务商实现目前只透传附加请求头，请求体附加参数尚未接入，动作驱动仍不可用`,
+    request,
+  };
+}
+
+ipcMain.handle(
+  CH_IPC.videoAi,
+  async (
+    _event,
+    payload: {
+      op: 'vprompt' | 'dub' | 'mocap';
+      id: string;
+      file?: string;
+      frames?: number;
+      lang?: string;
+      driver?: string;
+      subject?: string;
+      subjectKind?: 'image' | 'video';
+      provider?: VideoProviderId;
+      model?: string;
+    },
+  ) => {
+    if (!payload || typeof payload.op !== 'string') return { ok: false, error: '未知的云端视频能力' };
+    if (payload.op === 'vprompt') return describeVideoFrames({ id: payload.id, file: String(payload.file || ''), frames: payload.frames });
+    if (payload.op === 'dub') return dubVideo({ id: payload.id, file: String(payload.file || ''), lang: payload.lang });
+    if (payload.op === 'mocap') return mocapRequest(payload);
+    return { ok: false, error: '未知的云端视频能力' };
+  },
+);
 
 /* ── 视频生成：按模型所属服务商直连（火山方舟 Seedance / 可灵 / 阿里云百炼 HappyWan） ── */
 ipcMain.handle(

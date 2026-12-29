@@ -52,8 +52,8 @@
     "group": "画布外壳",
     "name": "发布与分享",
     "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:8620（openShare：复制摘要/导出预览 PNG/打开导出目录）、8588（shareSummary）、8611（shareSnapshot）",
-    "note": "只有本地摘要与截图，没有发布上线、分享链接或协作权限"
+    "evidence": "src/desktop/renderer/canvas.js:8829（openPublishPanel）、8800（shareSummaryText：项目名+节点数+更新时间）、8796（cvShare 访问范围随画布数据落盘，canvas.js:403/8330 保存与回显）、8842（closeCvShellPanels 接管 Esc）；src/desktop/renderer/studio.html:2446（#cvPublish）、2941-2968（分享/发布两 tab + 访问控制 + 成员区）",
+    "note": "形态对齐：顶栏「发布与分享」→ 对话框，分享 / 发布两 tab，「谁可以访问」仅自己可见 / 协作者，状态持久化到 canvas.json 的 share.access 并在加载时回显，成员区显示「所有者：本机用户」。分享 tab 只做本地摘要复制与打开项目目录；发布 tab 明示「发布需要连接云端服务，当前为离线模式」且按钮禁用，没有上线发布、分享链接或云端协作"
   },
   {
     "id": "shell-node-list",
@@ -67,9 +67,9 @@
     "id": "shell-asset-plaza",
     "group": "画布外壳",
     "name": "素材广场",
-    "status": "缺失",
-    "evidence": "全仓检索“素材广场/素材市场/stock”无任何命中；无出图后浏览/取用公共素材的页面",
-    "note": "完全没有任何入口"
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:8781（openAssetSquare）、8463（8 个分类 tab 定义）、8702（applyAssetSquareEntry 应用到选中节点）；src/desktop/renderer/studio.html:2445（#cvAssetSquare）、2925-2939（面板结构）",
+    "note": "面板形态对齐参照：8 个分类 tab（角色/风格/配色/构图/节奏/特效/提示词/我的）+ 卡片网格 + 右上「创建角色」（跳角色页）。数据全部来自本机：图片 style/color/comp 与视频 rhythm/camera 预设、提示词模板 IPC（api.presets().promptTemplates）、设置中心「我的风格」；没有云端公共素材库，所以没有公共素材浏览与下载，空分类显示「该分类暂无本地素材」"
   },
   {
     "id": "shell-asset-lib",
@@ -147,9 +147,9 @@
     "id": "shell-switch-view",
     "group": "画布外壳",
     "name": "切换视图",
-    "status": "一致",
-    "evidence": "src/desktop/renderer/canvas.js:8927（.seg-btn → setMode）、8132（free/node 两模式）；src/desktop/renderer/studio.html:2401-2404",
-    "note": "画布 / 节点图两态"
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:8612（openStoryboard）、8512（storyboardSections：分镜组 + 未分组镜头）、8564（storyboardCard：序号/缩略图/文案/定位到节点）；src/desktop/renderer/studio.html:2490-2494（#cvViewBtn + #cvViewMenu 两项）、2544-2553（#cvStoryboardView）",
+    "note": "左下角「切换视图」菜单两项（节点画布 / 故事板）与参照一致，Esc 可退出、卡片可定位回节点。但故事板是本仓的卡片流（按分镜组渲染缩略图 + 文案 + 定位），不是参照的对话式分镜板：没有「新对话 / 本地 / 历史对话」与分镜对话输入框，也没有 AI 分镜对话；右上「画布 / 节点图」是另一套独立视图开关"
   },
   {
     "id": "shell-arrange",
@@ -251,17 +251,17 @@
     "id": "v-edit-dub",
     "group": "全部功能·视频编辑",
     "name": "多语种翻配",
-    "status": "缺失",
-    "evidence": "无“翻配”入口。仅分步存在：ASR 识别（studio.html:1933-1950）、文本中↔英翻译（canvas.js:2735-2743）、Edge-TTS 配音（studio.html:1908-1912）、时间线按音频能量生成口型关键帧（timeline.js:658）",
-    "note": "三步各自可用，但没有串成翻配流程，也没有视频级的译制/口型重配入口"
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:196（CV_CLOUD_VIDEO_OPS.dub：目标语言 5 种内联下拉）、7958（openCloudVideoOp）、8048（cloudVideoDub：未配置时只抽音轨）、8126（runCloudVideoOp 统一管线）；src/desktop/renderer/studio.html:2893（#cvCloudVideoPanel）；src/desktop/main.ts:3444（dubVideo：ffmpeg 抽音轨 → /audio/transcriptions → 大语言模型翻译 → /audio/speech → ffmpeg 换音轨合成）、3612（video:ai 统一入口）",
+    "note": "四步链路真实接线：本地抽音轨、语音识别、翻译、语音合成、与画面合成。受限点在「设置 → 模型接入」：语音识别（asr）与语音合成（tts）槽位只有默认路径、需自行填地址与 Key。未配置时面板明示「多语种翻配需要语音识别与语音合成接口，当前模型接入未配置该能力」，执行只做第一步并把抽出的音轨落盘到项目 audio 目录、把路径写进状态区，标注「部分实现」，不产出译文 / 配音 / 成片；配置后四步全部真实执行并落成新视频节点"
   },
   {
     "id": "v-edit-matting",
     "group": "全部功能·视频编辑",
     "name": "抠图",
-    "status": "缺失",
-    "evidence": "src/desktop/main.ts:2890（video:ops 白名单仅 trim/speed/grade/transition/extractAudio/removeSub）",
-    "note": "视频无抠图/去背能力（图片侧有 GrabCut：main.ts:2793 cutout）"
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:128（CV_CLOUD_OPS.cutout）、7653（runCloudImageOp 统一管线）、7573（openCloudImageOp 面板）、7636（cloudHasAlpha 透明校验）；src/desktop/renderer/canvas.js:8491/8576/8595（掩膜模式：annotMaskInit/saveAnnotMask/openAnnotate）；src/desktop/renderer/studio.html:2865（#cvCloudPanel）、3357（#cvAnnotMaskTools）；src/desktop/main.ts:2793（editImageFile → images/edits multipart，带 mask/size）、2762（guardEditImageFiles 路径校验）",
+    "note": "图片抠图已接「模型接入」的图片接口（images/edits + 可选掩膜），结果落成新节点；是否真的有透明通道取决于后端，返回不透明图时面板明确提示「当前图片接口不支持透明输出」。视频侧抠图仍为零（video:ops 无该动作）"
   },
   {
     "id": "v-edit-edit",
@@ -275,9 +275,9 @@
     "id": "v-edit-hd",
     "group": "全部功能·视频编辑",
     "name": "高清",
-    "status": "缺失",
-    "evidence": "src/desktop/main.ts:2693-2724（image:process 的 upscale 用 -frames:v 1 只输出单帧图）；无视频超分入口",
-    "note": "只有图片超分（canvas.js:7257 runUpscale），视频侧为零"
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:128（CV_CLOUD_OPS.hd，2×/4× 下拉）、7653（runCloudImageOp 按原图尺寸 × 倍数算 size 并校验返回尺寸）；src/desktop/main.ts:2793（editImageFile 传 size 到 images/edits）；本地超分 canvas.js:7431（runUpscale）",
+    "note": "图片侧有本地超分（ffmpeg lanczos）与云端按 size 请求放大；云端是否真放大取决于后端，返回尺寸不足时明确提示「当前图片接口不支持 N× 放大（请求 WxH，返回 WxH）」。视频超分仍为零"
   },
   {
     "id": "v-edit-desub",
@@ -315,41 +315,41 @@
     "id": "v-edit-frameshot",
     "group": "全部功能·视频编辑",
     "name": "片段截图",
-    "status": "缺失",
-    "evidence": "src/desktop/renderer/canvas.js:3287-3288（播放器只有“全屏”“另存为”两个动作，另存为保存整段视频）",
-    "note": "无“导出当前帧为图片”入口"
+    "status": "一致",
+    "evidence": "src/desktop/main.ts:3055（mcodex:media:frame 用 ffmpeg -ss … -frames:v 1 截帧并落成 assets/frame-*.png）；src/desktop/renderer/studio.html:3060（vdShotTime + vdRunShot）",
+    "note": "按指定秒数截一帧 PNG，生成为新图片节点"
   },
   {
     "id": "v-edit-replace",
     "group": "全部功能·视频编辑",
     "name": "元素替换",
-    "status": "缺失",
-    "evidence": "全仓检索“元素替换”无命中；video:ops 无相关动作",
-    "note": ""
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:128（CV_CLOUD_OPS.replace：requirePrompt，走图生图）、7653（runCloudImageOp）；src/desktop/renderer/studio.html:2865（#cvCloudPanel 提示词内联输入）；src/desktop/main.ts:2793（editImageFile → images/edits）",
+    "note": "图片侧按「把 A 换成 B」提示词走图生图实现，替换精度由后端模型决定；视频元素替换仍为零"
   },
   {
     "id": "v-edit-mocap",
     "group": "全部功能·视频编辑",
     "name": "深度动作捕捉",
-    "status": "缺失",
-    "evidence": "全仓检索“动作捕捉/mocap”无命中",
-    "note": ""
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:196（CV_CLOUD_VIDEO_OPS.mocap）、8083（cloudVideoMocap：驱动视频 / 目标素材两个节点下拉，路径带入请求）、7833（cloudVideoMotionKeys 扫视频槽位的附加参数与请求头）；src/desktop/renderer/studio.html:2893（#cvCloudVideoPanel 两个节点选择）；src/desktop/main.ts:3573（mocapRequest：projectSource 路径校验 + 构造 reference 请求 + 动作驱动能力判定）",
+    "note": "只做到「入口 + 选驱动视频 + 选目标图片/视频 + 请求构造与校验」：驱动视频与目标素材的绝对路径都会校验（必须落在项目目录内、驱动必须是视频、两者不能同文件），并组装成 mode=reference 的 references 请求体。硬限制在后端：视频接口配置只暴露地址 / 路径 / 模型 / 附加请求头 / 附加参数，服务商实现只透传请求头，没有 reference video / motion 驱动参数，所以面板固定提示「当前视频接口不支持动作驱动（需 reference video / motion 参数）」，状态区同时列出已构造的请求，不给普通图生视频结果冒充"
   },
   {
     "id": "v-edit-intro",
     "group": "全部功能·视频编辑",
     "name": "创意片头",
-    "status": "缺失",
-    "evidence": "全仓检索“片头”无命中；无片头模板/生成入口",
-    "note": ""
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:196（CV_CLOUD_VIDEO_OPS.intro：主题提示词 + 3/5/8/10 秒 + 9:16 / 1:1 / 16:9）、7979（cloudVideoIntro 复用 api.videoGenerate 通道，按模型能力收敛时长）、8003（结果落成新视频节点）；src/desktop/renderer/studio.html:2893（#cvCloudVideoPanel）；src/desktop/main.ts:3396（video:generate 既有通道，未新增请求实现）",
+    "note": "主题/风格提示词 + 时长 + 比例 → 走设置 → 模型接入的视频接口生成片头视频，结果落成新视频节点（原素材不动）。未配置视频接口时面板提示「请先在设置 → 模型接入配置视频接口」，接口报错原文透传；时长按各模型能力收敛并在状态区注明。缺口：没有片头模板库、标题文字动画编辑器与音乐卡点，只有提示词驱动"
   },
   {
     "id": "v-edit-crop",
     "group": "全部功能·视频编辑",
     "name": "画面裁切",
-    "status": "缺失",
-    "evidence": "src/desktop/main.ts:2901-2906（trim 只按 -ss/-to 切时间）；video:ops 无 crop/scale 画幅裁切参数",
-    "note": "有按时间裁剪，没有按画面空间裁切/改画幅"
+    "status": "一致",
+    "evidence": "src/desktop/main.ts:3028（mcodex:media:crop 用 crop 滤镜按比例居中裁切，输出 exports/crop-*.mp4）；src/desktop/renderer/studio.html:3043（vdCropRatio 四比例 + vdRunCrop）",
+    "note": "9:16 / 1:1 / 16:9 / 4:5 居中裁切，音轨直接 copy"
   },
   {
     "id": "v-edit-extend",
@@ -363,9 +363,9 @@
     "id": "v-edit-objremove",
     "group": "全部功能·视频编辑",
     "name": "主体消除",
-    "status": "缺失",
-    "evidence": "全仓检索“主体消除”无命中；图片侧只有区域 delogo/erase（main.ts:2693、2787）",
-    "note": ""
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:128（CV_CLOUD_OPS.remove：掩膜 + inpaint 提示词）、7653（runCloudImageOp）、8491/8576（掩膜黑白 PNG 落盘）；src/desktop/renderer/studio.html:2865（#cvCloudPanel 掩膜行）；src/desktop/main.ts:2793（editImageFile 带 mask 到 images/edits）",
+    "note": "图片侧：涂抹掩膜（或勾选交给后端）后走 inpaint 移除主体并补背景，效果依后端能力；视频主体消除仍为零"
   },
   {
     "id": "v-edit-cut",
@@ -379,17 +379,17 @@
     "id": "v-edit-smartmatte",
     "group": "全部功能·视频编辑",
     "name": "智能抠像",
-    "status": "缺失",
-    "evidence": "全仓检索“抠像/绿幕/chroma/matting”无命中",
-    "note": ""
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:128（CV_CLOUD_OPS.matting）、7653（runCloudImageOp）、7636（cloudHasAlpha）、8491/8576/8595（掩膜模式）；src/desktop/renderer/studio.html:3357（涂抹/橡皮/反选）；src/desktop/main.ts:2793（images/edits + mask/size）",
+    "note": "图片侧接「模型接入」图片接口做主体/发丝分离，输出是否透明由后端决定，不透明时面板明确提示；视频抠像（绿幕/chroma）仍为零"
   },
   {
     "id": "v-edit-vprompt",
     "group": "全部功能·视频编辑",
     "name": "视频提示词反推",
-    "status": "缺失",
-    "evidence": "src/desktop/renderer/canvas.js:2889（pickTextReverseImage 仅支持挑图片，回调固定报“当前模型接入不支持图片反推”，2898）；视频无任何反推入口",
-    "note": "连图片反推都是占位实现，视频侧完全没有"
+    "status": "一致",
+    "evidence": "src/desktop/main.ts:3382（describeVideoFrames：ffmpeg 按均匀间隔抽 3–5 帧 → chat/completions 多图 image_url 合成提示词）、3612（video:ai 统一入口）；src/desktop/renderer/canvas.js:196（CV_CLOUD_VIDEO_OPS.vprompt：抽帧数下拉）、8021（cloudVideoReversePrompt 写回 node.prompt 并同步视频卡片输入框）；src/desktop/renderer/studio.html:2893（#cvCloudVideoPanel）",
+    "note": "本地抽帧 + 视觉模型 + 写回提示词全链路真实：帧图落项目临时目录、请求后即清理；结果写入该视频节点的 prompt 并在面板展示。依赖大语言模型支持图片输入，不支持时沿用「当前模型接入不支持图片输入（视觉能力）」原文透传"
   },
   {
     "id": "i-edit-element",
@@ -403,25 +403,25 @@
     "id": "i-edit-multiangle",
     "group": "全部功能·图片编辑",
     "name": "多角度",
-    "status": "缺失",
-    "evidence": "全仓检索“多角度”无命中；无同图多机位/多视角生成入口",
-    "note": ""
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:128（CV_CLOUD_OPS.angle：7 个视角下拉，走图生图）、7653（runCloudImageOp）；src/desktop/renderer/studio.html:2865（#cvCloudPanel 内联视角下拉）；src/desktop/main.ts:2793（editImageFile → images/edits）",
+    "note": "用视角提示词（左前 45°/俯视 30°/背面 180° 等）驱动同一主体换机位，一次生成一个新节点；没有多视角批量或机位一致性约束"
   },
   {
     "id": "i-edit-gridsplit",
     "group": "全部功能·图片编辑",
     "name": "宫格切分",
-    "status": "缺失",
-    "evidence": "src/desktop/renderer/canvas.js:7608（openStitch）、7625（applyStitch）方向相反——只做多图拼成一图，无一图切成多图",
-    "note": "拼接有，切分没有"
+    "status": "一致",
+    "evidence": "canvas.js:7927 openGridSplit / applyGridSplit；studio.html:3301 #cvGridPanel",
+    "note": "2×2/3×3/4×4 本地裁切，落成 9/4/16 个新节点"
   },
   {
     "id": "i-edit-layersplit",
     "group": "全部功能·图片编辑",
     "name": "图层分离",
-    "status": "缺失",
-    "evidence": "全仓检索“图层分离”无命中；图片工具面板（studio.html:2669-2734）无该按钮",
-    "note": ""
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:128（CV_CLOUD_OPS.layers：主体层 / 背景层两条提示词）、7653（runCloudImageOp 顺序发两次请求）；src/desktop/main.ts:2793（editImageFile → images/edits）",
+    "note": "按后端能力用两次图生图请求拆出主体层与背景层，各落成一个新节点；不是真正的 alpha 分层/PSD 导出，主体层透明同样取决于后端"
   },
   {
     "id": "i-edit-pano720",
@@ -451,9 +451,9 @@
     "id": "i-edit-annotate",
     "group": "全部功能·图片编辑",
     "name": "标注",
-    "status": "缺失",
-    "evidence": "全仓检索“标注”在图片编辑面（canvas.js 图片工具、studio.html cvImagePanel）无命中",
-    "note": ""
+    "status": "一致",
+    "evidence": "canvas.js:8168 openAnnotate / 8362 saveAnnotate；studio.html:3323 #cvAnnotate",
+    "note": "箭头/矩形/椭圆/文字/画笔 + 撤销，保存为新图"
   },
   {
     "id": "i-edit-outpaint",
@@ -468,8 +468,8 @@
     "group": "全部功能·图片编辑",
     "name": "九宫格",
     "status": "一致",
-    "evidence": "src/desktop/renderer/canvas.js:7747（storySpec 解析 3x3）、7774（runStory 批量生成）、5232（createStoryboardGroup）；src/desktop/renderer/studio.html:2994-2998（2x2/3x3/5x5）、3005（全部成功后自动拼接）",
-    "note": "以“分镜批量生成 3x3 + 自动拼接”实现九宫格；需图片 Key"
+    "evidence": "canvas.js:7927 openGridSplit（3×3 档）/ studio.html:3301 #cvGridPanel",
+    "note": "与「宫格切分」同一实现：3×3 本地裁切为 9 张，原图保留"
   },
   {
     "id": "i-edit-light",
@@ -491,9 +491,9 @@
     "id": "i-edit-redraw",
     "group": "全部功能·图片编辑",
     "name": "重绘",
-    "status": "需云端或模型",
-    "evidence": "src/desktop/renderer/canvas.js:7288（runEdit → api.editImage）、9326（蒙版选择）；src/desktop/main.ts:2747-2748（无 imageBaseUrl / imageKey 直接报错）",
-    "note": "守卫在 main.ts:2747-2748（图片接口地址与 Key），属外部图片接口调用"
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:128（CV_CLOUD_OPS.inpaint：掩膜 + 提示词）、7653（runCloudImageOp）、8491/8576/8595（掩膜模式：涂抹 / 橡皮 / 反选）；src/desktop/renderer/studio.html:2865（#cvCloudPanel 掩膜行）、3357（#cvAnnotMaskTools）；src/desktop/main.ts:2793（images/edits 带 mask）",
+    "note": "掩膜 + 提示词走 inpaint，未涂抹区域保持原样，结果落成新节点；接口未配置时面板提示「请先在设置 → 模型接入配置图片接口」"
   },
   {
     "id": "i-edit-crop",
@@ -507,9 +507,9 @@
     "id": "i-edit-iprompt",
     "group": "全部功能·图片编辑",
     "name": "图片提示词反推",
-    "status": "缺失",
-    "evidence": "src/desktop/renderer/canvas.js:2889-2903（pickTextReverseImage 选完图后固定回调“当前模型接入不支持图片反推，请配置视觉模型”）",
-    "note": "只有占位入口，没有任何执行逻辑；连视觉模型调用都未接"
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:128（CV_CLOUD_OPS.reverse）、7653（runCloudImageOp 的 llm 分支：7674 调 IPC、7678 写回 node.prompt 并同步图片编辑卡）；src/desktop/preload.ts:150（describeImage）；src/desktop/main.ts:2843（describeImagePrompt 用 chatConfig 读图 → chat/completions，image_url 传 base64）",
+    "note": "用设置 → 模型接入的大语言模型（视觉）读图反推中文提示词并写入该图片节点；模型不支持图片输入时明确报错（含 HTTP 状态与返回原文），不返回空结果。文本节点的「图片反推提示词」入口仍是占位"
   },
   {
     "id": "a-edit-trim",
@@ -523,25 +523,25 @@
     "id": "a-edit-customsplit",
     "group": "全部功能·音频编辑",
     "name": "自定义切分",
-    "status": "缺失",
-    "evidence": "全仓无音频切分 IPC（main.ts 无 audio:ops）；无按时间点切多段的入口",
-    "note": ""
+    "status": "一致",
+    "evidence": "src/desktop/main.ts:3115（mcodex:media:audio-trim 按起止秒裁出 mp3）；src/desktop/renderer/studio.html:3076（vdSplitStart/vdSplitEnd + vdRunSplit）",
+    "note": "起止秒内裁剪出片段，生成为新音频节点"
   },
   {
     "id": "a-edit-smartsplit",
     "group": "全部功能·音频编辑",
     "name": "智能切分",
-    "status": "缺失",
-    "evidence": "ASR 只产出字幕 SRT（studio.html:1933-1957，main.ts 语音识别走 mediaScript），不产出音频切分点",
-    "note": ""
+    "status": "部分",
+    "evidence": "src/desktop/main.ts:3169（mcodex:media:audio-split：silencedetect 探静音 → 静音中点切段，最多 10 段）",
+    "note": "只按静音切，不能识别语义/台词边界；切点不可预览微调"
   },
   {
     "id": "a-edit-speed",
     "group": "全部功能·音频编辑",
     "name": "变速",
-    "status": "缺失",
-    "evidence": "src/desktop/main.ts:2907-2912（speed 动作属 video:ops，同时处理视频与内嵌音轨）；画布/TTS 侧无独立音频变速入口",
-    "note": "音频单独变速为零；音量可在导出面板调（studio.html:2615 expVoiceVol）"
+    "status": "一致",
+    "evidence": "src/desktop/main.ts:3093（mcodex:media:audio-speed 用 atempo 链变速）；src/desktop/renderer/studio.html:3068（vdAudioFactor 五档 + vdRunAudioSpeed）",
+    "note": "0.5 / 0.75 / 1.25 / 1.5 / 2.0 五档，音高不变"
   },
   {
     "id": "util-charroom",

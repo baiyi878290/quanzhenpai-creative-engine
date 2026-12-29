@@ -65,9 +65,11 @@ const allElsHelper = `
 async function clickText(client, pattern, exact = false) {
   const box = await client.evaluate(`(() => {
     ${allElsHelper}
-    const els = allEls().filter((el) => el.offsetParent !== null && (el.textContent || '').trim());
+    const els = allEls().filter((el) => el.offsetParent !== null && ((el.textContent || '').trim() || el.getAttribute('aria-label') || el.getAttribute('title')));
     const matched = els.filter((node) => {
       const t = (node.textContent || '').trim();
+      const meta = ((node.getAttribute('aria-label') || '') + ' ' + (node.getAttribute('title') || '')).trim();
+      if (meta && new RegExp(${JSON.stringify(pattern)}).test(meta)) return true;
       return ${exact ? `t === ${JSON.stringify(pattern)}` : `new RegExp(${JSON.stringify(pattern)}).test(t) && t.length < 24`};
     }).sort((a, b) => (a.textContent || '').trim().length - (b.textContent || '').trim().length);
     const el = matched[0];
@@ -108,6 +110,37 @@ async function main() {
     const hit = await clickText(client, '^新建画布$', true) || await clickText(client, '新建画布');
     console.log(hit ? `已点击新建画布（${hit.text}）` : '未找到「新建画布」');
     await sleep(4000);
+  }
+
+  if (args.esc) {
+    await client.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await client.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await sleep(500);
+  }
+
+  if (args.coord) {
+    const [x, y] = String(args.coord).split(',').map(Number);
+    await client.click(x, y);
+    console.log(`已点击坐标 ${x},${y}`);
+    await sleep(2500);
+  }
+
+  if (args.find) {
+    const hits = await client.evaluate(`(() => {
+      ${allElsHelper}
+      const out = [];
+      for (const el of allEls()) {
+        const attrs = [...el.attributes].map((a) => a.name + '=' + a.value).join(' ');
+        const text = (el.textContent || '').trim().slice(0, 20);
+        if (attrs.includes(${JSON.stringify(args.find)}) || text === ${JSON.stringify(args.find)}) {
+          const r = el.getBoundingClientRect();
+          out.push({ tag: el.tagName, cls: (el.className || '').toString().slice(0, 60), attrs: attrs.slice(0, 180), text, rect: [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)], visible: el.offsetParent !== null });
+        }
+        if (out.length >= 8) break;
+      }
+      return out;
+    })()`);
+    console.log(JSON.stringify(hits, null, 1));
   }
 
   if (args.click) {

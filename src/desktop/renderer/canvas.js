@@ -22,7 +22,7 @@
     { keys: 'M', desc: '显示 / 隐藏小地图' },
     { keys: 'Ctrl+F', desc: '搜索画布节点与项目素材' },
     { keys: 'Esc', desc: '取消选择并关闭弹出面板' },
-    { keys: 'Alt+Shift', desc: '整理画布（自动排列节点）' },
+    { keys: 'Alt+Shift+F', desc: '整理画布（自动排列节点）' },
   ];
 
   /* 「全部功能」面板唯一数据源：分组、条目与顺序对齐参照画布，
@@ -32,53 +32,53 @@
     {
       group: '视频编辑',
       items: [
-        { name: '多语种翻配', status: '缺失' },
-        { name: '抠图', status: '缺失' },
+        { name: '多语种翻配', status: '部分', act: 'videoai:dub' },
+        { name: '抠图', status: '部分', act: 'cloud:cutout' },
         { name: '视频编辑', status: '一致', act: 'video' },
-        { name: '高清', status: '缺失' },
+        { name: '高清', status: '部分', act: 'cloud:hd' },
         { name: '去字幕', status: '一致', act: 'video' },
         { name: '片段重拍', status: '需云端或模型' },
         { name: '分离音视频', status: '一致', act: 'video' },
         { name: '逐帧拉片', status: '部分', act: 'framestep' },
-        { name: '片段截图', status: '缺失' },
-        { name: '元素替换', status: '缺失' },
-        { name: '深度动作捕捉', status: '缺失' },
-        { name: '创意片头', status: '缺失' },
-        { name: '画面裁切', status: '缺失' },
+        { name: '片段截图', status: '一致', act: 'video' },
+        { name: '元素替换', status: '部分', act: 'cloud:replace' },
+        { name: '深度动作捕捉', status: '部分', act: 'videoai:mocap' },
+        { name: '创意片头', status: '部分', act: 'videoai:intro' },
+        { name: '画面裁切', status: '一致', act: 'video' },
         { name: '智能续写', status: '需云端或模型' },
-        { name: '主体消除', status: '缺失' },
+        { name: '主体消除', status: '部分', act: 'cloud:remove' },
         { name: '片段截取', status: '一致', act: 'video' },
-        { name: '智能抠像', status: '缺失' },
-        { name: '视频提示词反推', status: '缺失' },
+        { name: '智能抠像', status: '部分', act: 'cloud:matting' },
+        { name: '视频提示词反推', status: '一致', act: 'videoai:vprompt' },
       ],
     },
     {
       group: '图片编辑',
       items: [
         { name: '元素编辑', status: '部分', act: 'image' },
-        { name: '多角度', status: '缺失' },
-        { name: '宫格切分', status: '缺失' },
-        { name: '图层分离', status: '缺失' },
+        { name: '多角度', status: '部分', act: 'cloud:angle' },
+        { name: '宫格切分', status: '一致', act: 'gridsplit' },
+        { name: '图层分离', status: '部分', act: 'cloud:layers' },
         { name: '720度全景图', status: '部分', act: 'pano' },
         { name: '人像质感调节', status: '部分', act: 'presets' },
         { name: '旋转', status: '一致', act: 'transform' },
-        { name: '标注', status: '缺失' },
+        { name: '标注', status: '一致', act: 'annotate' },
         { name: '扩图', status: '部分', act: 'image' },
-        { name: '九宫格', status: '缺失' },
+        { name: '九宫格', status: '一致', act: 'gridsplit' },
         { name: '打光', status: '部分', act: 'presets' },
         { name: '擦除', status: '一致', act: 'image' },
-        { name: '重绘', status: '需云端或模型' },
+        { name: '重绘', status: '部分', act: 'cloud:inpaint' },
         { name: '裁剪', status: '一致', act: 'transform' },
-        { name: '图片提示词反推', status: '缺失' },
+        { name: '图片提示词反推', status: '部分', act: 'cloud:reverse' },
       ],
     },
     {
       group: '音频编辑',
       items: [
         { name: '截取', status: '部分', act: 'timeline' },
-        { name: '自定义切分', status: '缺失' },
-        { name: '智能切分', status: '缺失' },
-        { name: '变速', status: '缺失' },
+        { name: '自定义切分', status: '一致', act: 'audio' },
+        { name: '智能切分', status: '部分', act: 'audio' },
+        { name: '变速', status: '一致', act: 'audio' },
       ],
     },
     {
@@ -95,16 +95,18 @@
   /* 需云端或模型：只说明真实原因，不创建占位产物 */
   const CV_ALLF_CLOUD_REASON = {
     智能续写: '智能续写依赖外部视频生成接口，需先在设置 → 模型接入配置接口地址与 Key',
-    重绘: '重绘依赖外部图片接口，需先在设置 → 模型接入配置图片接口地址与 Key',
     片段重拍: '片段重拍需要视频生成接口重跑该片段，需先在设置 → 模型接入配置接口地址与 Key',
   };
 
   /* 可点条目的去向说明，避免与参照画布的完整能力混淆 */
   const CV_ALLF_ACT_TITLE = {
-    video: '打开视频工具面板（裁剪 / 变速 / 调色 / 去字幕 / 分离音轨 / 转场）',
+    video: '打开视频工具面板（裁剪 / 变速 / 调色 / 去字幕 / 分离音轨 / 转场 / 画面裁切 / 片段截图）',
+    audio: '打开本地处理面板（音频变速 / 自定义切分 / 智能切分）',
     image: '打开图片工具面板（超分 / 擦除 / 扩图 / 局部重绘）',
     transform: '打开变换面板（裁剪比例 / 旋转 / 翻转 / 缩放）',
     pano: '打开全景拼接面板（需选中 2 张以上图片）',
+    gridsplit: '打开宫格切分面板（2×2 / 3×3 / 4×4，每格落成新图片节点）',
+    annotate: '打开图片标注编辑器（箭头 / 矩形 / 椭圆 / 文字 / 画笔）',
     story: '打开分镜批量生成（3x3 九宫格 + 自动拼接）',
     storyboard: '打开分镜组管理（整组重跑 = 重拍分镜静帧）',
     timeline: '打开时间线坞（拖动片段改起点与时长）',
@@ -112,6 +114,123 @@
     presets: '前往预设与模板（提示词模板）',
     '3d': '打开 3D 机位预览',
   };
+
+  /* 云端图片能力唯一参数表：9 项共用 runCloudImageOp 管线，这里只声明差异 */
+  const CV_CLOUD_ANGLES = [
+    ['左前 45°', '左前 45°'],
+    ['右前 45°', '右前 45°'],
+    ['正侧 90°', '正侧 90°'],
+    ['俯视 30°', '俯视 30°'],
+    ['仰视 30°', '仰视 30°'],
+    ['背面 180°', '背面 180°'],
+    ['正上方', '正上方'],
+  ];
+  const CV_CLOUD_OPS = {
+    cutout: {
+      name: '抠图',
+      mask: true,
+      prompt: '把画面主体完整抠出，去掉背景，输出透明背景 PNG',
+      transparent: true,
+      hint: '输出需为带透明通道的 PNG；后端返回不透明图时会明确提示',
+    },
+    matting: {
+      name: '智能抠像',
+      mask: true,
+      prompt: '智能分离人物、发丝与背景，边缘自然，输出透明背景 PNG',
+      transparent: true,
+      hint: '输出需为带透明通道的 PNG；后端返回不透明图时会明确提示',
+    },
+    hd: {
+      name: '高清',
+      mask: false,
+      prompt: '保持构图、内容与风格不变，提升清晰度、细节与材质质感',
+      fields: [{ key: 'factor', label: '放大倍数', options: [['2', '2×'], ['4', '4×']], value: '2' }],
+      upscale: true,
+      hint: '按原图尺寸 × 倍数请求后端；后端不放大时会明确提示',
+    },
+    angle: {
+      name: '多角度',
+      mask: false,
+      prompt: '保持主体、风格与光线一致，只改变观察视角',
+      fields: [{ key: 'angle', label: '视角', options: CV_CLOUD_ANGLES, value: '左前 45°' }],
+      angle: true,
+      hint: '走图生图，用视角提示词驱动同一主体换机位',
+    },
+    layers: {
+      name: '图层分离',
+      mask: false,
+      prompts: [
+        '只保留画面主体（人物 / 产品 / 动物等），去掉背景，输出透明背景 PNG',
+        '只保留完整背景场景，去掉主体，自然补全被主体遮挡的背景',
+      ],
+      hint: '分两次请求：主体层（透明）+ 背景层；后端不支持透明时主体层会提示',
+    },
+    replace: {
+      name: '元素替换',
+      mask: false,
+      prompt: '',
+      placeholder: '例如：把桌上的红杯子换成蓝色玻璃杯',
+      requirePrompt: true,
+      hint: '走图生图，按「把 A 换成 B」的指令改动指定元素',
+    },
+    remove: {
+      name: '主体消除',
+      mask: true,
+      prompt: '把涂抹区域里的主体完全移除，并按周围背景自然补全',
+      hint: '涂抹要移除的主体，后端按 inpaint 补全背景',
+    },
+    inpaint: {
+      name: '重绘',
+      mask: true,
+      prompt: '按提示词重绘涂抹区域，光照、透视与风格与原图一致',
+      hint: '涂抹要重绘的范围，未涂抹区域保持不变',
+    },
+    reverse: {
+      name: '图片提示词反推',
+      llm: true,
+      hint: '用设置 → 模型接入里的大语言模型读图，结果写入该图片节点的提示词',
+    },
+  };
+
+  /* 云端视频能力唯一参数表：4 项共用 runCloudVideoOp 管线，这里只声明差异 */
+  const CV_CLOUD_VIDEO_OPS = {
+    intro: {
+      name: '创意片头',
+      askPrompt: true,
+      placeholder: '主题与风格，例如：赛博朋克城市夜景开场，霓虹扫过片名',
+      fields: [
+        { key: 'duration', label: '时长', options: [['3', '3 秒'], ['5', '5 秒'], ['8', '8 秒'], ['10', '10 秒']], value: '5' },
+        { key: 'ratio', label: '比例', options: [['9:16', '9:16 竖屏'], ['1:1', '1:1 方形'], ['16:9', '16:9 横屏']], value: '16:9' },
+      ],
+      hint: '走设置 → 模型接入的视频接口按主题生成片头，结果落成新视频节点；时长与比例以接口模型能力为准',
+    },
+    vprompt: {
+      name: '视频提示词反推',
+      needNode: 'video',
+      fields: [{ key: 'frames', label: '抽帧数', options: [['3', '3 帧'], ['4', '4 帧'], ['5', '5 帧']], value: '4' }],
+      hint: '本地按均匀间隔抽帧，交给设置 → 模型接入的大语言模型读图合成视频提示词，并写回该视频节点的提示词',
+    },
+    dub: {
+      name: '多语种翻配',
+      needNode: 'video',
+      fields: [{
+        key: 'lang',
+        label: '目标语言',
+        value: 'en',
+        options: [['en', '英语'], ['ja', '日语'], ['ko', '韩语'], ['es', '西班牙语'], ['zh', '中文']],
+      }],
+      hint: '四步：抽音轨（本地 ffmpeg）→ 语音识别 → 翻译 → 语音合成 → 与画面合成（本地 ffmpeg）；识别与合成走设置 → 模型接入的语音识别 / 语音合成接口',
+    },
+    mocap: {
+      name: '深度动作捕捉',
+      hint: '参考视频驱动目标人物：需要视频接口支持 reference video / motion 参数；接口没有该能力时只构造并校验请求，不用普通图生视频冒充',
+    },
+  };
+
+  /* 云端视频能力的固定说明文案：面板与失败提示同源，避免两处措辞不一致 */
+  const CV_DUB_MISSING = '多语种翻配需要语音识别与语音合成接口，当前模型接入未配置该能力';
+  const CV_MOCAP_MISSING = '当前视频接口不支持动作驱动（需 reference video / motion 参数）';
+  const CV_MOTION_KEY = /motion|pose|driv|action|reference.?video/i;
 
   const cv = {
     mode: 'free',
@@ -128,6 +247,8 @@
     saveTimer: null,
     textTimer: null,
     running: new Set(),
+    /* 发布与分享的访问范围：随画布数据落盘（离线，仅本地状态） */
+    share: { access: 'private' },
   };
 
   const vp = () => $('cvViewport');
@@ -217,11 +338,16 @@
       btnPano.title = pics.length < 2 ? '选中 2 张以上图片后可用' : `把 ${pics.length} 张图拼成全景图`;
     }
     const videos = cv.nodes.filter((n) => cv.sel.has(n.id) && n.type === 'video' && n.src);
-    const canVideo = videos.length === 1 && cv.sel.size === 1;
+    const audios = cv.nodes.filter((n) => cv.sel.has(n.id) && n.type === 'audio' && n.src);
+    const canVideo = cv.sel.size === 1 && (videos.length === 1 || audios.length === 1);
     const btnVideo = $('cvVideoTools');
     if (btnVideo) {
       btnVideo.disabled = !canVideo;
-      btnVideo.title = canVideo ? '编辑选中视频：裁剪 / 变速 / 调色 / 去字幕 / 分离音轨 / 转场' : '选中单个有 src 的视频节点后可用';
+      btnVideo.title = canVideo
+        ? (audios.length
+          ? '本地处理选中音频：变速 / 自定义切分 / 智能切分'
+          : '编辑选中视频：裁剪 / 变速 / 调色 / 去字幕 / 分离音轨 / 转场 / 画面裁切 / 片段截图')
+        : '选中单个有 src 的视频或音频节点后可用';
     }
     const btnStory = $('cvStory');
     if (btnStory) {
@@ -251,7 +377,7 @@
 
   function closeCvPanels() {
     let closed = false;
-    ['cvSettingsPanel', 'cvShortcutsPanel', 'cvTransformPanel', 'cvStitchPanel', 'cvPanoPanel', 'cvStoryPanel', 'cvGroupPanel', 'cvVersionPanel', 'cvVideoPanel', 'cvLayersPanel', 'cvAllFeaturesPanel'].forEach((id) => {
+    ['cvSettingsPanel', 'cvShortcutsPanel', 'cvTransformPanel', 'cvStitchPanel', 'cvPanoPanel', 'cvStoryPanel', 'cvGroupPanel', 'cvVersionPanel', 'cvVideoPanel', 'cvLayersPanel', 'cvAllFeaturesPanel', 'cvAssetSquarePanel', 'cvPublishPanel', 'cvCloudVideoPanel'].forEach((id) => {
       const el = $(id);
       if (el && el.classList.contains('show')) {
         el.classList.remove('show');
@@ -392,7 +518,7 @@
   async function save() {
     const id = projectId();
     if (!id) return;
-    const res = await api.canvasSave(id, { mode: cv.mode, view: cv.view, nodes: cv.nodes, edges: cv.edges, groups: cv.groups, settings: ensureSettings() });
+    const res = await api.canvasSave(id, { mode: cv.mode, view: cv.view, nodes: cv.nodes, edges: cv.edges, groups: cv.groups, settings: ensureSettings(), share: cvShare() });
     const el = $('cvSaved');
     if (!res || !res.ok) {
       if (el) el.textContent = '保存失败';
@@ -7434,16 +7560,610 @@
     return runImageOp('imgRunOutpaint', 'outpaint', '扩图', { pad, mode: $('opMode').value });
   }
 
-  /* ── 视频工具：本地 FFmpeg 裁剪 / 变速 / 调色 / 去字幕 / 音轨 / 转场 ── */
+  /* ── 云端图片能力：抠图 / 智能抠像 / 高清 / 多角度 / 图层分离 / 元素替换 / 主体消除 / 重绘 / 提示词反推
+        9 项共用 runCloudImageOp 一条管线：参数组装 → IPC → 进度与失败提示 → 新节点（原节点不动） ── */
+  let cloudTarget = null;
+  let cloudOp = '';
+  let cloudMaskFile = '';
+  let cloudBusy = false;
+
+  function setCloudStatus(text) {
+    const el = $('cvCloudStatus');
+    if (el) el.textContent = text || '';
+  }
+
+  function cloudFail(message) {
+    setCloudStatus('失败：' + message);
+    toast(message);
+    return { ok: false, error: message };
+  }
+
+  function renderCloudParams(spec) {
+    const box = $('cvCloudParams');
+    if (!box) return;
+    box.textContent = '';
+    if (spec.llm) return;
+    const label = document.createElement('div');
+    label.className = 'sect-t';
+    label.textContent = spec.requirePrompt ? '替换指令' : '提示词';
+    const area = document.createElement('textarea');
+    area.id = 'cvCloudPrompt';
+    area.rows = 3;
+    area.value = spec.prompt || '';
+    area.placeholder = spec.placeholder || '描述希望得到的结果';
+    area.style.cssText = 'width:100%;margin-top:5px;background:#141414;border:1px solid var(--border);border-radius:8px;padding:7px 9px;color:#dcdcdc;font-size:12px;outline:none;font-family:inherit';
+    box.append(label, area);
+    (spec.fields || []).forEach((field) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:10px';
+      const name = document.createElement('span');
+      name.style.cssText = 'font-size:11.5px;color:var(--muted);flex:none;width:64px';
+      name.textContent = field.label;
+      const select = document.createElement('select');
+      select.className = 'mini-input';
+      select.id = 'cvCloudField-' + field.key;
+      select.style.flex = '1';
+      field.options.forEach(([value, text]) => select.appendChild(new Option(text, value)));
+      select.value = field.value;
+      row.append(name, select);
+      box.appendChild(row);
+    });
+  }
+
+  function openCloudImageOp(op, node) {
+    const spec = CV_CLOUD_OPS[op];
+    if (!spec) return toast('未知的云端图片能力');
+    if (!node || node.type !== 'image' || !node.src) return toast('先选中一张有图的图片节点');
+    cloudTarget = node;
+    cloudOp = op;
+    cloudMaskFile = '';
+    $('cvCloudTitle').textContent = spec.name;
+    $('cvCloudTarget').textContent = '· ' + (node.title || '图片');
+    $('cvCloudMaskRow').style.display = spec.mask ? 'block' : 'none';
+    $('cvCloudMaskName').value = '';
+    $('cvCloudMaskSkip').checked = false;
+    $('cvCloudHint').textContent = spec.hint || '';
+    renderCloudParams(spec);
+    closeOtherPanels('cvCloudPanel');
+    $('cvCloudPanel').classList.add('show');
+    const missing = spec.llm
+      ? !(typeof state !== 'undefined' && state.info && state.info.hasKey)
+      : !hasImageKey();
+    setCloudStatus(missing
+      ? (spec.llm ? '请先在设置 → 模型接入配置大语言模型' : '请先在设置 → 模型接入配置图片接口')
+      : '');
+  }
+
+  function cloudCollectOptions() {
+    const promptEl = $('cvCloudPrompt');
+    const field = (key) => {
+      const el = $('cvCloudField-' + key);
+      return el ? el.value : '';
+    };
+    return {
+      prompt: promptEl ? promptEl.value.trim() : '',
+      factor: field('factor') || '2',
+      angle: field('angle') || '左前 45°',
+      mask: cloudMaskFile || undefined,
+      skipMask: Boolean($('cvCloudMaskSkip') && $('cvCloudMaskSkip').checked),
+    };
+  }
+
+  /** 组装提示词：提示词 + 视角 + 水印约束，统一在这里拼，各能力不再各拼一套 */
+  function cloudPromptText(spec, opts) {
+    const parts = [];
+    if (spec.angle) parts.push(`${spec.prompt}，视角：${opts.angle || '左前 45°'}`);
+    else parts.push(spec.prompt || '');
+    if (spec.requirePrompt && opts.prompt) parts.push(opts.prompt);
+    else if (!spec.requirePrompt && opts.prompt && opts.prompt !== spec.prompt) parts.push(opts.prompt);
+    return parts.filter(Boolean).join('；');
+  }
+
+  /** 结果落成新节点：排在原节点右侧，原节点保持不动 */
+  function addCloudResultNode(res, title, node) {
+    return addNode({
+      id: uuid(),
+      type: 'image',
+      title: `${title} · ${node.title || '图片'}`,
+      src: res.path,
+      x: Math.round(node.x + (Number(node.w) || 280) + 32),
+      y: Math.round(node.y),
+      w: Number(node.w) || 280,
+    });
+  }
+
+  /** 采样缩略图判断结果图是否带透明像素 */
+  async function cloudHasAlpha(src) {
+    const img = await loadLocalImage(src);
+    const w = Math.max(1, Math.min(256, img.naturalWidth || 1));
+    const h = Math.max(1, Math.min(256, img.naturalHeight || 1));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, w, h);
+    const data = ctx.getImageData(0, 0, w, h).data;
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] < 250) return true;
+    }
+    return false;
+  }
+
+  /** 核心管线：op 决定语义，options 来自面板内联参数 */
+  async function runCloudImageOp(op, node, options) {
+    const spec = CV_CLOUD_OPS[op];
+    if (!spec) return cloudFail('未知的云端图片能力：' + op);
+    const id = projectId();
+    if (!id) return cloudFail('先打开或新建一个项目');
+    if (!node || node.type !== 'image' || !node.src || cv.nodes.indexOf(node) < 0) {
+      return cloudFail('先选中一张有图的图片节点');
+    }
+    const hasLlm = !!(typeof state !== 'undefined' && state.info && state.info.hasKey);
+    if (spec.llm ? !hasLlm : !hasImageKey()) {
+      return cloudFail(spec.llm ? '请先在设置 → 模型接入配置大语言模型' : '请先在设置 → 模型接入配置图片接口');
+    }
+    if (cloudBusy) return cloudFail('上一次请求还在进行，稍后再试');
+    const opts = options || (cloudOp === op ? cloudCollectOptions() : {});
+    const button = $('cvCloudRun');
+    cloudBusy = true;
+    if (button) button.disabled = true;
+    try {
+      const file = nodeFilePath(node);
+      if (spec.llm) {
+        setCloudStatus('正在用大语言模型读图反推提示词…');
+        const res = await api.describeImage({ id, file });
+        if (!res || !res.ok) throw new Error((res && res.error) || '反推失败');
+        const text = String(res.prompt || '').trim();
+        if (!text) throw new Error('反推没有返回内容');
+        node.prompt = text;
+        const card = $('cvImgEditorCard');
+        if (card && card.dataset.nodeId === node.id) {
+          const area = card.querySelector('.cv-img-prompt');
+          if (area) area.value = text;
+        }
+        pushHistory();
+        scheduleSave();
+        setCloudStatus('已完成，提示词已写入该图片节点：' + text);
+        toast('图片提示词已反推并填入节点');
+        return { ok: true, prompt: text };
+      }
+      if (spec.requirePrompt && !String(opts.prompt || '').trim()) {
+        throw new Error('先写替换指令，例如「把桌上的红杯子换成蓝色玻璃杯」');
+      }
+      const mask = spec.mask && !opts.skipMask ? (opts.mask || cloudMaskFile || undefined) : undefined;
+      if (spec.mask && !opts.skipMask && !mask) {
+        throw new Error('先在掩膜里涂抹要处理的范围，或勾选「不涂抹，交给后端按提示词处理」');
+      }
+      let size;
+      let original = null;
+      if (spec.upscale) {
+        const factor = Math.max(1, Math.min(4, Number(opts.factor) || 2));
+        original = await loadLocalImage(node.src);
+        const tw = Math.max(1, Math.round((original.naturalWidth || 1) * factor));
+        const th = Math.max(1, Math.round((original.naturalHeight || 1) * factor));
+        size = `${tw}x${th}`;
+      }
+      const prompts = spec.prompts || [cloudPromptText(spec, opts)];
+      const created = [];
+      for (let i = 0; i < prompts.length; i += 1) {
+        setCloudStatus(`${spec.name}请求中${prompts.length > 1 ? `（第 ${i + 1}/${prompts.length} 张）` : ''}，通常 10–40 秒…`);
+        const res = await api.editImage({ id, file, prompt: prompts[i], mask, size });
+        if (!res || !res.ok) throw new Error((res && res.error) || '图片接口没有返回结果');
+        const label = prompts.length > 1 ? `${spec.name} 第 ${i + 1} 层` : spec.name;
+        const newNode = addCloudResultNode(res, label, node);
+        if (!newNode) throw new Error('画布节点已达上限，结果未加入画布');
+        created.push({ res, node: newNode });
+      }
+      // 透明与放大是后端能力，按真实返回结果说明，不伪造成功
+      const notes = [];
+      if (spec.transparent && !(await cloudHasAlpha(created[0].res.path))) {
+        notes.push('当前图片接口不支持透明输出（返回图为不透明 PNG）');
+      }
+      if (spec.upscale && original) {
+        const out = await loadLocalImage(created[0].res.path);
+        const [tw] = String(size).split('x').map(Number);
+        if ((out.naturalWidth || 0) < Math.max(1, Math.round(tw * 0.95))) {
+          notes.push(`当前图片接口不支持 ${opts.factor || 2}× 放大（请求 ${size}，返回 ${out.naturalWidth}×${out.naturalHeight}）`);
+        }
+      }
+      if (notes.length) {
+        setCloudStatus(`${spec.name}已完成，但${notes.join('；')}`);
+        toast(notes[0]);
+        return { ok: true, results: created, notes };
+      }
+      setCloudStatus(`${spec.name}已完成，已生成 ${created.length} 个新节点（原节点未改动）`);
+      toast(`${spec.name}已完成`);
+      return { ok: true, results: created };
+    } catch (err) {
+      const message = err && err.message ? err.message : String(err);
+      // 失败原因原文透传：后端返回什么就显示什么
+      setCloudStatus('失败：' + message);
+      toast(`${spec.name}失败：${message}`);
+      return { ok: false, error: message };
+    } finally {
+      cloudBusy = false;
+      if (button) button.disabled = false;
+    }
+  }
+
+  /* ── 云端视频能力：创意片头 / 视频提示词反推 / 多语种翻配 / 深度动作捕捉
+        4 项共用 runCloudVideoOp 一条管线：配置校验 → IPC → 进度与失败提示 ── */
+  let cloudVideoTarget = null;
+  let cloudVideoOp = '';
+  let cloudVideoBusy = false;
+
+  function setCloudVideoStatus(text) {
+    const el = $('cvCloudVideoStatus');
+    if (el) el.textContent = text || '';
+  }
+
+  function cloudVideoFail(message) {
+    setCloudVideoStatus('失败：' + message);
+    toast(message);
+    return { ok: false, error: message };
+  }
+
+  async function cloudVideoConfigs() {
+    try {
+      const res = await api.apiConfigList();
+      return (res && res.configs) || {};
+    } catch {
+      return {};
+    }
+  }
+
+  /** 槽位可用：地址里没有 {占位} 且填了 Key */
+  function cloudVideoSlotReady(cfg) {
+    const baseUrl = String((cfg && cfg.baseUrl) || '').trim();
+    if (!baseUrl || baseUrl.includes('{')) return false;
+    return Boolean(String((cfg && cfg.apiKey) || '').trim());
+  }
+
+  /** 按固定顺序挑一个已配置的视频服务商 */
+  function cloudVideoPick(configs) {
+    for (const provider of ['ark', 'kling', 'happywan']) {
+      const meta = VIDEO_PROVIDER_META[provider];
+      const cfg = configs ? configs[meta.slot] : null;
+      if (cloudVideoSlotReady(cfg)) return { provider, meta, cfg };
+    }
+    return null;
+  }
+
+  /** 视频接口附加参数 / 请求头里是否出现动作驱动类键名 */
+  function cloudVideoMotionKeys(configs) {
+    const hits = [];
+    ['video', 'videoKling', 'videoHappywan'].forEach((slot) => {
+      const cfg = configs ? configs[slot] : null;
+      if (!cfg) return;
+      ['extra', 'headers'].forEach((field) => {
+        const text = String(cfg[field] || '').trim();
+        if (!text) return;
+        try {
+          Object.keys(JSON.parse(text) || {}).forEach((key) => {
+            if (CV_MOTION_KEY.test(key)) hits.push(`${slot}.${key}`);
+          });
+        } catch {
+          if (CV_MOTION_KEY.test(text)) hits.push(`${slot}.${field}`);
+        }
+      });
+    });
+    return hits;
+  }
+
+  function cloudVideoSelectedVideo() {
+    return cv.nodes.find((n) => cv.sel.has(n.id) && n.type === 'video' && n.src) || null;
+  }
+
+  function cloudVideoFillSelect(select, nodes, emptyText) {
+    if (!select) return;
+    const current = select.value;
+    select.innerHTML = '';
+    if (!nodes.length) {
+      select.appendChild(new Option(emptyText, ''));
+      return;
+    }
+    nodes.forEach((node, index) => {
+      select.appendChild(new Option(node.title || `${node.type === 'video' ? '视频' : '图片'} ${index + 1}`, node.id));
+    });
+    if (nodes.some((node) => node.id === current)) select.value = current;
+  }
+
+  /** 动作捕捉：驱动视频与目标素材都从画布节点里选，默认带上当前选中节点 */
+  function refreshCloudVideoNodes() {
+    const selected = cv.nodes.find((n) => cv.sel.has(n.id)) || null;
+    const videos = cv.nodes.filter((n) => n.type === 'video' && n.src);
+    const subjects = cv.nodes.filter((n) => (n.type === 'image' || n.type === 'video') && n.src);
+    const driver = $('cvCloudVideoDriver');
+    const subject = $('cvCloudVideoSubject');
+    cloudVideoFillSelect(driver, videos, '暂无视频节点');
+    cloudVideoFillSelect(subject, subjects, '暂无图片 / 视频节点');
+    if (driver && selected && selected.type === 'video' && selected.src) driver.value = selected.id;
+    const driverId = driver ? driver.value : '';
+    if (subject && selected && selected.id !== driverId && (selected.type === 'image' || selected.type === 'video') && selected.src) {
+      subject.value = selected.id;
+    }
+    if (subject && subject.value === driverId) {
+      const other = subjects.find((node) => node.id !== driverId);
+      if (other) subject.value = other.id;
+    }
+  }
+
+  function renderCloudVideoParams(spec) {
+    const box = $('cvCloudVideoParams');
+    if (!box) return;
+    box.textContent = '';
+    if (spec.askPrompt) {
+      const label = document.createElement('div');
+      label.className = 'sect-t';
+      label.textContent = '主题 / 风格提示词';
+      const area = document.createElement('textarea');
+      area.id = 'cvCloudVideoPrompt';
+      area.rows = 3;
+      area.placeholder = spec.placeholder || '描述希望的画面';
+      area.style.cssText = 'width:100%;margin-top:5px;background:#141414;border:1px solid var(--border);border-radius:8px;padding:7px 9px;color:#dcdcdc;font-size:12px;outline:none;font-family:inherit';
+      box.append(label, area);
+    }
+    (spec.fields || []).forEach((field) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:10px';
+      const name = document.createElement('span');
+      name.style.cssText = 'font-size:11.5px;color:var(--muted);flex:none;width:64px';
+      name.textContent = field.label;
+      const select = document.createElement('select');
+      select.className = 'mini-input';
+      select.id = 'cvCloudVideoField-' + field.key;
+      select.style.flex = '1';
+      field.options.forEach(([value, text]) => select.appendChild(new Option(text, value)));
+      select.value = field.value;
+      row.append(name, select);
+      box.appendChild(row);
+    });
+  }
+
+  function cloudVideoCollectOptions() {
+    const promptEl = $('cvCloudVideoPrompt');
+    const field = (key) => {
+      const el = $('cvCloudVideoField-' + key);
+      return el ? el.value : '';
+    };
+    return {
+      prompt: promptEl ? promptEl.value.trim() : '',
+      duration: Number(field('duration')) || 5,
+      ratio: field('ratio') || '16:9',
+      frames: Number(field('frames')) || 4,
+      lang: field('lang') || 'en',
+    };
+  }
+
+  /** 打开面板时的能力提示：未配置就明说，不假装可用 */
+  function cloudVideoReadyIssue(op, configs) {
+    const spec = CV_CLOUD_VIDEO_OPS[op];
+    if (!spec) return '未知的云端视频能力';
+    if (op === 'intro') return cloudVideoPick(configs) ? '' : '请先在设置 → 模型接入配置视频接口';
+    if ((op === 'vprompt' || op === 'dub') && !cloudVideoTarget) return `先选中一个视频节点，再执行${spec.name}`;
+    if (op === 'vprompt') {
+      const llmReady = !!(typeof state !== 'undefined' && state.info && state.info.hasKey) || cloudVideoSlotReady(configs.llm);
+      return llmReady ? '' : '请先在设置 → 模型接入配置大语言模型';
+    }
+    if (op === 'dub') {
+      const ready = cloudVideoSlotReady(configs.asr) && cloudVideoSlotReady(configs.tts);
+      return ready ? '' : CV_DUB_MISSING;
+    }
+    const hasDriver = Boolean($('cvCloudVideoDriver') && $('cvCloudVideoDriver').value);
+    const hasSubject = Boolean($('cvCloudVideoSubject') && $('cvCloudVideoSubject').value);
+    if (!hasDriver || !hasSubject) return '先在画布中放入驱动视频节点与目标图片 / 视频节点';
+    return cloudVideoMotionKeys(configs).length ? '' : CV_MOCAP_MISSING;
+  }
+
+  async function openCloudVideoOp(op, node) {
+    const spec = CV_CLOUD_VIDEO_OPS[op];
+    if (!spec) return toast('未知的云端视频能力');
+    cloudVideoOp = op;
+    const usable = node && cv.nodes.indexOf(node) >= 0 ? node : null;
+    cloudVideoTarget = spec.needNode === 'video'
+      ? (usable && usable.type === 'video' && usable.src ? usable : cloudVideoSelectedVideo())
+      : null;
+    $('cvCloudVideoTitle').textContent = spec.name;
+    $('cvCloudVideoTarget').textContent = cloudVideoTarget ? '· ' + (cloudVideoTarget.title || '视频') : '';
+    renderCloudVideoParams(spec);
+    $('cvCloudVideoNodes').style.display = op === 'mocap' ? 'block' : 'none';
+    if (op === 'mocap') refreshCloudVideoNodes();
+    $('cvCloudVideoHint').textContent = spec.hint || '';
+    closeOtherPanels('cvCloudVideoPanel');
+    $('cvCloudVideoPanel').classList.add('show');
+    const configs = await cloudVideoConfigs();
+    setCloudVideoStatus(cloudVideoReadyIssue(op, configs));
+  }
+
+  /** 创意片头：拼提示词交给现有视频生成通道，结果落成新视频节点 */
+  async function cloudVideoIntro(id, opts, configs) {
+    const pick = cloudVideoPick(configs);
+    if (!pick) throw new Error('请先在设置 → 模型接入配置视频接口');
+    const theme = String(opts.prompt || '').trim();
+    if (!theme) throw new Error('先写片头主题，例如「赛博朋克城市夜景开场，霓虹扫过片名」');
+    const caps = videoCapabilities(pick.cfg.model);
+    const asked = Math.max(3, Math.min(10, Number(opts.duration) || 5));
+    const duration = Math.min(caps.duration.max, Math.max(caps.duration.min, asked));
+    const note = duration !== asked ? `（该模型把时长收敛为 ${duration} 秒）` : '';
+    const ratio = ['9:16', '1:1', '16:9'].includes(opts.ratio) ? opts.ratio : '16:9';
+    const prompt = `创意片头：${theme}；画面比例 ${ratio}；时长 ${duration} 秒；节奏明快、构图简洁，画面中不出现水印、台标或字幕。`;
+    setCloudVideoStatus(`正在通过${pick.meta.name}生成片头，通常 1–3 分钟…`);
+    const res = await api.videoGenerate({
+      id,
+      nodeId: 'intro-' + Date.now(),
+      provider: pick.provider,
+      prompt,
+      ratio,
+      duration,
+      model: String(pick.cfg.model || '').trim() || undefined,
+      mode: 'text',
+    });
+    if (!res || !res.ok) throw new Error((res && res.error) || '视频接口没有返回结果');
+    const base = viewCenter();
+    const created = addNode({
+      id: uuid(),
+      type: 'video',
+      title: '创意片头 · ' + theme.slice(0, 10),
+      src: res.path,
+      prompt,
+      ratio,
+      x: Math.round(base.x - 260),
+      y: Math.round(base.y - 150),
+      w: 520,
+    });
+    if (!created) throw new Error('画布节点已达上限，结果未加入画布');
+    setCloudVideoStatus(`创意片头已完成：${pick.meta.name} · ${duration} 秒 · ${ratio}${note}，已生成新视频节点`);
+    toast('创意片头已生成');
+    return { ok: true, node: created, note };
+  }
+
+  /** 视频提示词反推：本地抽帧 + 视觉模型，结果写回该视频节点的提示词 */
+  async function cloudVideoReversePrompt(id, node, opts, configs) {
+    if (!node || node.type !== 'video' || !node.src || cv.nodes.indexOf(node) < 0) {
+      throw new Error('先选中一个视频节点，再执行视频提示词反推');
+    }
+    const llmReady = !!(typeof state !== 'undefined' && state.info && state.info.hasKey)
+      || cloudVideoSlotReady(configs && configs.llm);
+    if (!llmReady) throw new Error('请先在设置 → 模型接入配置大语言模型');
+    const frames = Math.max(3, Math.min(5, Number(opts.frames) || 4));
+    setCloudVideoStatus(`正在本地抽取 ${frames} 帧，并交给大语言模型读图…`);
+    const res = await api.videoAi({ op: 'vprompt', id, file: nodeFilePath(node), frames });
+    if (!res || !res.ok) throw new Error((res && res.error) || '视频提示词反推失败');
+    const text = String(res.prompt || '').trim();
+    if (!text) throw new Error('反推没有返回内容');
+    node.prompt = text;
+    const card = $('cvVideoEditorCard');
+    if (card && card.dataset.nodeId === node.id) {
+      const area = card.querySelector('.cv-vid-prompt');
+      if (area) area.value = text;
+    }
+    pushHistory();
+    scheduleSave();
+    setCloudVideoStatus(`已完成：已抽 ${res.frames || frames} 帧，提示词已写入该视频节点：` + text);
+    toast('视频提示词已反推并填入节点');
+    return { ok: true, prompt: text, frames: res.frames || frames };
+  }
+
+  /** 多语种翻配：未配置识别/合成接口时只做抽音轨，绝不伪造译文与配音 */
+  async function cloudVideoDub(id, node, opts, configs) {
+    if (!node || node.type !== 'video' || !node.src || cv.nodes.indexOf(node) < 0) {
+      throw new Error('先选中一个视频节点，再执行多语种翻配');
+    }
+    const ready = cloudVideoSlotReady(configs.asr) && cloudVideoSlotReady(configs.tts);
+    if (!ready) {
+      setCloudVideoStatus('正在抽出音轨（本地 ffmpeg）…');
+      const res = await api.videoOps({ id, action: 'extractAudio', file: nodeFilePath(node) });
+      if (!res || !res.ok) throw new Error((res && res.error) || '抽出音轨失败');
+      const file = String(res.path || '').replace('file:///', '');
+      setCloudVideoStatus(`部分实现：已抽出音轨 ${file}；${CV_DUB_MISSING}（识别 / 翻译 / 配音 / 合成均未执行）`);
+      toast('已抽出音轨；识别与配音未执行，未生成任何译制产物');
+      return { ok: false, partial: true, audio: res.path, error: CV_DUB_MISSING };
+    }
+    const lang = ['en', 'ja', 'ko', 'es', 'zh'].includes(opts.lang) ? opts.lang : 'en';
+    const langLabel = { en: '英语', ja: '日语', ko: '韩语', es: '西班牙语', zh: '中文' }[lang];
+    setCloudVideoStatus('翻配中：抽音轨 → 语音识别 → 翻译 → 语音合成 → 与画面合成…');
+    const res = await api.videoAi({ op: 'dub', id, file: nodeFilePath(node), lang });
+    if (!res || !res.ok) throw new Error((res && res.error) || '多语种翻配失败');
+    const created = addNode({
+      id: uuid(),
+      type: 'video',
+      title: `多语种翻配 · ${langLabel} · ${node.title || '视频'}`,
+      src: res.path,
+      x: Math.round(node.x + (Number(node.w) || 520) + 32),
+      y: Math.round(node.y),
+      w: 520,
+    });
+    if (!created) throw new Error('画布节点已达上限，结果未加入画布');
+    setCloudVideoStatus(`已完成（${langLabel}）：${(res.steps || []).join(' → ')}`);
+    toast(`多语种翻配已完成（${langLabel}）`);
+    return { ok: true, node: created, lang, steps: res.steps || [] };
+  }
+
+  /** 深度动作捕捉：校验驱动视频与目标素材并构造请求；接口无动作驱动参数时如实拒绝 */
+  async function cloudVideoMocap(id, configs) {
+    const driverId = $('cvCloudVideoDriver') ? $('cvCloudVideoDriver').value : '';
+    const subjectId = $('cvCloudVideoSubject') ? $('cvCloudVideoSubject').value : '';
+    const driver = cv.nodes.find((n) => n.id === driverId);
+    const subject = cv.nodes.find((n) => n.id === subjectId);
+    if (!driver || driver.type !== 'video' || !driver.src) throw new Error('先选择一个驱动视频节点（需已放入视频素材）');
+    if (!subject || !subject.src || (subject.type !== 'image' && subject.type !== 'video')) {
+      throw new Error('先选择一个目标图片或视频节点');
+    }
+    if (driver.id === subject.id) throw new Error('驱动视频与目标素材不能是同一个节点');
+    const pick = cloudVideoPick(configs);
+    setCloudVideoStatus('正在校验驱动视频与目标素材…');
+    const res = await api.videoAi({
+      op: 'mocap',
+      id,
+      driver: nodeFilePath(driver),
+      subject: nodeFilePath(subject),
+      subjectKind: subject.type,
+      provider: pick ? pick.provider : undefined,
+      model: pick ? String(pick.cfg.model || '').trim() : undefined,
+    });
+    const detail = `请求已构造并校验：驱动视频 ${nodeFilePath(driver)} → 目标${subject.type === 'image' ? '图片' : '视频'} ${nodeFilePath(subject)}，后端支持动作驱动后可直接发送`;
+    if (!res || !res.ok) {
+      const message = (res && res.error) || CV_MOCAP_MISSING;
+      setCloudVideoStatus(`${message}；${detail}`);
+      toast(message);
+      return { ok: false, error: message, request: res && res.request };
+    }
+    const created = addNode({
+      id: uuid(),
+      type: 'video',
+      title: `动作捕捉 · ${subject.title || '目标素材'}`,
+      src: res.path,
+      x: Math.round(subject.x + (Number(subject.w) || 520) + 32),
+      y: Math.round(subject.y),
+      w: 520,
+    });
+    if (!created) throw new Error('画布节点已达上限，结果未加入画布');
+    setCloudVideoStatus('动作捕捉已完成，已生成新视频节点');
+    return { ok: true, node: created };
+  }
+
+  /** 核心管线：op 决定语义，options 来自面板内联参数 */
+  async function runCloudVideoOp(op, node, options) {
+    const spec = CV_CLOUD_VIDEO_OPS[op];
+    if (!spec) return cloudVideoFail('未知的云端视频能力：' + op);
+    const id = projectId();
+    if (!id) return cloudVideoFail('先打开或新建一个项目');
+    if (cloudVideoBusy) return cloudVideoFail('上一次请求还在进行，稍后再试');
+    const target = node && cv.nodes.indexOf(node) >= 0 ? node : null;
+    const opts = options || cloudVideoCollectOptions();
+    const configs = await cloudVideoConfigs();
+    const button = $('cvCloudVideoRun');
+    cloudVideoBusy = true;
+    if (button) button.disabled = true;
+    try {
+      if (op === 'intro') return await cloudVideoIntro(id, opts, configs);
+      if (op === 'vprompt') return await cloudVideoReversePrompt(id, target, opts, configs);
+      if (op === 'dub') return await cloudVideoDub(id, target, opts, configs);
+      return await cloudVideoMocap(id, configs);
+    } catch (err) {
+      const message = err && err.message ? err.message : String(err);
+      // 失败原因原文透传：接口返回什么就显示什么
+      setCloudVideoStatus('失败：' + message);
+      toast(`${spec.name}失败：${message}`);
+      return { ok: false, error: message };
+    } finally {
+      cloudVideoBusy = false;
+      if (button) button.disabled = false;
+    }
+  }
+
+  /* ── 视频工具：本地 FFmpeg 裁剪 / 变速 / 调色 / 去字幕 / 音轨 / 转场 / 画面裁切 / 片段截图 ── */
   let videoTarget = null;
   let videoRunning = false;
-  const videoRunButtonIds = ['vdRunTrim', 'vdRunSpeed', 'vdRunGrade', 'vdRunRemoveSub', 'vdRunAudio', 'vdRunTransition'];
+  const videoRunButtonIds = ['vdRunTrim', 'vdRunSpeed', 'vdRunGrade', 'vdRunRemoveSub', 'vdRunAudio', 'vdRunTransition',
+    'vdRunCrop', 'vdRunShot', 'vdRunAudioSpeed', 'vdRunSplit', 'vdRunSmart'];
 
   function updateVideoRunButtons() {
     videoRunButtonIds.forEach((id) => {
-      $(id).disabled = videoRunning;
+      const btn = $(id);
+      if (btn) btn.disabled = videoRunning;
     });
-    if (!videoRunning && !$('vdSecond').value) $('vdRunTransition').disabled = true;
+    if (!videoRunning && $('vdSecond') && !$('vdSecond').value) $('vdRunTransition').disabled = true;
   }
 
   function refreshVideoSecondList() {
@@ -7468,12 +8188,16 @@
   }
 
   function openVideoTools() {
-    const videos = cv.nodes.filter((node) => cv.sel.has(node.id) && node.type === 'video' && node.src);
-    if (cv.sel.size !== 1 || videos.length !== 1) return toast('先选中一个有 src 的视频节点');
-    videoTarget = videos[0];
-    $('vdTarget').textContent = '· ' + (videoTarget.title || '视频');
-    const hasSecond = refreshVideoSecondList();
-    $('vdStatus').textContent = hasSecond ? '' : '画布中没有其他可用视频节点，无法制作转场';
+    const targets = cv.nodes.filter((node) => cv.sel.has(node.id) && node.src && (node.type === 'video' || node.type === 'audio'));
+    if (cv.sel.size !== 1 || targets.length !== 1) return toast('先选中一个有 src 的视频或音频节点');
+    videoTarget = targets[0];
+    const isAudio = videoTarget.type === 'audio';
+    $('vdTarget').textContent = (isAudio ? '· 音频 ' : '· ') + (videoTarget.title || '素材');
+    // 视频组 / 音频组按节点类型切换，避免把视频参数套到音频上
+    $('vdVideoGroup').style.display = isAudio ? 'none' : '';
+    $('vdAudioGroup').style.display = isAudio ? '' : 'none';
+    const hasSecond = isAudio ? 0 : refreshVideoSecondList();
+    $('vdStatus').textContent = !isAudio && !hasSecond ? '画布中没有其他可用视频节点，无法制作转场' : '';
     closeOtherPanels('cvVideoPanel');
     $('cvVideoPanel').classList.add('show');
   }
@@ -7575,12 +8299,120 @@
     return runVideoOp('transition', '转场', { file2: nodeFilePath(second) });
   }
 
+  /* ── 本地处理：画面裁切 / 片段截图 / 音频变速 / 自定义切分 / 智能切分 ── */
+  const CV_CROP_RATIOS = ['9:16', '1:1', '16:9', '4:5'];
+  const CV_AUDIO_FACTORS = [0.5, 0.75, 1.25, 1.5, 2];
+
+  function currentAudioTarget() {
+    if (!videoTarget || videoTarget.type !== 'audio' || !videoTarget.src || cv.nodes.indexOf(videoTarget) < 0) {
+      videoInputError('当前音频节点已失效，请重新选中音频并打开工具');
+      return null;
+    }
+    return videoTarget;
+  }
+
+  /** 本地处理产物落成新节点：按序右移，避免多段切分叠在一起 */
+  function addLocalResultNode(res, title, type, index) {
+    const base = viewCenter();
+    const isVideo = type === 'video';
+    const step = Number(index) || 0;
+    return addNode({
+      id: uuid(),
+      type,
+      title: title + ' · ' + ((videoTarget && videoTarget.title) || (isVideo ? '视频' : type === 'audio' ? '音频' : '图片')),
+      src: res.path,
+      x: Math.round(base.x - (isVideo ? 160 : 130) + step * 300),
+      y: Math.round(base.y - (isVideo ? 100 : 60)),
+      w: isVideo ? 320 : type === 'image' ? 280 : 260,
+    });
+  }
+
+  async function runLocalOp(kind, title, options) {
+    if (videoRunning) return;
+    if (!projectId()) return videoInputError('先打开或新建一个项目');
+    const isAudio = kind === 'audioSpeed' || kind === 'audioTrim' || kind === 'audioSplit';
+    const node = isAudio ? currentAudioTarget() : currentVideoTarget();
+    if (!node) return;
+    videoRunning = true;
+    updateVideoRunButtons();
+    $('vdStatus').textContent = '本地处理中…';
+    try {
+      const req = Object.assign({ id: projectId(), file: nodeFilePath(node) }, options || {});
+      let res;
+      if (kind === 'crop') res = await api.mediaCrop(req);
+      else if (kind === 'frame') res = await api.mediaFrame(req);
+      else if (kind === 'audioSpeed') res = await api.audioSpeed(req);
+      else if (kind === 'audioTrim') res = await api.audioTrim(req);
+      else res = await api.audioSmartSplit(req);
+      if (!res || !res.ok) throw new Error((res && res.error) || '本地处理失败');
+      if (kind === 'audioSplit') {
+        const items = Array.isArray(res.items) ? res.items : [];
+        let created = 0;
+        items.forEach((item, index) => {
+          if (addLocalResultNode(item, `智能切分 ${index + 1}`, 'audio', index)) created += 1;
+        });
+        if (!created) throw new Error('切分完成但画布节点已达上限，未加入画布');
+        $('vdStatus').textContent = `已切成 ${items.length} 段，生成 ${created} 个音频节点`
+          + (created < items.length ? '（其余受节点上限限制未加入）' : '')
+          + (res.truncated ? '（超过 10 段的部分未处理）' : '');
+      } else {
+        const type = kind === 'frame' ? 'image' : isAudio ? 'audio' : 'video';
+        const created = addLocalResultNode(res, title, type, 0);
+        if (!created) throw new Error('结果文件已生成，但画布节点已达上限，未加入画布');
+        $('vdStatus').textContent = '已完成，已生成新节点';
+      }
+      if (kind === 'crop') refreshVideoSecondList();
+    } catch (err) {
+      $('vdStatus').textContent = '失败：' + (err && err.message ? err.message : String(err));
+    } finally {
+      videoRunning = false;
+      updateVideoRunButtons();
+    }
+  }
+
+  function runVideoCrop() {
+    const ratio = $('vdCropRatio').value;
+    if (CV_CROP_RATIOS.indexOf(ratio) < 0) return videoInputError('请选择有效裁切比例（9:16 / 1:1 / 16:9 / 4:5）');
+    return runLocalOp('crop', '裁切 ' + ratio, { ratio });
+  }
+
+  function runVideoShot() {
+    const text = $('vdShotTime').value.trim();
+    const at = Number(text);
+    if (!text || !Number.isFinite(at) || at < 0) return videoInputError('截图时间点需为大于或等于 0 的数字');
+    return runLocalOp('frame', '截图 ' + at + 's', { at });
+  }
+
+  function runAudioSpeed() {
+    const factor = Number($('vdAudioFactor').value);
+    if (CV_AUDIO_FACTORS.indexOf(factor) < 0) return videoInputError('请选择有效音频倍速（0.5 / 0.75 / 1.25 / 1.5 / 2.0）');
+    return runLocalOp('audioSpeed', '变速 ' + factor + '×', { factor });
+  }
+
+  function runAudioTrim() {
+    const startText = $('vdSplitStart').value.trim();
+    const endText = $('vdSplitEnd').value.trim();
+    const start = Number(startText);
+    const end = Number(endText);
+    if (!startText || !Number.isFinite(start) || start < 0) return videoInputError('切分开始秒需为大于或等于 0 的数字');
+    if (!endText || !Number.isFinite(end) || end <= start) return videoInputError('切分结束秒需为数字，且必须大于开始秒');
+    return runLocalOp('audioTrim', '切分 ' + start + '–' + end + 's', { start, end });
+  }
+
+  function runAudioSmart() {
+    const noise = Number($('vdSilenceDb').value);
+    const minSilence = Number($('vdSilenceMin').value);
+    if (!Number.isFinite(noise) || noise > -10 || noise < -60) return videoInputError('静音阈值需在 -60 至 -10 dB 之间');
+    if (!Number.isFinite(minSilence) || minSilence < 0.1 || minSilence > 5) return videoInputError('最短静音需在 0.1 至 5 秒之间');
+    return runLocalOp('audioSplit', '智能切分', { noise, minSilence });
+  }
+
   /* ── 变换工具：本地 Canvas 裁剪 / 旋转 / 翻转 / 缩放 ── */
   let tfTargetNode = null;
   let stTargets = [];
 
   function closeOtherPanels(except) {
-    ['cvExportPanel', 'cvBatchPanel', 'cvComfyPanel', 'cvImagePanel', 'cvTransformPanel', 'cvStitchPanel', 'cvPanoPanel', 'cvStoryPanel', 'cvGroupPanel', 'cvVersionPanel', 'cvVideoPanel', 'cvSettingsPanel', 'cvShortcutsPanel', 'cvLayersPanel', 'cvAllFeaturesPanel']
+    ['cvExportPanel', 'cvBatchPanel', 'cvComfyPanel', 'cvImagePanel', 'cvCloudPanel', 'cvCloudVideoPanel', 'cvTransformPanel', 'cvStitchPanel', 'cvPanoPanel', 'cvStoryPanel', 'cvGroupPanel', 'cvVersionPanel', 'cvVideoPanel', 'cvSettingsPanel', 'cvShortcutsPanel', 'cvLayersPanel', 'cvAllFeaturesPanel', 'cvAssetSquarePanel', 'cvPublishPanel', 'cvGridPanel']
       .forEach((id) => {
         if (id !== except) $(id).classList.remove('show');
       });
@@ -7795,6 +8627,721 @@
     } finally {
       $('stApply').disabled = false;
     }
+  }
+
+  /* ── 宫格切分：本地 canvas 等分图片（2×2 / 3×3 / 4×4），每格落成新图片节点 ── */
+  let gsTarget = null;
+
+  function openGridSplit() {
+    const node = allfSingleImage();
+    if (!node) return toast('先选中一张图片节点');
+    gsTarget = node;
+    $('gsTarget').textContent = '· ' + (node.title || '图片');
+    $('gsStatus').textContent = '';
+    closeOtherPanels('cvGridPanel');
+    $('cvGridPanel').classList.add('show');
+  }
+
+  /** PNG 落盘并返回节点 src：与变换 / 拼接共用 canvasSaveDataUrl，不另建目录 */
+  async function savePngAsset(dataUrl, name) {
+    const res = await api.canvasSaveDataUrl(projectId(), name, dataUrl);
+    if (!res || !res.ok) throw new Error((res && res.error) || '保存失败');
+    return assetBase() ? assetBase() + res.name : res.path;
+  }
+
+  async function applyGridSplit() {
+    const node = gsTarget && cv.nodes.indexOf(gsTarget) >= 0 ? gsTarget : null;
+    if (!node || !node.src) return toast('先选中一张图片节点');
+    const n = Math.min(4, Math.max(2, Math.round(Number($('gsGrid').value) || 3)));
+    const limit = Number(canvasPrefs().nodeLimit) || 30;
+    if (cv.nodes.length + n * n > limit) {
+      return toast(`画布节点上限 ${limit}，放不下 ${n * n} 张切片，可先在画布设置中调整上限`);
+    }
+    $('gsApply').disabled = true;
+    $('gsStatus').textContent = '正在本地切分…';
+    try {
+      const img = await loadLocalImage(node.src);
+      const iw = img.naturalWidth || 1;
+      const ih = img.naturalHeight || 1;
+      const cellW = Math.max(1, Math.floor(iw / n));
+      const cellH = Math.max(1, Math.floor(ih / n));
+      // 新节点按原节点宽度均分，紧贴在原节点右侧、上下居中排布，原节点保持不变
+      const tileW = Math.max(90, Math.round((Number(node.w) || 280) / n));
+      const gap = 12;
+      const stepY = Math.round(tileW * (cellH / cellW)) + 74 + gap;
+      const gridH = n * stepY - gap;
+      const nodeH = nodeSize(node).h || 200;
+      const originX = Math.round(node.x + (Number(node.w) || 280) + 32);
+      const originY = Math.round(node.y + (nodeH - gridH) / 2);
+      let created = 0;
+      for (let i = 0; i < n * n; i += 1) {
+        const row = Math.floor(i / n);
+        const col = i % n;
+        const sx = col * cellW;
+        const sy = row * cellH;
+        const canvas = document.createElement('canvas');
+        // 最后一行 / 列吃掉除不尽的余数，保证拼回去与原图同尺寸
+        canvas.width = col === n - 1 ? iw - sx : cellW;
+        canvas.height = row === n - 1 ? ih - sy : cellH;
+        const ctx = canvas.getContext('2d');
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, sx, sy, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
+        const src = await savePngAsset(toDataUrlSafe(canvas), `grid-${i + 1}`);
+        const tile = addNode({
+          id: uuid(),
+          type: 'image',
+          title: `宫格 ${i + 1}/${n * n} · ${node.title || '图片'}`,
+          src,
+          x: originX + col * (tileW + gap),
+          y: originY + row * stepY,
+          w: tileW,
+        });
+        if (!tile) break;
+        created += 1;
+      }
+      if (!created) throw new Error('切分完成但画布节点已达上限，未加入画布');
+      $('gsStatus').textContent = `✓ 已切成 ${created} 张 ${n}×${n}（每格约 ${cellW}×${cellH}），原图保留`;
+      toast(`已生成 ${created} 张宫格切片`);
+    } catch (err) {
+      $('gsStatus').textContent = '✗ ' + (err && err.message ? err.message : String(err));
+    } finally {
+      $('gsApply').disabled = false;
+    }
+  }
+
+  /* ── 图片标注：整屏浮层，标注存图像像素坐标，滚轮缩放 / 空格或中键拖拽平移 ── */
+  const ANNOT_COLORS = ['#e5484d', '#f5a524', '#ffd60a', '#2fd07a', '#4aa8ff', '#ffffff'];
+  const annot = {
+    node: null,
+    img: null,
+    mode: 'annot',
+    items: [],
+    undoStack: [],
+    tool: 'arrow',
+    color: ANNOT_COLORS[0],
+    widthLevel: 2,
+    view: { x: 0, y: 0, k: 1 },
+    dpr: 1,
+    draft: null,
+    dragging: false,
+    panning: null,
+    spaceDown: false,
+    pending: null,
+    busy: false,
+    // 掩膜模式：图像尺寸的黑白掩膜 + 半透明预览层，输出 PNG 给云端管线
+    maskTool: 'brush',
+    maskCanvas: null,
+    maskCtx: null,
+    overlayCanvas: null,
+    overlayCtx: null,
+    maskStroke: null,
+    maskCallback: null,
+  };
+
+  function annotateOpen() {
+    const panel = $('cvAnnotate');
+    return !!(panel && panel.classList.contains('show'));
+  }
+
+  /** 线宽以图像像素计，按图幅换算，缩放后与画面观感一致 */
+  function annotStrokeWidth() {
+    const img = annot.img;
+    const minSide = img ? Math.min(img.naturalWidth || 1, img.naturalHeight || 1) : 1000;
+    return Math.max(2, Math.round(minSide / 260)) * annot.widthLevel;
+  }
+
+  function annotFontSize() {
+    const img = annot.img;
+    const minSide = img ? Math.min(img.naturalWidth || 1, img.naturalHeight || 1) : 1000;
+    return Math.max(14, Math.round(minSide / 22));
+  }
+
+  function annotToImage(clientX, clientY) {
+    const rect = $('cvAnnotStage').getBoundingClientRect();
+    const { x, y, k } = annot.view;
+    return { x: (clientX - rect.left - x) / k, y: (clientY - rect.top - y) / k };
+  }
+
+  function drawAnnotArrow(ctx, item) {
+    const { from, to } = item;
+    const angle = Math.atan2(to.y - from.y, to.x - from.x);
+    const head = Math.max(item.width * 3, 6);
+    const len = Math.hypot(to.x - from.x, to.y - from.y);
+    const shrink = Math.min(len * 0.5, head * 0.8);
+    ctx.beginPath();
+    ctx.lineWidth = item.width;
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(to.x - Math.cos(angle) * shrink, to.y - Math.sin(angle) * shrink);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(to.x, to.y);
+    ctx.lineTo(to.x - Math.cos(angle - 0.42) * head, to.y - Math.sin(angle - 0.42) * head);
+    ctx.lineTo(to.x - Math.cos(angle + 0.42) * head, to.y - Math.sin(angle + 0.42) * head);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  /** 单个标注：屏幕与导出共用同一套图像坐标绘制逻辑 */
+  function drawAnnotItem(ctx, item) {
+    if (!item) return;
+    ctx.save();
+    ctx.strokeStyle = item.color;
+    ctx.fillStyle = item.color;
+    ctx.lineWidth = item.width;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (item.tool === 'arrow') {
+      drawAnnotArrow(ctx, item);
+    } else if (item.tool === 'rect') {
+      ctx.strokeRect(
+        Math.min(item.from.x, item.to.x), Math.min(item.from.y, item.to.y),
+        Math.abs(item.to.x - item.from.x), Math.abs(item.to.y - item.from.y),
+      );
+    } else if (item.tool === 'ellipse') {
+      ctx.beginPath();
+      ctx.ellipse(
+        (item.from.x + item.to.x) / 2, (item.from.y + item.to.y) / 2,
+        Math.abs(item.to.x - item.from.x) / 2, Math.abs(item.to.y - item.from.y) / 2,
+        0, 0, Math.PI * 2,
+      );
+      ctx.stroke();
+    } else if (item.tool === 'pen') {
+      ctx.beginPath();
+      (item.points || []).forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+      ctx.stroke();
+    } else if (item.tool === 'text') {
+      ctx.font = `600 ${item.size}px "Microsoft YaHei",system-ui,sans-serif`;
+      ctx.textBaseline = 'top';
+      ctx.fillText(item.text, item.x, item.y);
+    }
+    ctx.restore();
+  }
+
+  function annotRedraw() {
+    const stage = $('cvAnnotStage');
+    const canvas = $('cvAnnotCanvas');
+    if (!stage || !canvas || !canvas.getContext) return;
+    const ctx = canvas.getContext('2d');
+    const dpr = annot.dpr || 1;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
+    const img = annot.img;
+    if (!img) return;
+    ctx.save();
+    ctx.translate(annot.view.x, annot.view.y);
+    ctx.scale(annot.view.k, annot.view.k);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0);
+    // 只允许在图片范围内落笔
+    ctx.beginPath();
+    ctx.rect(0, 0, img.naturalWidth || 1, img.naturalHeight || 1);
+    ctx.clip();
+    annot.items.concat(annot.draft ? [annot.draft] : []).forEach((item) => drawAnnotItem(ctx, item));
+    if (annot.mode === 'mask' && annot.overlayCanvas) ctx.drawImage(annot.overlayCanvas, 0, 0);
+    ctx.restore();
+  }
+
+  function annotResize() {
+    const stage = $('cvAnnotStage');
+    const canvas = $('cvAnnotCanvas');
+    if (!stage || !canvas) return;
+    const w = Math.max(1, stage.clientWidth);
+    const h = Math.max(1, stage.clientHeight);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    annot.dpr = dpr;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    annotRedraw();
+  }
+
+  function annotFitView() {
+    const stage = $('cvAnnotStage');
+    const img = annot.img;
+    if (!stage || !img) return;
+    const w = Math.max(1, stage.clientWidth);
+    const h = Math.max(1, stage.clientHeight);
+    const iw = img.naturalWidth || 1;
+    const ih = img.naturalHeight || 1;
+    const k = Math.min((w - 32) / iw, (h - 32) / ih, 1);
+    annot.view = { k, x: (w - iw * k) / 2, y: (h - ih * k) / 2 };
+    annotRedraw();
+  }
+
+  function syncAnnotToolState() {
+    document.querySelectorAll('#cvAnnotTools [data-annot]').forEach((btn) => {
+      btn.classList.toggle('on', btn.dataset.annot === annot.tool);
+    });
+    document.querySelectorAll('#cvAnnotColors [data-color]').forEach((btn) => {
+      btn.classList.toggle('on', btn.dataset.color === annot.color);
+    });
+    document.querySelectorAll('#cvAnnotWidths [data-width]').forEach((btn) => {
+      btn.classList.toggle('on', Number(btn.dataset.width) === annot.widthLevel);
+    });
+    document.querySelectorAll('#cvAnnotMaskTools [data-mask]').forEach((btn) => {
+      btn.classList.toggle('on', btn.dataset.mask === annot.maskTool);
+    });
+    const stage = $('cvAnnotStage');
+    if (stage) stage.style.cursor = annot.tool === 'text' && annot.mode !== 'mask' ? 'text' : 'crosshair';
+  }
+
+  /** 掩膜笔宽：按图像像素计，粗细档位当笔宽 */
+  function annotMaskWidth() {
+    const img = annot.img;
+    const minSide = img ? Math.min(img.naturalWidth || 1, img.naturalHeight || 1) : 1000;
+    return Math.max(6, Math.round(minSide / 90)) * annot.widthLevel;
+  }
+
+  /** 初始化图像尺寸的黑白掩膜与预览层（黑=保留，白=处理） */
+  function annotMaskInit(img) {
+    const w = Math.max(1, img.naturalWidth || 1);
+    const h = Math.max(1, img.naturalHeight || 1);
+    annot.maskCanvas = document.createElement('canvas');
+    annot.maskCanvas.width = w;
+    annot.maskCanvas.height = h;
+    annot.maskCtx = annot.maskCanvas.getContext('2d');
+    annot.maskCtx.fillStyle = '#000';
+    annot.maskCtx.fillRect(0, 0, w, h);
+    annot.overlayCanvas = document.createElement('canvas');
+    annot.overlayCanvas.width = w;
+    annot.overlayCanvas.height = h;
+    annot.overlayCtx = annot.overlayCanvas.getContext('2d');
+  }
+
+  /** 一段涂抹：掩膜落白色，橡皮落黑色，预览层同步红 / 擦除 */
+  function annotMaskStroke(from, to) {
+    if (!annot.maskCtx || !annot.overlayCtx) return;
+    const erasing = annot.maskTool === 'eraser';
+    const width = annotMaskWidth();
+    const dot = Math.hypot(to.x - from.x, to.y - from.y) < 0.6;
+    [['mask', erasing ? '#000000' : '#ffffff', erasing ? 'source-over' : 'source-over'],
+      ['overlay', 'rgba(229,72,77,.55)', erasing ? 'destination-out' : 'source-over']].forEach(([target, color, op]) => {
+      const ctx = target === 'mask' ? annot.maskCtx : annot.overlayCtx;
+      ctx.save();
+      ctx.globalCompositeOperation = op;
+      ctx.fillStyle = color;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      if (dot) {
+        ctx.beginPath();
+        ctx.arc(from.x, from.y, width / 2, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(from.x, from.y);
+        ctx.lineTo(to.x, to.y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    });
+  }
+
+  function annotMaskFill(color) {
+    if (!annot.maskCtx || !annot.overlayCtx) return;
+    const { width: w, height: h } = annot.maskCanvas;
+    annot.maskCtx.setTransform(1, 0, 0, 1, 0, 0);
+    annot.maskCtx.globalCompositeOperation = 'source-over';
+    annot.maskCtx.fillStyle = color;
+    annot.maskCtx.fillRect(0, 0, w, h);
+    annot.overlayCtx.setTransform(1, 0, 0, 1, 0, 0);
+    annot.overlayCtx.globalCompositeOperation = 'source-over';
+    annot.overlayCtx.clearRect(0, 0, w, h);
+    annotRedraw();
+  }
+
+  /** 反选：黑白互换后按新掩膜重建预览层 */
+  function annotMaskInvert() {
+    if (!annotateOpen() || annot.mode !== 'mask' || !annot.maskCtx) return;
+    const { width: w, height: h } = annot.maskCanvas;
+    const data = annot.maskCtx.getImageData(0, 0, w, h);
+    const px = data.data;
+    for (let i = 0; i < px.length; i += 4) {
+      const value = px[i] > 127 ? 0 : 255;
+      px[i] = value;
+      px[i + 1] = value;
+      px[i + 2] = value;
+      px[i + 3] = 255;
+    }
+    annot.maskCtx.putImageData(data, 0, 0);
+    const over = annot.overlayCtx;
+    over.setTransform(1, 0, 0, 1, 0, 0);
+    over.clearRect(0, 0, w, h);
+    over.globalCompositeOperation = 'source-over';
+    over.drawImage(annot.maskCanvas, 0, 0);
+    over.globalCompositeOperation = 'source-in';
+    over.fillStyle = 'rgba(229,72,77,.55)';
+    over.fillRect(0, 0, w, h);
+    over.globalCompositeOperation = 'source-over';
+    annotRedraw();
+  }
+
+  /** 掩膜落盘为黑白 PNG，交给云端管线当 mask 用 */
+  async function saveAnnotMask() {
+    const button = $('cvAnnotSave');
+    if (!annot.maskCanvas || annot.busy) return;
+    annot.busy = true;
+    if (button) button.disabled = true;
+    try {
+      const src = await savePngAsset(toDataUrlSafe(annot.maskCanvas), 'mask');
+      const file = safeDecode(String(src).replace(/^file:\/\/\//, '')).replace(/\//g, '\\');
+      const callback = annot.maskCallback;
+      closeAnnotate();
+      if (callback) callback(file, src);
+    } catch (err) {
+      toast(err && err.message ? err.message : String(err));
+    } finally {
+      annot.busy = false;
+      if (button) button.disabled = false;
+    }
+  }
+
+  function openAnnotate(options) {
+    const maskMode = Boolean(options && options.mask);
+    const node = (options && options.node) || allfSingleImage();
+    if (!node) return toast('先选中一张图片节点');
+    const panel = $('cvAnnotate');
+    if (!panel) return;
+    closeOtherPanels(maskMode ? 'cvCloudPanel' : '');
+    annot.node = node;
+    annot.img = null;
+    annot.mode = maskMode ? 'mask' : 'annot';
+    annot.maskCallback = maskMode && options && options.onMask ? options.onMask : null;
+    annot.items = [];
+    annot.undoStack = [];
+    annot.draft = null;
+    annot.dragging = false;
+    annot.panning = null;
+    annot.pending = null;
+    annot.maskStroke = null;
+    annot.maskCanvas = null;
+    annot.maskCtx = null;
+    annot.overlayCanvas = null;
+    annot.overlayCtx = null;
+    annot.view = { x: 0, y: 0, k: 1 };
+    $('cvAnnotTitle').textContent = maskMode ? '涂抹掩膜' : '标注';
+    $('cvAnnotMaskTools').style.display = maskMode ? 'flex' : 'none';
+    $('cvAnnotSave').textContent = maskMode ? '保存掩膜' : '保存为新节点';
+    $('cvAnnotName').textContent = '· ' + (node.title || '图片');
+    closeAnnotText();
+    panel.classList.toggle('mask-mode', maskMode);
+    panel.classList.add('show');
+    annotResize();
+    syncAnnotToolState();
+    loadLocalImage(node.src).then((img) => {
+      if (annot.node !== node || !annotateOpen()) return;
+      annot.img = img;
+      if (maskMode) annotMaskInit(img);
+      annotFitView();
+    }).catch((err) => {
+      if (annot.node !== node) return;
+      closeAnnotate();
+      toast(err && err.message ? err.message : '图片读取失败');
+    });
+  }
+
+  function closeAnnotate() {
+    const panel = $('cvAnnotate');
+    if (!panel || !panel.classList.contains('show')) return false;
+    panel.classList.remove('show');
+    closeAnnotText();
+    const canvas = $('cvAnnotCanvas');
+    if (canvas && canvas.getContext) {
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+    annot.node = null;
+    annot.img = null;
+    annot.mode = 'annot';
+    annot.items = [];
+    annot.undoStack = [];
+    annot.draft = null;
+    annot.dragging = false;
+    annot.panning = null;
+    annot.pending = null;
+    annot.maskStroke = null;
+    annot.maskCanvas = null;
+    annot.maskCtx = null;
+    annot.overlayCanvas = null;
+    annot.overlayCtx = null;
+    annot.maskCallback = null;
+    panel.classList.remove('mask-mode');
+    return true;
+  }
+
+  /** 标注内部的撤销栈，与主画布 pushHistory 互不影响 */
+  function annotCommit(item) {
+    annot.undoStack.push(JSON.stringify(annot.items));
+    if (annot.undoStack.length > 40) annot.undoStack.shift();
+    annot.items.push(item);
+    annot.draft = null;
+    annot.dragging = false;
+    annotRedraw();
+  }
+
+  function annotUndo() {
+    if (!annotateOpen()) return;
+    if (!annot.undoStack.length) return toast('没有可撤销的标注');
+    annot.items = JSON.parse(annot.undoStack.pop());
+    annotRedraw();
+  }
+
+  function annotClear() {
+    if (!annotateOpen()) return;
+    if (!annot.items.length) return;
+    annot.undoStack.push(JSON.stringify(annot.items));
+    annot.items = [];
+    annot.draft = null;
+    annotRedraw();
+  }
+
+  function openAnnotText(clientX, clientY, point) {
+    const stage = $('cvAnnotStage');
+    const wrap = $('cvAnnotText');
+    const rect = stage.getBoundingClientRect();
+    annot.pending = point;
+    wrap.classList.add('show');
+    wrap.style.left = Math.max(8, Math.min(rect.width - 250, clientX - rect.left - 40)) + 'px';
+    wrap.style.top = Math.max(8, Math.min(rect.height - 52, clientY - rect.top - 18)) + 'px';
+    const input = $('cvAnnotTextInput');
+    input.value = '';
+    input.focus();
+  }
+
+  function closeAnnotText() {
+    const wrap = $('cvAnnotText');
+    if (wrap) wrap.classList.remove('show');
+    annot.pending = null;
+  }
+
+  function commitAnnotText() {
+    const input = $('cvAnnotTextInput');
+    const text = (input ? input.value : '').trim();
+    const point = annot.pending;
+    closeAnnotText();
+    if (!text || !point) return;
+    annotCommit({
+      tool: 'text',
+      color: annot.color,
+      width: annotStrokeWidth(),
+      size: annotFontSize(),
+      x: point.x,
+      y: point.y,
+      text,
+    });
+  }
+
+  function annotPointerDown(e) {
+    if (!annotateOpen() || !annot.img) return;
+    const stage = $('cvAnnotStage');
+    // 空格 / 中键 / Alt 拖拽 = 平移，其余在选中的工具下绘制
+    if (e.button === 1 || annot.spaceDown || e.altKey) {
+      e.preventDefault();
+      annot.panning = { sx: e.clientX, sy: e.clientY, ox: annot.view.x, oy: annot.view.y };
+      if (stage.setPointerCapture) stage.setPointerCapture(e.pointerId);
+      stage.classList.add('panning');
+      return;
+    }
+    if (e.button !== 0 || annot.pending) return;
+    const point = annotToImage(e.clientX, e.clientY);
+    // 掩膜模式：按下即落笔，不产生标注图元
+    if (annot.mode === 'mask') {
+      annot.dragging = true;
+      annot.maskStroke = { last: point };
+      annotMaskStroke(point, point);
+      try { if (stage.setPointerCapture) stage.setPointerCapture(e.pointerId); } catch { /* 合成事件没有真实指针 */ }
+      annotRedraw();
+      return;
+    }
+    if (annot.tool === 'text') {
+      openAnnotText(e.clientX, e.clientY, point);
+      return;
+    }
+    const width = annotStrokeWidth();
+    annot.draft = annot.tool === 'pen'
+      ? { tool: 'pen', color: annot.color, width, points: [point] }
+      : { tool: annot.tool, color: annot.color, width, from: point, to: point };
+    annot.dragging = true;
+    if (stage.setPointerCapture) stage.setPointerCapture(e.pointerId);
+    annotRedraw();
+  }
+
+  function annotPointerMove(e) {
+    if (annot.panning) {
+      annot.view.x = annot.panning.ox + (e.clientX - annot.panning.sx);
+      annot.view.y = annot.panning.oy + (e.clientY - annot.panning.sy);
+      annotRedraw();
+      return;
+    }
+    if (!annot.dragging || !annot.draft) {
+      if (annot.mode === 'mask' && annot.dragging && annot.maskStroke) {
+        const point = annotToImage(e.clientX, e.clientY);
+        annotMaskStroke(annot.maskStroke.last, point);
+        annot.maskStroke.last = point;
+        annotRedraw();
+      }
+      return;
+    }
+    const point = annotToImage(e.clientX, e.clientY);
+    if (annot.draft.tool === 'pen') annot.draft.points.push(point);
+    else annot.draft.to = point;
+    annotRedraw();
+  }
+
+  function annotPointerUp() {
+    const stage = $('cvAnnotStage');
+    if (annot.panning) {
+      annot.panning = null;
+      if (stage) stage.classList.remove('panning');
+      return;
+    }
+    if (annot.mode === 'mask') {
+      annot.dragging = false;
+      annot.maskStroke = null;
+      return;
+    }
+    if (!annot.dragging) return;
+    annot.dragging = false;
+    const draft = annot.draft;
+    annot.draft = null;
+    if (!draft) {
+      annotRedraw();
+      return;
+    }
+    // 屏幕上不足 3px 的拖动视为误触
+    const min = 3 / Math.max(0.05, annot.view.k);
+    const keep = draft.tool === 'pen'
+      ? (draft.points || []).length > 1
+      : Math.hypot(draft.to.x - draft.from.x, draft.to.y - draft.from.y) > min;
+    if (keep) annotCommit(draft);
+    else annotRedraw();
+  }
+
+  function annotWheel(e) {
+    if (!annotateOpen() || !annot.img) return;
+    e.preventDefault();
+    const rect = $('cvAnnotStage').getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    const k = Math.min(8, Math.max(0.05, annot.view.k * (e.deltaY < 0 ? 1.12 : 1 / 1.12)));
+    const ratio = k / annot.view.k;
+    annot.view.x = px - (px - annot.view.x) * ratio;
+    annot.view.y = py - (py - annot.view.y) * ratio;
+    annot.view.k = k;
+    annotRedraw();
+  }
+
+  /** 把标注合成到原图尺寸的新图，落盘后生成新节点，原节点不动 */
+  async function saveAnnotate() {
+    const node = annot.node;
+    const img = annot.img;
+    if (!node || !img || annot.busy) return;
+    const button = $('cvAnnotSave');
+    annot.busy = true;
+    button.disabled = true;
+    try {
+      const iw = img.naturalWidth || 1;
+      const ih = img.naturalHeight || 1;
+      const canvas = document.createElement('canvas');
+      canvas.width = iw;
+      canvas.height = ih;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      annot.items.forEach((item) => drawAnnotItem(ctx, item));
+      const src = await savePngAsset(toDataUrlSafe(canvas), 'annotate');
+      const created = addNode({
+        id: uuid(),
+        type: 'image',
+        title: '标注 · ' + (node.title || '图片'),
+        src,
+        x: Math.round(node.x + (Number(node.w) || 280) + 32),
+        y: Math.round(node.y),
+        w: Number(node.w) || 280,
+      });
+      if (!created) throw new Error('画布节点已达上限，标注结果未加入画布');
+      closeAnnotate();
+      toast('已生成标注结果');
+    } catch (err) {
+      toast(err && err.message ? err.message : String(err));
+    } finally {
+      annot.busy = false;
+      button.disabled = false;
+    }
+  }
+
+  function bindAnnotate() {
+    const stage = $('cvAnnotStage');
+    if (!stage) return;
+    document.querySelectorAll('#cvAnnotTools [data-annot]').forEach((btn) => {
+      btn.onclick = () => {
+        annot.tool = btn.dataset.annot;
+        syncAnnotToolState();
+      };
+    });
+    document.querySelectorAll('#cvAnnotColors [data-color]').forEach((btn) => {
+      btn.onclick = () => {
+        annot.color = btn.dataset.color;
+        syncAnnotToolState();
+      };
+    });
+    document.querySelectorAll('#cvAnnotWidths [data-width]').forEach((btn) => {
+      btn.onclick = () => {
+        annot.widthLevel = Number(btn.dataset.width) || 2;
+        syncAnnotToolState();
+      };
+    });
+    $('cvAnnotUndo').onclick = annotUndo;
+    $('cvAnnotClear').onclick = annotClear;
+    document.querySelectorAll('#cvAnnotMaskTools [data-mask]').forEach((btn) => {
+      btn.onclick = () => {
+        annot.maskTool = btn.dataset.mask === 'eraser' ? 'eraser' : 'brush';
+        syncAnnotToolState();
+      };
+    });
+    $('cvAnnotMaskInvert').onclick = annotMaskInvert;
+    $('cvAnnotMaskClear').onclick = () => {
+      if (!annotateOpen() || annot.mode !== 'mask' || !annot.maskCtx) return;
+      annotMaskFill('#000000');
+    };
+    $('cvAnnotCancel').onclick = () => closeAnnotate();
+    $('cvAnnotSave').onclick = () => (annot.mode === 'mask' ? saveAnnotMask() : saveAnnotate());
+    $('cvAnnotTextOk').onclick = commitAnnotText;
+    $('cvAnnotTextCancel').onclick = closeAnnotText;
+    const input = $('cvAnnotTextInput');
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commitAnnotText();
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeAnnotText();
+      }
+    });
+    stage.addEventListener('pointerdown', annotPointerDown);
+    stage.addEventListener('pointermove', annotPointerMove);
+    stage.addEventListener('pointerup', annotPointerUp);
+    stage.addEventListener('pointercancel', annotPointerUp);
+    stage.addEventListener('wheel', annotWheel, { passive: false });
+    stage.addEventListener('contextmenu', (e) => e.preventDefault());
+    window.addEventListener('resize', () => {
+      if (annotateOpen()) annotResize();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (!annotateOpen()) return;
+      if (e.code !== 'Space') return;
+      if (/^(INPUT|TEXTAREA)$/.test(document.activeElement && document.activeElement.tagName)) return;
+      e.preventDefault();
+      annot.spaceDown = true;
+    }, true);
+    document.addEventListener('keyup', (e) => {
+      if (e.code === 'Space') annot.spaceDown = false;
+    }, true);
+    syncAnnotToolState();
   }
 
   /* ── 全景拼接：本地 OpenCV 智能拼接 / 顺序横拼 ── */
@@ -8205,6 +9752,7 @@
     cv.mode = (data && data.mode) || 'free';
     cv.view = (data && data.view) || { x: 40, y: 40, k: 1 };
     cv.settings = (data && data.settings) || Object.assign({}, DEFAULT_SETTINGS);
+    cv.share = Object.assign({ access: 'private' }, (data && data.share) || {});
     cv.sel.clear();
     cv.history = [snapshot()];
     cv.hIndex = 0;
@@ -8264,13 +9812,32 @@
   function allfRun(item) {
     const act = item.act;
     if (act === 'video') return openVideoTools();
+    if (act === 'audio') {
+      const node = cv.nodes.find((n) => cv.sel.has(n.id) && n.type === 'audio' && n.src);
+      if (!node) return toast('先选中一个音频节点，再执行' + item.name);
+      return openVideoTools();
+    }
     if (act === 'image') {
       const node = allfSingleImage();
       if (!node) return toast('先选中一张有图的图片节点，再执行' + item.name);
       return openImageTools(node);
     }
+    if (act.startsWith('cloud:')) {
+      const node = allfSingleImage();
+      if (!node) return toast('先选中一张有图的图片节点，再执行' + item.name);
+      return openCloudImageOp(act.slice(6), node);
+    }
+    if (act.startsWith('videoai:')) {
+      const op = act.slice(8);
+      const spec = CV_CLOUD_VIDEO_OPS[op];
+      // 未选中节点也照开面板：面板负责说明缺什么，能力提示不藏在 toast 里
+      const node = spec && spec.needNode === 'video' ? cloudVideoSelectedVideo() : null;
+      return openCloudVideoOp(op, node);
+    }
     if (act === 'transform') return openTransform();
     if (act === 'pano') return openPano();
+    if (act === 'gridsplit') return openGridSplit();
+    if (act === 'annotate') return openAnnotate();
     if (act === 'story') return openStory();
     if (act === 'storyboard') return openGroupPanel();
     if (act === 'timeline') return openCvTimeline();
@@ -8308,7 +9875,11 @@
             toast(CV_ALLF_CLOUD_REASON[item.name] || item.name + '需要配置生成后端');
           };
         } else if (item.act) {
-          btn.title = CV_ALLF_ACT_TITLE[item.act] || item.name;
+          btn.title = item.act.startsWith('cloud:')
+            ? `打开云端图片面板执行${item.name}（走设置 → 模型接入的图片接口）`
+            : item.act.startsWith('videoai:')
+              ? `打开云端视频面板执行${item.name}（视频 / 语音 / 语言模型接口，未配置时面板会说明）`
+              : (CV_ALLF_ACT_TITLE[item.act] || item.name);
           btn.onclick = () => {
             closeAllFeatures();
             allfRun(item);
@@ -8331,6 +9902,398 @@
     panel.classList.add('show');
   }
 
+  /* ── 切换视图：节点画布 / 故事板（卡片流，非对话式分镜板） ── */
+  const ASSET_SQUARE_TABS = [
+    { id: 'role', label: '角色', kind: 'template', templateGroup: '角色与场景', hint: '提示词模板 · 角色与场景' },
+    { id: 'style', label: '风格', kind: 'preset', category: 'style', hint: '图片节点 · 风格预设' },
+    { id: 'color', label: '配色', kind: 'preset', category: 'color', hint: '图片节点 · 配色预设' },
+    { id: 'comp', label: '构图', kind: 'preset', category: 'comp', hint: '图片节点 · 构图预设' },
+    { id: 'rhythm', label: '节奏', kind: 'preset', category: 'rhythm', hint: '视频节点 · 节奏预设' },
+    { id: 'fx', label: '特效', kind: 'preset', category: 'camera', hint: '视频节点 · 镜头预设' },
+    { id: 'prompt', label: '提示词', kind: 'template', hint: '提示词模板（全部）' },
+    { id: 'mine', label: '我的', kind: 'custom', hint: '设置中心 · 我的风格' },
+  ];
+  const assetSquareState = { tab: 'role' };
+  const publishState = { tab: 'share' };
+
+  function cvViewNow() {
+    const view = $('cvStoryboardView');
+    return view && view.classList.contains('show') ? 'storyboard' : 'canvas';
+  }
+
+  function renderViewMenuState() {
+    const now = cvViewNow();
+    document.querySelectorAll('#cvViewMenu [data-view]').forEach((btn) => {
+      const on = btn.dataset.view === now;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+  }
+
+  function closeViewMenu() {
+    const menu = $('cvViewMenu');
+    if (!menu || !menu.classList.contains('show')) return;
+    menu.classList.remove('show');
+    const btn = $('cvViewBtn');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+
+  function toggleViewMenu() {
+    const menu = $('cvViewMenu');
+    const btn = $('cvViewBtn');
+    if (!menu) return;
+    const willShow = !menu.classList.contains('show');
+    closeOtherPanels('');
+    if (!willShow) return closeViewMenu();
+    closeStoryboard();
+    menu.classList.add('show');
+    if (btn) btn.setAttribute('aria-expanded', 'true');
+    renderViewMenuState();
+  }
+
+  /** 故事板数据：分镜组优先，其余图片 / 视频节点归入「未分组镜头」 */
+  function storyboardSections() {
+    const byPos = (a, b) => a.x - b.x || a.y - b.y;
+    const sections = cv.groups
+      .filter((group) => group.kind === 'storyboard')
+      .map((group) => ({
+        name: group.name || '分镜组',
+        nodes: cv.nodes.filter((node) => node.group === group.id).sort(byPos),
+      }))
+      .filter((section) => section.nodes.length);
+    const loose = cv.nodes
+      .filter((node) => !node.group && (node.type === 'image' || node.type === 'video'))
+      .sort(byPos);
+    if (loose.length) sections.push({ name: '未分组镜头', nodes: loose });
+    return sections;
+  }
+
+  function storyboardThumb(node, index) {
+    const box = document.createElement('div');
+    box.className = 'cv-sb-thumb';
+    const src = String(node.src || '');
+    if (src && /\.(mp4|mov|mkv|webm|avi|m4v)$/i.test(src)) {
+      const video = document.createElement('video');
+      video.src = src;
+      video.muted = true;
+      video.preload = 'metadata';
+      video.playsInline = true;
+      video.addEventListener('loadedmetadata', () => {
+        try {
+          video.currentTime = Math.min(0.1, Number(video.duration) || 0.1);
+        } catch (err) {
+          /* 取首帧失败时保留黑底，不影响卡片 */
+        }
+      }, { once: true });
+      box.appendChild(video);
+    } else if (src) {
+      const img = document.createElement('img');
+      img.src = src;
+      img.alt = (node.title || '分镜') + '缩略图';
+      img.draggable = false;
+      box.appendChild(img);
+    } else {
+      const ph = document.createElement('span');
+      ph.textContent = '未生成画面';
+      box.appendChild(ph);
+    }
+    const badge = document.createElement('span');
+    badge.className = 'idx';
+    badge.textContent = String(index + 1);
+    box.appendChild(badge);
+    return box;
+  }
+
+  function storyboardCard(node, index) {
+    const card = document.createElement('div');
+    card.className = 'cv-sb-card';
+    card.dataset.nodeId = node.id;
+    const body = document.createElement('div');
+    body.className = 'cv-sb-card-body';
+    const title = document.createElement('div');
+    title.className = 'cv-sb-card-title';
+    title.textContent = node.title || node.name || typeLabel(node.type);
+    const text = document.createElement('div');
+    text.className = 'cv-sb-card-text';
+    text.textContent = String(node.prompt || node.text || '').trim() || '暂无文案';
+    const locate = document.createElement('button');
+    locate.type = 'button';
+    locate.className = 'btn';
+    locate.textContent = '定位到节点';
+    locate.onclick = () => locateStoryboardNode(node);
+    body.append(title, text, locate);
+    card.append(storyboardThumb(node, index), body);
+    return card;
+  }
+
+  function renderStoryboard() {
+    const body = $('cvSbBody');
+    if (!body) return;
+    body.textContent = '';
+    const sections = storyboardSections();
+    if (!sections.length) {
+      const empty = document.createElement('div');
+      empty.className = 'cv-sb-empty';
+      empty.textContent = '还没有分镜，先在节点画布生成或添加';
+      body.appendChild(empty);
+      return;
+    }
+    sections.forEach((section) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'cv-sb-group';
+      const name = document.createElement('div');
+      name.className = 'cv-sb-group-title';
+      name.textContent = `${section.name} · ${section.nodes.length} 格`;
+      const grid = document.createElement('div');
+      grid.className = 'cv-sb-grid';
+      section.nodes.forEach((node, index) => grid.appendChild(storyboardCard(node, index)));
+      wrap.append(name, grid);
+      body.appendChild(wrap);
+    });
+  }
+
+  function openStoryboard() {
+    closeCvPanels();
+    closeViewMenu();
+    renderStoryboard();
+    const view = $('cvStoryboardView');
+    view.classList.add('show');
+    view.setAttribute('aria-hidden', 'false');
+    renderViewMenuState();
+  }
+
+  /** 关闭故事板；返回是否真的关过（Esc 需先短路到这里） */
+  function closeStoryboard() {
+    const view = $('cvStoryboardView');
+    if (!view || !view.classList.contains('show')) return false;
+    view.classList.remove('show');
+    view.setAttribute('aria-hidden', 'true');
+    renderViewMenuState();
+    return true;
+  }
+
+  function locateStoryboardNode(node) {
+    if (!node) return;
+    closeStoryboard();
+    selectOnly(node.id);
+    centerOnNode(node);
+  }
+
+  /* ── 素材广场：全部取自本机预设库 / 提示词模板 / 用户自定义 ── */
+  function presetCategoryByKey(key) {
+    return VIDEO_PRESET_CATEGORIES.find((category) => category.key === key) || null;
+  }
+
+  function assetSquareTab(id) {
+    return ASSET_SQUARE_TABS.find((tab) => tab.id === id) || ASSET_SQUARE_TABS[0];
+  }
+
+  function assetSquareEntries(tab) {
+    if (tab.kind === 'template') {
+      const templates = (presetCat.data && presetCat.data.promptTemplates) || [];
+      const list = tab.templateGroup ? templates.filter((tpl) => tpl.group === tab.templateGroup) : templates;
+      return list.map((tpl) => ({ kind: 'template', id: tpl.id, name: tpl.name || tpl.id, desc: tpl.desc || '', data: tpl }));
+    }
+    if (tab.kind === 'custom') {
+      return customVisualPresetList().map((item) => ({
+        kind: 'preset',
+        id: item.id,
+        name: item.name,
+        desc: item.affix || '',
+        category: presetCategoryByKey('style'),
+        data: item,
+      }));
+    }
+    const category = presetCategoryByKey(tab.category);
+    if (!category) return [];
+    return visualPresetOptions(category)
+      .filter((item) => item.id)
+      .map((item) => ({ kind: 'preset', id: item.id, name: item.name, desc: item.affix || '', category, data: item }));
+  }
+
+  function assetSquareCard(entry) {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'cv-sq-card';
+    card.title = entry.desc || entry.name;
+    const thumb = document.createElement('div');
+    thumb.className = 'cv-sq-thumb';
+    if (entry.kind === 'preset' && Array.isArray(entry.data.colors) && entry.data.colors.length) {
+      const swatch = document.createElement('div');
+      swatch.className = 'cv-sq-swatch';
+      entry.data.colors.forEach((color) => {
+        const cell = document.createElement('i');
+        cell.style.background = color;
+        swatch.appendChild(cell);
+      });
+      thumb.appendChild(swatch);
+    } else if (entry.kind === 'preset') {
+      attachPresetThumbImage(thumb, entry.data);
+      if (!thumb.childElementCount) thumb.textContent = '预设';
+    } else {
+      thumb.textContent = '模板';
+    }
+    const name = document.createElement('span');
+    name.className = 'cv-sq-card-name';
+    name.textContent = entry.name;
+    card.append(thumb, name);
+    card.onclick = () => applyAssetSquareEntry(entry);
+    return card;
+  }
+
+  /** 把素材应用到当前选中的节点（多选时取第一个可用节点，复用节点已有的预设写回逻辑） */
+  function applyAssetSquareEntry(entry) {
+    if (!cv.sel.size) return toast('先选中一个节点');
+    const selected = cv.nodes.filter((node) => cv.sel.has(node.id));
+    const supportsPrompt = ['image', 'video', 'text', 'script', 'table'];
+    const node = selected.find((item) => (entry.kind === 'template' ? supportsPrompt.includes(item.type) : (item.type === 'image' || item.type === 'video')))
+      || selected[0];
+    if (!node) return toast('先选中一个节点');
+    if (entry.kind === 'template') {
+      const text = String(entry.data.prompt || '').trim();
+      if (!text) return toast('这个模板没有正文');
+      if (node.type === 'text' || node.type === 'script' || node.type === 'table') {
+        const current = String(node.text || '').trim();
+        node.text = current ? current + '\n\n' + text : text;
+        updateTextNodePreview(node);
+      } else {
+        const current = String(node.prompt || '').trim();
+        node.prompt = current ? current + '\n\n' + text : text;
+      }
+      if (entry.data.suggestRatio && (node.type === 'image' || node.type === 'video')) node.ratio = entry.data.suggestRatio;
+    } else {
+      if (node.type !== 'image' && node.type !== 'video') return toast('选中的节点不支持视觉预设，请选图片或视频节点');
+      const category = entry.category;
+      const item = entry.data;
+      const previous = visualPresetById(category, node[category.key] || '');
+      let next = removeVisualPresetAffix(String(node.prompt || ''), previous && previous.affix).replace(/\s+$/, '');
+      if (item.affix) next = next ? next + '\n' + item.affix : item.affix;
+      node[category.key] = item.id;
+      node.prompt = next;
+    }
+    // 让已打开的节点编辑器重建，提示词立即同步
+    ['cvImgEditorCard', 'cvTextEditorCard', 'cvVideoEditorCard'].forEach((id) => {
+      const card = $(id);
+      if (card) card._editorNode = null;
+    });
+    updateSelbar();
+    pushHistory();
+    scheduleSave();
+    toast(`已应用到「${node.title || node.name || typeLabel(node.type)}」：${entry.name}`);
+  }
+
+  function renderAssetSquareTabs() {
+    const box = $('cvAssetSquareTabs');
+    if (!box) return;
+    box.textContent = '';
+    ASSET_SQUARE_TABS.forEach((tab) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cv-sq-tab' + (assetSquareState.tab === tab.id ? ' on' : '');
+      btn.dataset.tab = tab.id;
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', assetSquareState.tab === tab.id ? 'true' : 'false');
+      btn.textContent = tab.label;
+      btn.onclick = () => {
+        assetSquareState.tab = tab.id;
+        renderAssetSquare();
+      };
+      box.appendChild(btn);
+    });
+  }
+
+  function renderAssetSquare() {
+    if (!$('cvAssetSquarePanel')) return;
+    renderAssetSquareTabs();
+    const tab = assetSquareTab(assetSquareState.tab);
+    $('cvAssetSquareHint').textContent = tab.hint;
+    const grid = $('cvAssetSquareGrid');
+    grid.textContent = '';
+    const entries = assetSquareEntries(tab);
+    if (!entries.length) {
+      const empty = document.createElement('div');
+      empty.className = 'cv-sq-empty';
+      const reason = tab.kind === 'template' && presetCat.error ? `（${presetCat.error}）` : '';
+      empty.textContent = '该分类暂无本地素材' + reason;
+      grid.appendChild(empty);
+      return;
+    }
+    entries.forEach((entry) => grid.appendChild(assetSquareCard(entry)));
+  }
+
+  async function openAssetSquare() {
+    const panel = $('cvAssetSquarePanel');
+    if (!panel) return;
+    const willShow = !panel.classList.contains('show');
+    closeStoryboard();
+    closeViewMenu();
+    closeOtherPanels('cvAssetSquarePanel');
+    if (!willShow) return;
+    panel.classList.add('show');
+    renderAssetSquare();
+    await initGenPresets();
+    if (panel.classList.contains('show')) renderAssetSquare();
+  }
+
+  /* ── 发布与分享：分享只做本地摘要与目录，发布明确离线不可用 ── */
+  function cvShare() {
+    return { access: cv.share && cv.share.access === 'collaborators' ? 'collaborators' : 'private' };
+  }
+
+  function shareSummaryText() {
+    const meta = typeof state !== 'undefined' && state.current ? state.current : null;
+    const name = (meta && meta.name) || '未命名项目';
+    let updated = '未知';
+    if (meta && meta.updatedAt) {
+      const date = new Date(meta.updatedAt);
+      updated = Number.isNaN(date.getTime()) ? String(meta.updatedAt) : date.toLocaleString('zh-CN');
+    }
+    return [`全帧引擎 画布 · ${name}`, `节点 ${cv.nodes.length} 个`, `更新时间 ${updated}`].join('\n');
+  }
+
+  function renderPublishPanel() {
+    document.querySelectorAll('#cvPublishTabs [data-pane]').forEach((btn) => {
+      const on = btn.dataset.pane === publishState.tab;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    const sharePane = $('cvPublishSharePane');
+    const publishPane = $('cvPublishPane');
+    if (sharePane) sharePane.style.display = publishState.tab === 'share' ? '' : 'none';
+    if (publishPane) publishPane.style.display = publishState.tab === 'publish' ? '' : 'none';
+    const access = cvShare().access;
+    document.querySelectorAll('input[name="cvShareAccess"]').forEach((radio) => {
+      radio.checked = radio.value === access;
+    });
+    const status = $('cvShareStatus');
+    if (status) status.textContent = '';
+  }
+
+  function openPublishPanel() {
+    const panel = $('cvPublishPanel');
+    if (!panel) return;
+    const willShow = !panel.classList.contains('show');
+    closeStoryboard();
+    closeViewMenu();
+    closeOtherPanels('cvPublishPanel');
+    if (!willShow) return;
+    panel.classList.add('show');
+    renderPublishPanel();
+  }
+
+  /** Esc 优先关掉「素材广场 / 发布与分享」这两个弹层，别被节点编辑器的取消选择抢走 */
+  function closeCvShellPanels() {
+    let closed = false;
+    ['cvAssetSquarePanel', 'cvPublishPanel'].forEach((id) => {
+      const el = $(id);
+      if (el && el.classList.contains('show')) {
+        el.classList.remove('show');
+        closed = true;
+      }
+    });
+    return closed;
+  }
+
   function onKey(e) {
     if (!document.getElementById('page-canvas').classList.contains('active')) return;
     const editing = document.activeElement && document.activeElement.isContentEditable;
@@ -8343,12 +10306,27 @@
       return;
     }
     if (e.key === 'Escape') {
+      if (closeAnnotate()) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (closeStoryboard()) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       if (closeCameraSetup()) {
         e.preventDefault();
         e.stopPropagation();
         return;
       }
       if (closeImagePresetGallery()) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (closeCvShellPanels()) {
         e.preventDefault();
         e.stopPropagation();
         return;
@@ -8376,10 +10354,12 @@
       }
       if (closeCvPanels()) return;
     }
+    // 标注编辑器打开时不响应主画布快捷键（撤销 / 删除等）
+    if (annotateOpen()) return;
     if (editing || typing) return;
 
-    // Alt+Shift：整理画布，复用整理菜单的宫格布局实现
-    if (e.altKey && e.shiftKey) {
+    // Alt+Shift+F：整理画布，复用整理菜单的宫格布局实现（单独按 Shift 时也触发，便于连续操作）
+    if (e.altKey && e.shiftKey && (e.key === 'F' || e.key === 'f' || e.key === 'Shift')) {
       e.preventDefault();
       arrange('grid');
       return;
@@ -9142,7 +11122,61 @@
     $('cvTbAssets').onclick = () => go('assets');
     $('cvTbSearch').onclick = openSearch;
     $('cvTbHistory').onclick = openGenHistory;
-    $('cvTbShare').onclick = openShare;
+    $('cvPublish').onclick = openPublishPanel;
+    $('cvAssetSquare').onclick = (e) => {
+      e.stopPropagation();
+      void openAssetSquare();
+    };
+    $('cvAssetSquareClose').onclick = () => $('cvAssetSquarePanel').classList.remove('show');
+    $('cvAssetSquareCreateRole').onclick = () => {
+      $('cvAssetSquarePanel').classList.remove('show');
+      go('library');
+    };
+    $('cvPublishClose').onclick = () => $('cvPublishPanel').classList.remove('show');
+    document.querySelectorAll('#cvPublishTabs [data-pane]').forEach((btn) => {
+      btn.onclick = () => {
+        publishState.tab = btn.dataset.pane === 'publish' ? 'publish' : 'share';
+        renderPublishPanel();
+      };
+    });
+    document.querySelectorAll('input[name="cvShareAccess"]').forEach((radio) => {
+      radio.onchange = () => {
+        if (!radio.checked) return;
+        cv.share = { access: radio.value === 'collaborators' ? 'collaborators' : 'private' };
+        scheduleSave();
+        $('cvShareStatus').textContent = '访问范围已保存到画布';
+        toast('访问范围已保存到画布');
+      };
+    });
+    $('cvShareCopy').onclick = async () => {
+      await api.clipboardWrite(shareSummaryText());
+      $('cvShareStatus').textContent = '分享摘要已复制到剪贴板';
+      toast('分享摘要已复制到剪贴板');
+    };
+    $('cvShareOpenDir').onclick = async () => {
+      const id = projectId();
+      const root = typeof state !== 'undefined' && state.info && state.info.projectRoot ? state.info.projectRoot : '';
+      if (!id || !root) {
+        $('cvShareStatus').textContent = '先打开一个项目';
+        return toast('先打开一个项目');
+      }
+      await api.open('path', `${root}\\${id}`);
+    };
+    $('cvViewBtn').onclick = (e) => {
+      e.stopPropagation();
+      toggleViewMenu();
+    };
+    $('cvViewMenu').querySelectorAll('button[data-view]').forEach((btn) => {
+      btn.onclick = () => {
+        closeViewMenu();
+        if (btn.dataset.view === 'storyboard') openStoryboard();
+        else closeStoryboard();
+      };
+    });
+    $('cvSbBack').onclick = () => closeStoryboard();
+    document.addEventListener('mousedown', (e) => {
+      if (!e.target.closest('#cvViewMenu') && !e.target.closest('#cvViewBtn')) closeViewMenu();
+    });
     $('cvTbMore').onclick = (e) => {
       e.stopPropagation();
       $('cvMoreMenu').classList.toggle('show');
@@ -9249,8 +11283,8 @@
     $('cvVersionClose').onclick = () => $('cvVersionPanel').classList.remove('show');
     $('cvVideoTools').onclick = openVideoTools;
     $('cvVideoClose').onclick = () => $('cvVideoPanel').classList.remove('show');
-    /* 图层面板：与其他弹层互斥 */
-    $('cvLayersBtn').onclick = (event) => {
+    /* 图层面板：与其他弹层互斥（侧边图层按钮与顶栏「节点列表」共用） */
+    const toggleLayersPanel = (event) => {
       event.stopPropagation();
       const panel = $('cvLayersPanel');
       const willShow = !panel.classList.contains('show');
@@ -9264,6 +11298,8 @@
       panel.classList.add('show');
       renderLayers();
     };
+    $('cvLayersBtn').onclick = toggleLayersPanel;
+    $('cvNodesBtn').onclick = toggleLayersPanel;
     $('cvLayersClose').onclick = () => $('cvLayersPanel').classList.remove('show');
     $('vdRunTrim').onclick = runVideoTrim;
     $('vdRunSpeed').onclick = runVideoSpeed;
@@ -9271,6 +11307,11 @@
     $('vdRunRemoveSub').onclick = runVideoRemoveSub;
     $('vdRunAudio').onclick = runVideoAudio;
     $('vdRunTransition').onclick = runVideoTransition;
+    $('vdRunCrop').onclick = runVideoCrop;
+    $('vdRunShot').onclick = runVideoShot;
+    $('vdRunAudioSpeed').onclick = runAudioSpeed;
+    $('vdRunSplit').onclick = runAudioTrim;
+    $('vdRunSmart').onclick = runAudioSmart;
     $('vdSecond').onchange = updateVideoRunButtons;
     $('grpName').onchange = renameCurrentStoryboard;
     $('grpRun').onclick = runCurrentStoryboard;
@@ -9295,6 +11336,9 @@
     $('storyGrid').onchange = updateStoryPromptHint;
     $('tfApply').onclick = applyTransform;
     $('stApply').onclick = applyStitch;
+    $('cvGridClose').onclick = () => $('cvGridPanel').classList.remove('show');
+    $('gsApply').onclick = applyGridSplit;
+    bindAnnotate();
     $('tfRotate').onchange = () => {
       $('tfAngle').disabled = $('tfRotate').value !== 'custom';
     };
@@ -9498,6 +11542,39 @@
       }
     };
     $('cvImageClose').onclick = () => $('cvImagePanel').classList.remove('show');
+    $('cvCloudClose').onclick = () => $('cvCloudPanel').classList.remove('show');
+    $('cvCloudRun').onclick = () => {
+      if (!cloudTarget || !CV_CLOUD_OPS[cloudOp]) return toast('先选中一张图片节点');
+      return runCloudImageOp(cloudOp, cloudTarget, cloudCollectOptions());
+    };
+    $('cvCloudMaskPaint').onclick = () => {
+      if (!cloudTarget) return toast('先选中一张图片节点');
+      openAnnotate({
+        mask: true,
+        node: cloudTarget,
+        onMask: (file, src) => {
+          cloudMaskFile = file;
+          $('cvCloudMaskName').value = String(src).split('/').pop() || '掩膜';
+          const skip = $('cvCloudMaskSkip');
+          if (skip) skip.checked = false;
+          setCloudStatus('掩膜已生成，可以执行' + (CV_CLOUD_OPS[cloudOp] ? CV_CLOUD_OPS[cloudOp].name : ''));
+        },
+      });
+    };
+    $('cvCloudMaskClear').onclick = () => {
+      cloudMaskFile = '';
+      $('cvCloudMaskName').value = '';
+    };
+    $('cvCloudVideoClose').onclick = () => $('cvCloudVideoPanel').classList.remove('show');
+    $('cvCloudVideoRun').onclick = () => {
+      const op = cloudVideoOp;
+      if (!CV_CLOUD_VIDEO_OPS[op]) return toast('先选择一个云端视频能力');
+      // 节点可能在面板打开后才选中，执行前按当前状态再取一次
+      const node = CV_CLOUD_VIDEO_OPS[op].needNode === 'video'
+        ? (cloudVideoTarget && cv.nodes.indexOf(cloudVideoTarget) >= 0 ? cloudVideoTarget : cloudVideoSelectedVideo())
+        : null;
+      return runCloudVideoOp(op, node, cloudVideoCollectOptions());
+    };
     $('imgUpscale').onclick = runUpscale;
     $('imgDelogo').onclick = runDelogo;
     $('imgRunErase').onclick = runErase;

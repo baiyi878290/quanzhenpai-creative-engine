@@ -113,6 +113,15 @@ export const CH_LOCAL = {
   cacheClear: 'mcodex:local:cache-clear',
 } as const;
 
+/** 本地媒体处理（FFmpeg）：画面裁切 / 片段截图 / 音频变速 / 音频切分 / 智能切分 */
+export const CH_MEDIA = {
+  crop: 'mcodex:media:crop',
+  frame: 'mcodex:media:frame',
+  audioSpeed: 'mcodex:media:audio-speed',
+  audioTrim: 'mcodex:media:audio-trim',
+  audioSplit: 'mcodex:media:audio-split',
+} as const;
+
 /** 常驻 MCP 会话 */
 export const CH_MCP = {
   list: 'mcodex:mcp:list',
@@ -187,6 +196,7 @@ export const CH_IPC = {
   hermesDispatch: 'hermes:dispatch',
   hermesIntents: 'hermes:intents',
   hermesLog: 'hermes:log',
+  imageDescribe: 'image:describe',
   imageEdit: 'image:edit',
   imageOps: 'image:ops',
   imageProcess: 'image:process',
@@ -312,6 +322,7 @@ export const CH_IPC = {
   ttsSpeak: 'tts:speak',
   ttsVoices: 'tts:voices',
   ttsVoicesRefresh: 'tts:voices:refresh',
+  videoAi: 'video:ai',
   videoCancel: 'video:cancel',
   videoGenerate: 'video:generate',
   videoOps: 'video:ops',

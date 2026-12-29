@@ -1,0 +1,563 @@
+[
+  {
+    "tag": "button",
+    "role": "",
+    "label": "项目菜单",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_logoTrigger",
+    "rect": {
+      "x": 12,
+      "y": 8,
+      "w": 32,
+      "h": 32
+    }
+  },
+  {
+    "tag": "input",
+    "role": "",
+    "label": "空间名称",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "",
+    "disabled": false,
+    "classes": "text-nt-text-secondary focus:bg-canvas-controls-hover min-w-[30px] max-w-[160px] truncate rounded px-2 py-1 text-[13px] outline-none disabled:cursor-default",
+    "rect": {
+      "x": 64,
+      "y": 10,
+      "w": 81,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "全部画布",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "n3GNkq_create",
+    "rect": {
+      "x": 158,
+      "y": 10,
+      "w": 28,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "tab",
+    "label": "切换到画布 画布 1",
+    "title": "",
+    "placeholder": "",
+    "text": "画布 1",
+    "type": "button",
+    "disabled": false,
+    "classes": "n3GNkq_tabButton cursor-default",
+    "rect": {
+      "x": 196,
+      "y": 10,
+      "w": 128,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "更多操作",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "",
+    "rect": {
+      "x": 280,
+      "y": 12,
+      "w": 24,
+      "h": 24
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "关闭标签页",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": true,
+    "classes": "",
+    "rect": {
+      "x": 304,
+      "y": 12,
+      "w": 24,
+      "h": 24
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "新建画布",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "n3GNkq_create",
+    "rect": {
+      "x": 334,
+      "y": 10,
+      "w": 28,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "积分超市",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "canvas-titlebar-entry text-nt-text-default flex h-7 cursor-pointer items-center justify-center gap-1 rounded-lg text-[12px] font-normal leading-[18px] border-0 ",
+    "rect": {
+      "x": 965,
+      "y": 10,
+      "w": 28,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "会员中心",
+    "type": "button",
+    "disabled": false,
+    "classes": "canvas-titlebar-entry text-nt-text-default flex h-7 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 text-[12px] font-normal leading-[18px] bo",
+    "rect": {
+      "x": 1001,
+      "y": 10,
+      "w": 98,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "20",
+    "type": "button",
+    "disabled": false,
+    "classes": "Uwl99q_trigger relative canvas-titlebar-entry text-nt-text-default flex h-7 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 text-[12px] font-",
+    "rect": {
+      "x": 1169,
+      "y": 10,
+      "w": 47,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "账号菜单",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "",
+    "rect": {
+      "x": 1224,
+      "y": 10,
+      "w": 28,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "导出设置",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_exportSettings _2tVVdq_export",
+    "rect": {
+      "x": 1260,
+      "y": 10,
+      "w": 76,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "发布与分享",
+    "title": "",
+    "placeholder": "",
+    "text": "发布与分享",
+    "type": "button",
+    "disabled": false,
+    "classes": "bg-nt-bg-invert text-nt-text-onbrand h-7 min-w-[60px] rounded-lg px-3 text-xs",
+    "rect": {
+      "x": 1344,
+      "y": 10,
+      "w": 84,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "节点列表",
+    "title": "",
+    "placeholder": "",
+    "text": "节点列表",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_menuItem",
+    "rect": {
+      "x": 0,
+      "y": 65,
+      "w": 56,
+      "h": 57
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "素材广场",
+    "title": "",
+    "placeholder": "",
+    "text": "素材广场",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_menuItem",
+    "rect": {
+      "x": 0,
+      "y": 134,
+      "w": 56,
+      "h": 57
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "资产库",
+    "title": "",
+    "placeholder": "",
+    "text": "资产库",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_menuItem",
+    "rect": {
+      "x": 0,
+      "y": 203,
+      "w": 56,
+      "h": 57
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "添加节点",
+    "title": "",
+    "placeholder": "",
+    "text": "添加节点",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_menuItem",
+    "rect": {
+      "x": 0,
+      "y": 285,
+      "w": 56,
+      "h": 57
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "全部功能",
+    "title": "",
+    "placeholder": "",
+    "text": "全部功能",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_menuItem",
+    "rect": {
+      "x": 0,
+      "y": 354,
+      "w": 56,
+      "h": 57
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "3D-BOX",
+    "title": "",
+    "placeholder": "",
+    "text": "3D-BOX",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_menuItem",
+    "rect": {
+      "x": 8,
+      "y": 423,
+      "w": 40,
+      "h": 57
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "剪辑器",
+    "title": "",
+    "placeholder": "",
+    "text": "剪辑器",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_menuItem",
+    "rect": {
+      "x": 8,
+      "y": 492,
+      "w": 40,
+      "h": 57
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "设置",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_menuButton",
+    "rect": {
+      "x": 8,
+      "y": 712,
+      "w": 40,
+      "h": 40
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "快捷键",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_menuButton",
+    "rect": {
+      "x": 8,
+      "y": 756,
+      "w": 40,
+      "h": 40
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "教程",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_menuButton",
+    "rect": {
+      "x": 8,
+      "y": 800,
+      "w": 40,
+      "h": 40
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "移动",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "NN5fXG_button NN5fXG_tool",
+    "rect": {
+      "x": 70,
+      "y": 806,
+      "w": 28,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "切换视图",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "NN5fXG_button NN5fXG_view [&_img]:invert [&_img]:dark:invert-0",
+    "rect": {
+      "x": 111,
+      "y": 806,
+      "w": 28,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "整理画布，Alt+Shift+F",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "NN5fXG_button NN5fXG_tidy",
+    "rect": {
+      "x": 141,
+      "y": 806,
+      "w": 28,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "隐藏节点连线",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "NN5fXG_button",
+    "rect": {
+      "x": 169,
+      "y": 806,
+      "w": 28,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "缩放选项",
+    "title": "",
+    "placeholder": "",
+    "text": "100%",
+    "type": "button",
+    "disabled": false,
+    "classes": "NN5fXG_button NN5fXG_zoom",
+    "rect": {
+      "x": 208,
+      "y": 806,
+      "w": 60,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "连接本地文件夹",
+    "type": "button",
+    "disabled": false,
+    "classes": "",
+    "rect": {
+      "x": 408,
+      "y": 366,
+      "w": 160,
+      "h": 108
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "生成图片",
+    "type": "button",
+    "disabled": false,
+    "classes": "",
+    "rect": {
+      "x": 580,
+      "y": 366,
+      "w": 160,
+      "h": 108
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "生成视频",
+    "type": "button",
+    "disabled": false,
+    "classes": "",
+    "rect": {
+      "x": 752,
+      "y": 366,
+      "w": 160,
+      "h": 108
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "生成音频",
+    "type": "button",
+    "disabled": false,
+    "classes": "",
+    "rect": {
+      "x": 924,
+      "y": 366,
+      "w": 160,
+      "h": 108
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "打开 Agent",
+    "title": "",
+    "placeholder": "",
+    "text": "帮我做一个10秒的创意视频",
+    "type": "button",
+    "disabled": false,
+    "classes": "U_TjIq_agentEmpty",
+    "rect": {
+      "x": 580,
+      "y": 506,
+      "w": 332,
+      "h": 48
+    }
+  }
+]

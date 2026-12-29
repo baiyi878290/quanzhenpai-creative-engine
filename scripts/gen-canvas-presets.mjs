@@ -1,16 +1,17 @@
 /**
- * 从本机 LibTV 远程配置快照生成 mCodex 预设目录（开发期一次性工具，不打包）。
- * 用法：node scripts/gen-libtv-presets.mjs [snapshotPath]
- * 输出：src/desktop/presets/libtvCatalog.json
+ * 从本机参照画布远程配置快照生成 mCodex 预设目录（开发期一次性工具，不打包）。
+ * 用法：node scripts/gen-canvas-presets.mjs [snapshotPath]
+ *      快照路径也可用环境变量 CANVAS_REF_SNAPSHOT 指定（默认 ./reference-config/snapshot-prod-v1.json）
+ * 输出：src/desktop/presets/canvasCatalog.ts
  */
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 
 const snapshot =
   process.argv[2] ||
-  path.join(os.homedir(), 'AppData', 'Roaming', 'libtv', 'remote-config', 'snapshot-prod-v1.json');
-const outFile = path.join(process.cwd(), 'src', 'desktop', 'presets', 'libtvCatalog.ts');
+  process.env.CANVAS_REF_SNAPSHOT ||
+  path.join(process.cwd(), 'reference-config', 'snapshot-prod-v1.json');
+const outFile = path.join(process.cwd(), 'src', 'desktop', 'presets', 'canvasCatalog.ts');
 
 const IMAGE_RATIOS = ['1:1', '3:4', '4:3', '16:9', '9:16', '2:3', '3:2'];
 const VIDEO_RATIOS = ['16:9', '9:16', '1:1'];
@@ -99,7 +100,7 @@ function main() {
 
   const payload = {
     generatedAt: new Date().toISOString(),
-    source: 'libtv-remote-config',
+    source: 'canvas-reference-remote-config',
     defaultImageModel: imageValue.default_model ?? '',
     promptTemplateIds: imageValue.prompt_templates ?? [],
     llmProviders: providers.map((p) => ({
@@ -131,8 +132,8 @@ function main() {
   fs.mkdirSync(path.dirname(outFile), { recursive: true });
   fs.writeFileSync(
     outFile,
-    '/** 由 scripts/gen-libtv-presets.mjs 从本机 LibTV 远程配置快照生成，请勿手改。 */\n'
-      + `export const LIBTV_CATALOG = ${JSON.stringify(payload, null, 2)} as const;\n`,
+    '/** 由 scripts/gen-canvas-presets.mjs 从本机参照画布远程配置快照生成，请勿手改。 */\n'
+      + `export const CANVAS_CATALOG = ${JSON.stringify(payload, null, 2)} as const;\n`,
     'utf8',
   );
   console.log(

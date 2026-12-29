@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "source": "本机 LibTV 只读界面盘点与已确认实施边界",
+  "source": "本机参照画布只读界面盘点与已确认实施边界",
   "controls": [
     { "id": "panel.header", "area": "panel", "expected": ["新建对话", "显示浏览器", "全局设置", "浮窗", "关闭"], "acceptance": "逐项点击并验证状态，不仅检查按钮存在" },
     { "id": "panel.resize", "area": "panel", "expected": ["panelWidth"], "acceptance": "拖拽分隔线后重启读取宽度" },

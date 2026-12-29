@@ -1,25 +1,25 @@
-# mCodex Studio 对齐 LibTV 单机能力：模型预设库 + 提示词模板
+# mCodex Studio 对齐参照画布单机能力：模型预设库 + 提示词模板
 
 ## Summary
 
-从本机已安装的 LibTV Desktop（1.1.21）中抽取其**模型预设与提示词模板**，在 mCodex Studio 内落地为「预设库 + 参数 + 可绑定」，并新增设置栏目「预设与模板」。
+从本机已安装的参照画布桌面端（1.1.21）中抽取其**模型预设与提示词模板**，在 mCodex Studio 内落地为「预设库 + 参数 + 可绑定」，并新增设置栏目「预设与模板」。
 
 本轮范围（用户已确认）：
 - 预设库 + 提示词模板做透；进阶能力（首尾帧、九宫格、25 格分镜等）以模板形式先提供，不做新的生成链路。
 - **设置里同步可配**：新增「预设与模板」栏目，除预设/模板管理外，还提供默认图片预设、默认比例、默认张数、默认视频预设与时长、默认音频预设、默认配乐预设、默认提示词模板，全部持久化并应用到画布/ComfyUI/音频页初值。
-- **配乐模型**：LibTV 的 4 个音乐模型（Mureka V8、Mureka V9.5、ACE Music v1、ACE Music 1.1 Preview）纳入「配乐」专区，支持时长/风格/BGM 提示词/是否带歌词，并可绑定 ComfyUI 音乐工作流或自备接口。
-- 图片 19 / 视频 20 / 音频 6 个预设：**目录 + 参数 + 可绑定**，能对接的（Seedream→火山方舟、图片→ComfyUI 工作流）给一键绑定；无直连接口的如实标注「LibLib 云端 / 需自备接口」，不伪造可用。
-- LLM 侧补齐 LibTV 的服务商预设（含 Coding Plan 端点）与模型能力元数据。
+- **配乐模型**：参照画布的 4 个音乐模型（Mureka V8、Mureka V9.5、ACE Music v1、ACE Music 1.1 Preview）纳入「配乐」专区，支持时长/风格/BGM 提示词/是否带歌词，并可绑定 ComfyUI 音乐工作流或自备接口。
+- 图片 19 / 视频 20 / 音频 6 个预设：**目录 + 参数 + 可绑定**，能对接的（Seedream→火山方舟、图片→ComfyUI 工作流）给一键绑定；无直连接口的如实标注「参照画布云端 / 需自备接口」，不伪造可用。
+- LLM 侧补齐参照画布的服务商预设（含 Coding Plan 端点）与模型能力元数据。
 - 不含会员、积分、充值、云同步、云端代理调用；不新增画廊/模型广场/工作流/团队等页面模块。
 
 ## Current State Analysis
 
 数据来源（只读）：
-- `%APPDATA%\libtv\remote-config\snapshot-prod-v1.json`（LibTV 远程配置快照），其中：
+- `[snapshot 路径]`（参照画布远程配置快照，默认 `./reference-config/snapshot-prod-v1.json`，也可用 `CANVAS_REF_SNAPSHOT` 指定），其中：
   - `namespaces.agentInference.values.providers_v2.value`：7 家 LLM 服务商，合计 15 个接入模式（含 Coding Plan 端点），均为 `openai_compatible`。
   - `...model_knowledge_v1.value.modelCatalog`：621 条模型能力元数据（`contextWindowSize / maxOutputTokens / supportsVision / supportsTemperature / reasoning.presets`）。
   - `namespaces.agentGeneration.values`：`image_models_v1`（19 个图片模型 + `default_model=lib-image-2.5-s` + 14 个 `prompt_templates` id）、`video_model_aliases_v1`（20 个视频模型及别名）、`audio_models_v1`（TTS 2 / 音乐 4 / 音效 2，去重后 6 个模型）。
-- 桌面页面为 `home / project / canvas / assets / advance` + 独立 `video-editor`；对应云端产物走 LibLib 积分体系，属收费部分，不接入。
+- 桌面页面为 `home / project / canvas / assets / advance` + 独立 `video-editor`；对应云端产物走参照画布积分体系，属收费部分，不接入。
 
 mCodex 现状：
 - [apiConfig.ts](file:///C:/Users/Administrator/Documents/Trae-CN/default/src/desktop/apiConfig.ts) 已有 22 个服务商模板（llm 9 / image 3 / video 2 / tts 3 / asr 3），无 Coding Plan 模式、无模型能力元数据、无比例/时长预设。
@@ -33,8 +33,8 @@ mCodex 现状：
 
 ### 1. 预设数据（新增，一次性从本机快照生成）
 
-- 新增 `scripts/gen-libtv-presets.mjs`（仅开发期使用，不打包）：
-  - 只读解析上述 snapshot，产出 `src/desktop/presets/libtvCatalog.json`；
+- 新增 `scripts/gen-canvas-presets.mjs`（仅开发期使用，不打包）：
+  - 只读解析上述 snapshot，产出 `src/desktop/presets/canvasCatalog.ts`；
   - 输出结构：
     ```json
     {
@@ -49,7 +49,7 @@ mCodex 现状：
     ```
   - 比例与时长取通用集合（图片 `1:1 / 3:4 / 4:3 / 16:9 / 9:16 / 2:3 / 3:2`；视频 `5s / 10s` + `16:9 / 9:16 / 1:1`），并用 `paramsSource: "generic"` 明示不是厂商官方限制。
 - 新增 `src/desktop/presets/promptTemplates.ts`：14 个模板，字段 `{ id, name, group, desc, prompt, placeholders, suggestRatio }`，`id` 与快照中的 `prompt_templates` 一一对应，正文为中文提示词（如角色三视图、人物面部三视图、道具/场景三视图、九宫格多机位、25 格连续分镜、故事节拍四宫格、风格展示板、分镜面板、电影感打光修正、首帧+3s、尾帧-5s、人像质感调整）。
-- 运行时只读静态文件，不依赖 LibTV 是否安装。
+- 运行时只读静态文件，不依赖参照画布是否安装。
 
 ### 2. 主进程与 IPC
 
@@ -93,7 +93,7 @@ mCodex 现状：
 
 ### 4. 画布生成器接入预设
 
-**§4.1 图片模型专区（19 个 LibTV 预设 + 3 个可直连推荐，分两组展示）**
+**§4.1 图片模型专区（19 个参照画布预设 + 3 个可直连推荐，分两组展示）**
 
 | 分组 | 预设 | 接入现实 |
 | --- | --- | --- |
@@ -101,9 +101,9 @@ mCodex 现状：
 | 可直连（补充推荐） | 硅基流动 Kolors / FLUX.1-schnell、OpenAI gpt-image-1 / dall-e-3、智谱 CogView-3-Flash / 4 | 复用现有 3 个图片服务商模板，开箱可生成 |
 | 需绑定 | Midjourney V8.2 / 8.1 / V7 / Niji7 / Niji8 | 非 OpenAI 兼容，仅支持自备中转或 ComfyUI 工作流 |
 | 需绑定 | Kling Image 4.0、MiniMax H3 Image / Highspeed | 官方需专用鉴权，仅支持自备中转 |
-| 需绑定 | Lib Image 2 / 2.5 Pro / Fast / 2.6 Pro / Fast、General Image Pro / V2 / V3、Lib Image M2 | LibLib 云端（收费/需账号），不直连，仅可绑定 ComfyUI 或自备接口 |
+| 需绑定 | Lib Image 2 / 2.5 Pro / Fast / 2.6 Pro / Fast、General Image Pro / V2 / V3、Lib Image M2 | 参照画布云端（收费/需账号），不直连，仅可绑定 ComfyUI 或自备接口 |
 
-- 设置「预设与模板」页图片分组按「可直连 / 需绑定 / LibLib 云端」三段展示，行内徽标标注状态；未绑定项点击生成时按钮变为「去绑定」。
+- 设置「预设与模板」页图片分组按「可直连 / 需绑定 / 参照画布云端」三段展示，行内徽标标注状态；未绑定项点击生成时按钮变为「去绑定」。
 - 画布 `#cvModelPreset` 下拉同样按这两组分 `<optgroup>`，选中即填 `cvModel` 并按 `suggestRatio` 联动比例。
 - 绑定为 `comfy` 时，图片生成走 `comfy:run` 的图片工作流（FLUX / SDXL 等），需用户先在 ComfyUI 页选择工作流。
 
@@ -111,7 +111,7 @@ mCodex 现状：
 
 - `cvModel` 旁新增 `#cvModelPreset` 下拉（19 个图片预设 + 「自定义」）；选「自定义」时保留原 `cvModel` 文本输入，否则隐藏并用预设值。
 - 选择预设后：
-  - 自动填充 `cvModel`（映射表：`doubao-seedream-5-0-pro / doubao-seedream-5-5` → 火山方舟同名模型；`mj-*`、`lib-image-*`、`nebula-*`、`kling-image-4.0`、`minimax-*`、`lib-inspire-image2` → 提示「LibLib 云端模型，需自备接口或 ComfyUI」，`cvModel` 置空）。
+  - 自动填充 `cvModel`（映射表：`doubao-seedream-5-0-pro / doubao-seedream-5-5` → 火山方舟同名模型；`mj-*`、`lib-image-*`、`nebula-*`、`kling-image-4.0`、`minimax-*`、`lib-inspire-image2` → 提示「参照画布云端模型，需自备接口或 ComfyUI」，`cvModel` 置空）。
   - 按 `suggestRatio` 设置 `cvSize`（用户在预设里可覆盖）。
 - `cvPrompt` 上方新增 `#cvTplBtn`「模板」：下拉 14 个模板，选中把正文插入 `cvPrompt`（已有内容则换行追加），`{{占位}}` 原样保留并高亮提示。
 - 生成请求不变，仍走现有 `canvas:generate`；若该预设已绑定 `kind:'provider'`，使用绑定槽位的地址与模型（复用 `chatConfig` 之外的既有图片配置解析路径，不新增请求链）。
@@ -131,7 +131,7 @@ mCodex 现状：
 
 修改 [apiConfig.ts](file:///C:/Users/Administrator/Documents/Trae-CN/default/src/desktop/apiConfig.ts)：
 
-- 保留现有 22 个模板，新增 LibTV 的 Coding Plan 端点作为可选模式（同一服务商多 mode）：
+- 保留现有 22 个模板，新增参照画布的 Coding Plan 端点作为可选模式（同一服务商多 mode）：
   - 阿里云百炼：`https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1`、`https://coding.dashscope.aliyuncs.com/v1`
   - 火山方舟：`https://ark.cn-beijing.volces.com/api/coding/v3`
   - 智谱：`https://open.bigmodel.cn/api/coding/paas/v4`
@@ -142,13 +142,13 @@ mCodex 现状：
 
 ## Assumptions & Decisions
 
-- 预设 = **目录 + 参数 + 绑定**；Lib own 模型（`lib-image-*`、`nebula-*`、`lib-inspire-*`、`star-video-*`、`seedance*`）无可直连公开接口，统一标注「LibLib 云端（收费/需账号）」，默认不绑定、不发起请求。
+- 预设 = **目录 + 参数 + 绑定**；Lib own 模型（`lib-image-*`、`nebula-*`、`lib-inspire-*`、`star-video-*`、`seedance*`）无可直连公开接口，统一标注「参照画布云端（收费/需账号）」，默认不绑定、不发起请求。
 - 图片/视频比例与时长是通用默认值，数据里以 `paramsSource:"generic"` 标明，不冒充厂商官方限制。
 - 621 条模型能力元数据只用于展示与自动填充提示，不改写现有 LLM 请求参数，避免影响已验证的生成链路。
 - 14 个提示词模板以中文正文形式内置；`{{占位}}` 由用户手动替换，不做自动改写或模型二次加工。
-- 不复制 LibTV 的会员/积分/支付/云同步逻辑，也不内嵌其可执行文件。
+- 不复制参照画布的会员/积分/支付/云同步逻辑，也不内嵌其可执行文件。
 - 可灵官方「AK/SK + JWT」视频生成适配本轮不做（用户确认），只提供预设 + ComfyUI / OpenAI 兼容中转绑定；后续如需可单独加适配。
-- 新增数据只读、静态；后续 LibTV 更新模型时，只需重跑 `gen-libtv-presets.mjs` 重新生成 JSON。
+- 新增数据只读、静态；后续参照画布更新模型时，只需重跑 `gen-canvas-presets.mjs` 重新生成 JSON。
 
 ## Verification
 

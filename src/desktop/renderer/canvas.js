@@ -3,6 +3,116 @@
   const $ = (id) => document.getElementById(id);
   const uuid = () => `n${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
+  /* 快捷键面板唯一数据源：仅收录 onKey 中真实生效的键位 */
+  const CANVAS_SHORTCUTS = [
+    { keys: 'V / H', desc: '选择工具 / 抓手工具' },
+    { keys: 'F、Shift+1', desc: '适应视图看全部节点' },
+    { keys: '1', desc: '居中到选中节点' },
+    { keys: 'Ctrl+0', desc: '缩放回到 100%' },
+    { keys: '方向键', desc: '微移节点（Shift 加速）' },
+    { keys: 'Delete、Backspace', desc: '删除选中节点' },
+    { keys: 'Ctrl+Z、Ctrl+Shift+Z', desc: '撤销 / 重做' },
+    { keys: 'Ctrl+Y', desc: '重做' },
+    { keys: 'Ctrl+A', desc: '全选画布节点' },
+    { keys: 'Ctrl+C、Ctrl+V', desc: '复制 / 粘贴节点' },
+    { keys: 'Ctrl+D', desc: '创建选中节点的副本' },
+    { keys: 'Ctrl+G、Ctrl+Shift+G', desc: '打组 / 解组' },
+    { keys: 'L', desc: '锁定 / 解锁选中节点' },
+    { keys: 'F2', desc: '重命名单个选中节点' },
+    { keys: 'M', desc: '显示 / 隐藏小地图' },
+    { keys: 'Ctrl+F', desc: '搜索画布节点与项目素材' },
+    { keys: 'Esc', desc: '取消选择并关闭弹出面板' },
+    { keys: 'Alt+Shift', desc: '整理画布（自动排列节点）' },
+  ];
+
+  /* 「全部功能」面板唯一数据源：分组、条目与顺序对齐参照画布，
+     状态与证据见 .trae/spec/canvas-reference/features.json（按 name 一一对应）。
+     act 只指向本仓已有的实现；缺失项不绑定任何行为。 */
+  const CV_ALL_FEATURES = [
+    {
+      group: '视频编辑',
+      items: [
+        { name: '多语种翻配', status: '缺失' },
+        { name: '抠图', status: '缺失' },
+        { name: '视频编辑', status: '一致', act: 'video' },
+        { name: '高清', status: '缺失' },
+        { name: '去字幕', status: '一致', act: 'video' },
+        { name: '片段重拍', status: '需云端或模型' },
+        { name: '分离音视频', status: '一致', act: 'video' },
+        { name: '逐帧拉片', status: '部分', act: 'framestep' },
+        { name: '片段截图', status: '缺失' },
+        { name: '元素替换', status: '缺失' },
+        { name: '深度动作捕捉', status: '缺失' },
+        { name: '创意片头', status: '缺失' },
+        { name: '画面裁切', status: '缺失' },
+        { name: '智能续写', status: '需云端或模型' },
+        { name: '主体消除', status: '缺失' },
+        { name: '片段截取', status: '一致', act: 'video' },
+        { name: '智能抠像', status: '缺失' },
+        { name: '视频提示词反推', status: '缺失' },
+      ],
+    },
+    {
+      group: '图片编辑',
+      items: [
+        { name: '元素编辑', status: '部分', act: 'image' },
+        { name: '多角度', status: '缺失' },
+        { name: '宫格切分', status: '缺失' },
+        { name: '图层分离', status: '缺失' },
+        { name: '720度全景图', status: '部分', act: 'pano' },
+        { name: '人像质感调节', status: '部分', act: 'presets' },
+        { name: '旋转', status: '一致', act: 'transform' },
+        { name: '标注', status: '缺失' },
+        { name: '扩图', status: '部分', act: 'image' },
+        { name: '九宫格', status: '缺失' },
+        { name: '打光', status: '部分', act: 'presets' },
+        { name: '擦除', status: '一致', act: 'image' },
+        { name: '重绘', status: '需云端或模型' },
+        { name: '裁剪', status: '一致', act: 'transform' },
+        { name: '图片提示词反推', status: '缺失' },
+      ],
+    },
+    {
+      group: '音频编辑',
+      items: [
+        { name: '截取', status: '部分', act: 'timeline' },
+        { name: '自定义切分', status: '缺失' },
+        { name: '智能切分', status: '缺失' },
+        { name: '变速', status: '缺失' },
+      ],
+    },
+    {
+      group: '小工具',
+      items: [
+        { name: '角色造型室', status: '部分', act: 'page:library' },
+        { name: '3D-Box', status: '部分', act: '3d' },
+        { name: '剧本设定器', status: '部分', act: 'page:script' },
+        { name: '工具箱', status: '部分', act: 'page:tools' },
+      ],
+    },
+  ];
+
+  /* 需云端或模型：只说明真实原因，不创建占位产物 */
+  const CV_ALLF_CLOUD_REASON = {
+    智能续写: '智能续写依赖外部视频生成接口，需先在设置 → 模型接入配置接口地址与 Key',
+    重绘: '重绘依赖外部图片接口，需先在设置 → 模型接入配置图片接口地址与 Key',
+    片段重拍: '片段重拍需要视频生成接口重跑该片段，需先在设置 → 模型接入配置接口地址与 Key',
+  };
+
+  /* 可点条目的去向说明，避免与参照画布的完整能力混淆 */
+  const CV_ALLF_ACT_TITLE = {
+    video: '打开视频工具面板（裁剪 / 变速 / 调色 / 去字幕 / 分离音轨 / 转场）',
+    image: '打开图片工具面板（超分 / 擦除 / 扩图 / 局部重绘）',
+    transform: '打开变换面板（裁剪比例 / 旋转 / 翻转 / 缩放）',
+    pano: '打开全景拼接面板（需选中 2 张以上图片）',
+    story: '打开分镜批量生成（3x3 九宫格 + 自动拼接）',
+    storyboard: '打开分镜组管理（整组重跑 = 重拍分镜静帧）',
+    timeline: '打开时间线坞（拖动片段改起点与时长）',
+    framestep: '在视频节点播放器内逐帧查看',
+    presets: '前往预设与模板（提示词模板）',
+    '3d': '打开 3D 机位预览',
+  };
+
   const cv = {
     mode: 'free',
     view: { x: 40, y: 40, k: 1 },
@@ -141,7 +251,7 @@
 
   function closeCvPanels() {
     let closed = false;
-    ['cvSettingsPanel', 'cvShortcutsPanel', 'cvTransformPanel', 'cvStitchPanel', 'cvPanoPanel', 'cvStoryPanel', 'cvGroupPanel', 'cvVersionPanel', 'cvVideoPanel'].forEach((id) => {
+    ['cvSettingsPanel', 'cvShortcutsPanel', 'cvTransformPanel', 'cvStitchPanel', 'cvPanoPanel', 'cvStoryPanel', 'cvGroupPanel', 'cvVersionPanel', 'cvVideoPanel', 'cvLayersPanel', 'cvAllFeaturesPanel'].forEach((id) => {
       const el = $(id);
       if (el && el.classList.contains('show')) {
         el.classList.remove('show');
@@ -188,6 +298,7 @@
     let maxX = view.x + view.w;
     let maxY = view.y + view.h;
     cv.nodes.forEach((node) => {
+      if (!isNodeVisible(node)) return;
       const size = cv.sizes[node.id] || { w: node.w || 260, h: 160 };
       minX = Math.min(minX, node.x);
       minY = Math.min(minY, node.y);
@@ -208,6 +319,7 @@
 
     ctx.fillStyle = '#3f3f3f';
     cv.nodes.forEach((node) => {
+      if (!isNodeVisible(node)) return;
       const size = cv.sizes[node.id] || { w: node.w || 260, h: 160 };
       ctx.fillRect(node.x * t.scale + t.ox, node.y * t.scale + t.oy,
         Math.max(2, size.w * t.scale), Math.max(2, size.h * t.scale));
@@ -297,6 +409,16 @@
     return map[type] || '节点';
   }
 
+  /** 节点可见性：字段缺省视为显示（旧项目加载后自动补 true） */
+  function ensureNodeVisible(node) {
+    if (node && typeof node.visible !== 'boolean') node.visible = true;
+    return node;
+  }
+
+  function isNodeVisible(node) {
+    return !node || node.visible !== false;
+  }
+
   function directorCameraText(node) {
     const camera = node.camera || { pan: 0, tilt: 0, zoom: 100 };
     return `机位：环绕 ${Number(camera.pan) || 0}° · 俯仰 ${Number(camera.tilt) || 0}° · 推拉 ${Number(camera.zoom) || 100}%`;
@@ -369,6 +491,7 @@
     el.style.top = node.y + 'px';
     el.style.width = (node.w || (node.type === 'video' ? 520 : (node.type === 'image' || node.type === 'text' ? 280 : 260))) + 'px';
     el.style.zIndex = String(node.z || 1);
+    if (!isNodeVisible(node)) el.style.display = 'none';
     if (node.type === 'image') el.classList.add('cv-image-node');
     if (node.type === 'text') el.classList.add('cv-text-node');
     if (node.type === 'video') el.classList.add('cv-video-node');
@@ -741,7 +864,7 @@
   /** 视频节点 5 个预设选项卡 = 图片三分类 + 视频两分类 */
   const VIDEO_PRESET_CATEGORIES = IMAGE_NODE_PRESETS.concat(VIDEO_NODE_PRESETS);
 
-  /* ── 相机设置弹窗数据：4 组旋钮 + 取景底栏（LibTV 同款） ── */
+  /* ── 相机设置弹窗数据：4 组旋钮 + 取景底栏（参照画布同款） ── */
   const CAMERA_SETUP_RATIOS = ['16:9', '9:16', '1:1', '4:3', '3:5'];
   const CAMERA_SETUP_ISO = ['Auto', '50', '100', '200', '400', '800', '1600', '3200', '6400', '12800', '25600'];
   const CAMERA_SETUP_WB = ['Auto', '2800K', '3200K', '3800K', '4300K', '5000K', '5600K', '6500K', '7500K', '9000K'];
@@ -847,7 +970,7 @@
   ];
 
 
-  /* ── 滚轮矢量图：机身 / 镜头 / 光圈叶片（LibTV 原图为远端素材，这里用等效矢量图） ── */
+  /* ── 滚轮矢量图：机身 / 镜头 / 光圈叶片（参照画布原图为远端素材，这里用等效矢量图） ── */
   function cameraArtSvg(inner) {
     return `<svg viewBox="0 0 64 44" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
   }
@@ -1890,7 +2013,7 @@
         return btn;
       };
 
-      // 垂直滚轮：每项 90px 高，容器 94px，通过 translateY 把当前项滚到正中（LibTV 同款）
+      // 垂直滚轮：每项 90px 高，容器 94px，通过 translateY 把当前项滚到正中（参照画布同款）
       const wheel = document.createElement('div');
       wheel.className = 'cv-cam-wheel';
       wheel.tabIndex = 0;
@@ -2659,7 +2782,7 @@
       current,
     ));
     const group = document.createElement('optgroup');
-    group.label = 'LibTV LLM 预设（显示）';
+    group.label = '参照画布 LLM 预设（显示）';
     catalog.forEach((item) => {
       if (!item || !item.id || item.id === current) return;
       const option = new Option(item.name || item.id, item.id);
@@ -3476,7 +3599,7 @@
   function paintVideoPresetThumb(thumb, category, item) {
     thumb.replaceChildren();
     thumb.style.background = '';
-    // 未选预设时用该分类的代表图，保持与 LibTV 截图中「每个选项卡都有画面」一致
+    // 未选预设时用该分类的代表图，保持与参照画布截图中「每个选项卡都有画面」一致
     const representative = item && item.id
       ? item
       : (category.options || []).find((option) => option.thumbPrompt);
@@ -3671,7 +3794,7 @@
         }
       }
       statusHint.textContent = hint;
-      // 无首尾帧、非 ComfyUI、无提示与进度时整行隐藏，保持与 LibTV 截图一致
+      // 无首尾帧、非 ComfyUI、无提示与进度时整行隐藏，保持与参照画布截图一致
       status.hidden = !(firstLabel || lastLabel || isComfy || hint || statusMsg.textContent.trim());
     };
     const paintStatus = (message, isError) => {
@@ -5075,6 +5198,8 @@
       const el = renderNode(node);
       wd().appendChild(el);
       requestAnimationFrame(() => {
+        // 隐藏节点量不到尺寸，沿用节点自身宽高，避免连线与分组框错位
+        if (!isNodeVisible(node)) return;
         cv.sizes[node.id] = { w: el.offsetWidth, h: el.offsetHeight };
         drawEdges();
         positionEditorCards();
@@ -5098,6 +5223,9 @@
     updateSelbar();
     drawGroups();
     updateGroupPanel();
+    // 图层面板打开时同步选中高亮与层级
+    const layers = $('cvLayersPanel');
+    if (layers && layers.classList.contains('show')) renderLayers();
   }
 
   /* ── 编组：同组节点的虚线框（仅选中时显示） ── */
@@ -5108,6 +5236,7 @@
     const groups = new Map();
     cv.nodes.forEach((node) => {
       if (!node.group) return;
+      if (!isNodeVisible(node)) return;
       const size = nodeSize(node);
       const box = groups.get(node.group) || { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity, ids: [] };
       box.minX = Math.min(box.minX, node.x);
@@ -5218,6 +5347,7 @@
       title: `分镜 ${index + 1}`,
       prompt: line,
       ratio,
+      visible: true,
       group: gid,
       x: Math.round(origin.x + (index % cols) * stepX),
       y: Math.round(origin.y + Math.floor(index / cols) * stepY),
@@ -5389,6 +5519,7 @@
       copy.y += 48;
       copy.z = baseZ + index + 1;
       delete copy.locked;
+      ensureNodeVisible(copy);
       return copy;
     });
     cv.groups.push({ id: gid, kind: 'storyboard', name: `${group.name || '分镜组'} 副本` });
@@ -5665,7 +5796,7 @@
       const below = cv.view.y + (node.y + size.h) * cv.view.k + 14;
       const cardHeight = card.offsetHeight || 320;
       const nodeTop = cv.view.y + node.y * cv.view.k;
-      // 下方放不下时优先上移画布（与 LibTV 一致：卡片始终在节点下方，不遮挡节点）
+      // 下方放不下时优先上移画布（与参照画布一致：卡片始终在节点下方，不遮挡节点）
       if (below + cardHeight > view.clientHeight - 12 && !cardAutoPan && card.dataset.fitted !== node.id) {
         const need = below + cardHeight + 12 - view.clientHeight;
         cardAutoPan = true;
@@ -6012,6 +6143,8 @@
       const from = cv.nodes.find((n) => n.id === edge.from);
       const to = cv.nodes.find((n) => n.id === edge.to);
       if (!from || !to) return;
+      // 任一端被隐藏时，连线一起隐藏
+      if (!isNodeVisible(from) || !isNodeVisible(to)) return;
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
       path.setAttribute('d', curve(portPos(from, 'out'), portPos(to, 'in')));
       path.style.pointerEvents = 'stroke';
@@ -6159,7 +6292,7 @@
     });
     const selectedIds = new Set(picked.map((n) => n.id));
     const others = cv.nodes
-      .filter((n) => !selectedIds.has(n.id))
+      .filter((n) => !selectedIds.has(n.id) && isNodeVisible(n))
       .map((n) => {
         const size = nodeSize(n);
         return { x: n.x, y: n.y, w: size.w, h: size.h };
@@ -6402,6 +6535,7 @@
       if (rect.x2 - rect.x1 < 4 && rect.y2 - rect.y1 < 4) return;
       if (!e.ctrlKey) cv.sel.clear();
       cv.nodes.forEach((node) => {
+        if (!isNodeVisible(node)) return;
         const size = cv.sizes[node.id] || { w: node.w || 260, h: 160 };
         const left = node.x * cv.view.k + cv.view.x;
         const top = node.y * cv.view.k + cv.view.y;
@@ -6537,6 +6671,7 @@
       };
       delete copy.group; // 副本不继承原来的编组
       delete copy.locked; // 副本保持可编辑
+      ensureNodeVisible(copy);
       return copy;
     });
     cv.nodes.push(...copies);
@@ -6559,6 +6694,7 @@
       };
       delete copy.group;
       delete copy.locked;
+      ensureNodeVisible(copy);
       return copy;
     });
     cv.nodes.push(...copies);
@@ -6593,6 +6729,156 @@
     toast(lock ? `已锁定 ${picked.length} 个节点` : `已解锁 ${picked.length} 个节点`);
   }
 
+  /* ── 图层面板：按 z 从高到低列出全部节点（含隐藏节点） ── */
+  const LAYER_ICON_EYE = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M1.6 8S3.9 3.9 8 3.9 14.4 8 14.4 8 12.1 12.1 8 12.1 1.6 8 1.6 8Z"/><circle cx="8" cy="8" r="1.9"/></svg>';
+  const LAYER_ICON_EYE_OFF = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2.4 6.1C1.9 6.7 1.6 8 1.6 8S3.9 12.1 8 12.1c1 0 1.9-.2 2.7-.6"/><path d="M6.1 4.2c.6-.2 1.2-.3 1.9-.3 4.1 0 6.4 4.1 6.4 4.1s-.5.9-1.3 1.9"/><path d="M2.8 2.8l10.4 10.4"/></svg>';
+  const LAYER_ICON_LOCK = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="3.6" y="7" width="8.8" height="6.4" rx="1.4"/><path d="M5.7 7V5.4a2.3 2.3 0 0 1 4.6 0V7"/></svg>';
+  const LAYER_ICON_UNLOCK = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="3.6" y="7" width="8.8" height="6.4" rx="1.4"/><path d="M5.7 7V5.4a2.3 2.3 0 0 1 4.4-.7"/></svg>';
+  let layerDragId = null;
+
+  /** 图层名：标题优先，其次文件名（截断显示） */
+  function layerName(node) {
+    const raw = node.title || node.name || (node.src ? decodeURIComponent(String(node.src).split('/').pop() || '') : '');
+    const text = String(raw || typeLabel(node.type) || '节点').trim() || '节点';
+    return text.length > 18 ? text.slice(0, 18) + '…' : text;
+  }
+
+  /** 把视图中心移到指定节点（隐藏节点也能定位） */
+  function centerOnNode(node) {
+    if (!node) return;
+    const box = vp().getBoundingClientRect();
+    const size = nodeSize(node);
+    cv.view.x = box.width / 2 - (node.x + size.w / 2) * cv.view.k;
+    cv.view.y = box.height / 2 - (node.y + size.h / 2) * cv.view.k;
+    applyView();
+    scheduleSave();
+  }
+
+  function toggleNodeVisible(node) {
+    if (!node) return;
+    node.visible = !isNodeVisible(node);
+    if (!node.visible) cv.sel.delete(node.id);
+    renderAll();
+    pushHistory();
+    scheduleSave();
+    toast(node.visible ? '图层已显示' : '图层已隐藏');
+  }
+
+  /** 拖动行调整层级：把新的上下顺序写回 node.z */
+  function moveLayer(fromId, toId, after) {
+    if (!fromId || fromId === toId) return;
+    const ordered = [...cv.nodes].sort((a, b) => (b.z || 1) - (a.z || 1));
+    const from = ordered.findIndex((node) => node.id === fromId);
+    if (from < 0) return;
+    const [moved] = ordered.splice(from, 1);
+    const to = ordered.findIndex((node) => node.id === toId);
+    if (to < 0) return;
+    ordered.splice(after ? to + 1 : to, 0, moved);
+    // 列表从上到下 z 递减
+    ordered.forEach((node, index) => {
+      node.z = ordered.length - index;
+    });
+    renderAll();
+    pushHistory();
+    scheduleSave();
+  }
+
+  function renderLayers() {
+    const list = $('cvLayersList');
+    if (!list) return;
+    const ordered = [...cv.nodes].sort((a, b) => (b.z || 1) - (a.z || 1));
+    const count = $('cvLayersCount');
+    if (count) count.textContent = `${ordered.length} 层`;
+    list.innerHTML = '';
+    if (!ordered.length) {
+      const empty = document.createElement('div');
+      empty.className = 'cv-layers-empty';
+      empty.textContent = '画布上还没有节点';
+      list.appendChild(empty);
+      return;
+    }
+    ordered.forEach((node, index) => {
+      const visible = isNodeVisible(node);
+      const row = document.createElement('div');
+      row.className = 'cv-layers-row';
+      row.dataset.id = node.id;
+      row.draggable = true;
+      if (cv.sel.has(node.id)) row.classList.add('sel');
+      if (!visible) row.classList.add('off');
+
+      const no = document.createElement('span');
+      no.className = 'cv-layers-no';
+      no.textContent = String(index + 1);
+
+      const type = document.createElement('span');
+      type.className = 'cv-layers-type';
+      type.textContent = typeLabel(node.type);
+
+      const name = document.createElement('span');
+      name.className = 'cv-layers-name';
+      name.textContent = layerName(node);
+      name.title = node.title || node.name || node.src || layerName(node);
+
+      const eye = document.createElement('button');
+      eye.type = 'button';
+      eye.className = 'cv-layers-btn';
+      eye.title = visible ? '隐藏图层' : '显示图层';
+      eye.dataset.act = 'visible';
+      eye.innerHTML = visible ? LAYER_ICON_EYE : LAYER_ICON_EYE_OFF;
+      eye.onclick = (event) => {
+        event.stopPropagation();
+        toggleNodeVisible(node);
+      };
+
+      const lock = document.createElement('button');
+      lock.type = 'button';
+      lock.className = 'cv-layers-btn';
+      lock.title = node.locked ? '解锁图层' : '锁定图层';
+      lock.dataset.act = 'lock';
+      lock.innerHTML = node.locked ? LAYER_ICON_LOCK : LAYER_ICON_UNLOCK;
+      lock.onclick = (event) => {
+        event.stopPropagation();
+        toggleLock(node);
+      };
+
+      row.addEventListener('click', () => {
+        selectOnly(node.id);
+        centerOnNode(node);
+      });
+      row.addEventListener('dragstart', (event) => {
+        layerDragId = node.id;
+        row.classList.add('dragging');
+        if (event.dataTransfer) {
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData('text/plain', node.id);
+        }
+      });
+      row.addEventListener('dragend', () => {
+        layerDragId = null;
+        row.classList.remove('dragging');
+        list.querySelectorAll('.cv-layers-row').forEach((item) => item.classList.remove('drop-before', 'drop-after'));
+      });
+      row.addEventListener('dragover', (event) => {
+        if (!layerDragId || layerDragId === node.id) return;
+        event.preventDefault();
+        const rect = row.getBoundingClientRect();
+        const before = event.clientY < rect.top + rect.height / 2;
+        row.classList.toggle('drop-before', before);
+        row.classList.toggle('drop-after', !before);
+      });
+      row.addEventListener('dragleave', () => row.classList.remove('drop-before', 'drop-after'));
+      row.addEventListener('drop', (event) => {
+        event.preventDefault();
+        if (!layerDragId) return;
+        const rect = row.getBoundingClientRect();
+        moveLayer(layerDragId, node.id, event.clientY >= rect.top + rect.height / 2);
+      });
+
+      row.append(no, type, name, eye, lock);
+      list.appendChild(row);
+    });
+  }
+
   /* ── 节点操作 ── */
   function addNode(node) {
     const id = projectId();
@@ -6607,6 +6893,7 @@
     }
     if (node.type === 'imageGen') node.type = 'image';
     if (node.type === 'image' && !node.w) node.w = 280;
+    ensureNodeVisible(node);
     node.z = Math.max(0, ...cv.nodes.map((n) => n.z || 1)) + 1;
     cv.nodes.push(node);
     const el = renderNode(node);
@@ -6838,7 +7125,7 @@
   /* ── 时间线导出成片 ── */
   function exportNodes() {
     return cv.nodes
-      .filter((n) => (n.type === 'image' || n.type === 'video') && n.src)
+      .filter((n) => isNodeVisible(n) && (n.type === 'image' || n.type === 'video') && n.src)
       .sort((a, b) => a.x - b.x || a.y - b.y);
   }
 
@@ -7293,7 +7580,7 @@
   let stTargets = [];
 
   function closeOtherPanels(except) {
-    ['cvExportPanel', 'cvBatchPanel', 'cvComfyPanel', 'cvImagePanel', 'cvTransformPanel', 'cvStitchPanel', 'cvPanoPanel', 'cvStoryPanel', 'cvGroupPanel', 'cvVersionPanel', 'cvVideoPanel', 'cvSettingsPanel', 'cvShortcutsPanel']
+    ['cvExportPanel', 'cvBatchPanel', 'cvComfyPanel', 'cvImagePanel', 'cvTransformPanel', 'cvStitchPanel', 'cvPanoPanel', 'cvStoryPanel', 'cvGroupPanel', 'cvVersionPanel', 'cvVideoPanel', 'cvSettingsPanel', 'cvShortcutsPanel', 'cvLayersPanel', 'cvAllFeaturesPanel']
       .forEach((id) => {
         if (id !== except) $(id).classList.remove('show');
       });
@@ -7892,6 +8179,7 @@
     let migratedNodeType = false;
     cv.nodes = (data && data.nodes) || [];
     cv.nodes.forEach((node) => {
+      ensureNodeVisible(node);
       if (node.type === 'imageGen') {
         node.type = 'image';
         if (!node.w) node.w = 280;
@@ -7937,6 +8225,112 @@
   }
 
   /* ── 快捷键 ── */
+  /** 渲染快捷键面板（数据来自 CANVAS_SHORTCUTS） */
+  function renderShortcuts() {
+    const list = document.querySelector('#cvShortcutsPanel .cv-kbd-list');
+    if (!list) return;
+    list.textContent = '';
+    CANVAS_SHORTCUTS.forEach((item) => {
+      const row = document.createElement('div');
+      row.className = 'cv-kbd-row';
+      const keys = document.createElement('b');
+      keys.textContent = item.keys;
+      const desc = document.createElement('span');
+      desc.textContent = item.desc;
+      row.append(keys, desc);
+      list.appendChild(row);
+    });
+  }
+
+  /* ── 全部功能面板：按分组聚合已有能力入口 ── */
+  function closeAllFeatures() {
+    const panel = $('cvAllFeaturesPanel');
+    if (panel) panel.classList.remove('show');
+  }
+
+  function allfSingleImage() {
+    const pics = cv.nodes.filter((n) => cv.sel.has(n.id) && n.type === 'image' && n.src);
+    return cv.sel.size === 1 && pics.length === 1 ? pics[0] : null;
+  }
+
+  /** 人像质感 / 打光在本仓只以提示词模板提供，跳到模板库取用 */
+  async function allfOpenPresets(name) {
+    if (typeof openSettings !== 'function' || typeof switchSettingsPage !== 'function') return toast('设置中心未加载');
+    await openSettings();
+    switchSettingsPage('presets');
+    toast(name + '目前以提示词模板提供，可在「预设与模板」中取用');
+  }
+
+  function allfRun(item) {
+    const act = item.act;
+    if (act === 'video') return openVideoTools();
+    if (act === 'image') {
+      const node = allfSingleImage();
+      if (!node) return toast('先选中一张有图的图片节点，再执行' + item.name);
+      return openImageTools(node);
+    }
+    if (act === 'transform') return openTransform();
+    if (act === 'pano') return openPano();
+    if (act === 'story') return openStory();
+    if (act === 'storyboard') return openGroupPanel();
+    if (act === 'timeline') return openCvTimeline();
+    if (act === '3d') return open3D();
+    if (act === 'framestep') return toast('逐帧拉片：选中视频节点后，用节点播放器上的 ❮ / ❯ 逐帧查看');
+    if (act === 'presets') return allfOpenPresets(item.name);
+    if (act.startsWith('page:')) return go(act.slice(5));
+  }
+
+  /** 渲染面板：缺失项置灰不可点，需后端项只提示原因 */
+  function renderAllFeatures() {
+    const box = $('cvAllfBody');
+    if (!box) return;
+    box.textContent = '';
+    CV_ALL_FEATURES.forEach((group) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'cv-allf-group';
+      const title = document.createElement('div');
+      title.className = 'cv-allf-title';
+      title.textContent = group.group;
+      const grid = document.createElement('div');
+      grid.className = 'cv-allf-grid';
+      group.items.forEach((item) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cv-allf-item';
+        btn.textContent = item.name;
+        if (item.status === '缺失') {
+          btn.setAttribute('aria-disabled', 'true');
+          btn.title = '暂未实现';
+        } else if (item.status === '需云端或模型') {
+          btn.title = '需要配置生成后端';
+          btn.onclick = () => {
+            closeAllFeatures();
+            toast(CV_ALLF_CLOUD_REASON[item.name] || item.name + '需要配置生成后端');
+          };
+        } else if (item.act) {
+          btn.title = CV_ALLF_ACT_TITLE[item.act] || item.name;
+          btn.onclick = () => {
+            closeAllFeatures();
+            allfRun(item);
+          };
+        }
+        grid.appendChild(btn);
+      });
+      wrap.append(title, grid);
+      box.appendChild(wrap);
+    });
+  }
+
+  function openAllFeatures() {
+    const panel = $('cvAllFeaturesPanel');
+    if (!panel) return;
+    const willShow = !panel.classList.contains('show');
+    closeOtherPanels('cvAllFeaturesPanel');
+    if (!willShow) return;
+    renderAllFeatures();
+    panel.classList.add('show');
+  }
+
   function onKey(e) {
     if (!document.getElementById('page-canvas').classList.contains('active')) return;
     const editing = document.activeElement && document.activeElement.isContentEditable;
@@ -7984,6 +8378,12 @@
     }
     if (editing || typing) return;
 
+    // Alt+Shift：整理画布，复用整理菜单的宫格布局实现
+    if (e.altKey && e.shiftKey) {
+      e.preventDefault();
+      arrange('grid');
+      return;
+    }
     if (mod && e.key.toLowerCase() === 'z') {
       e.preventDefault();
       e.shiftKey ? redo() : undo();
@@ -8001,7 +8401,7 @@
     }
     if (mod && e.key.toLowerCase() === 'a') {
       e.preventDefault();
-      cv.sel = new Set(cv.nodes.map((n) => n.id));
+      cv.sel = new Set(cv.nodes.filter((n) => isNodeVisible(n)).map((n) => n.id));
       applySelection();
       return;
     }
@@ -8375,7 +8775,7 @@
       .map((node, index) => `${index + 1}. ${node.title || node.name || '未命名镜头'}`);
     const accountName = typeof state !== 'undefined' && state.info ? String(state.info.accountName || '').trim() : '';
     return [
-      `mCodex Studio 画布 · ${name}`,
+      `全帧引擎 画布 · ${name}`,
       accountName ? `创作者：${accountName}` : '',
       `节点 ${cv.nodes.length} 个（${parts.join('，') || '空'}）`,
       shots.length ? '镜头：' : '',
@@ -8825,9 +9225,16 @@
     $('cvShortcutBtn').onclick = (e) => {
       e.stopPropagation();
       closeOtherPanels('cvShortcutsPanel');
-      $('cvShortcutsPanel').classList.toggle('show');
+      const panel = $('cvShortcutsPanel');
+      if (!panel.classList.contains('show')) renderShortcuts();
+      panel.classList.toggle('show');
     };
     $('cvShortcutClose').onclick = () => $('cvShortcutsPanel').classList.remove('show');
+    $('cvAllFunc').onclick = (e) => {
+      e.stopPropagation();
+      openAllFeatures();
+    };
+    $('cvAllfClose').onclick = closeAllFeatures;
     $('cvTransform').onclick = openTransform;
     $('cvTransformClose').onclick = () => $('cvTransformPanel').classList.remove('show');
     $('cvStitch').onclick = openStitch;
@@ -8842,6 +9249,22 @@
     $('cvVersionClose').onclick = () => $('cvVersionPanel').classList.remove('show');
     $('cvVideoTools').onclick = openVideoTools;
     $('cvVideoClose').onclick = () => $('cvVideoPanel').classList.remove('show');
+    /* 图层面板：与其他弹层互斥 */
+    $('cvLayersBtn').onclick = (event) => {
+      event.stopPropagation();
+      const panel = $('cvLayersPanel');
+      const willShow = !panel.classList.contains('show');
+      closeCvPanels();
+      closeOtherPanels('cvLayersPanel');
+      $('cvSetMenu').classList.remove('show');
+      $('cvArrangeMenu').classList.remove('show');
+      $('cvMoreMenu').classList.remove('show');
+      closeMenu();
+      if (!willShow) return;
+      panel.classList.add('show');
+      renderLayers();
+    };
+    $('cvLayersClose').onclick = () => $('cvLayersPanel').classList.remove('show');
     $('vdRunTrim').onclick = runVideoTrim;
     $('vdRunSpeed').onclick = runVideoSpeed;
     $('vdRunGrade').onclick = runVideoGrade;

@@ -128,7 +128,7 @@ export const CH_MCP = {
 
 export type CommandChannel = (typeof CH_COMMAND)[keyof typeof CH_COMMAND];
 
-/** LibTV 对等 AI 助手：会话、运行、模型、插件和窗口 */
+/** 参照画布对等 AI 助手：会话、运行、模型、插件和窗口 */
 export const CH_ASSISTANT = {
   list: 'mcodex:assistant:list',
   get: 'mcodex:assistant:get',

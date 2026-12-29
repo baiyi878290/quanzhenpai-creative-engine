@@ -20,7 +20,7 @@ export const studioActionTool: AgentTool = {
     function: {
       name: 'studio_action',
       description: [
-        '调用 mCodex Studio 工作台动作，直接在应用里产出真实文件。',
+        '调用全帧引擎 工作台动作，直接在应用里产出真实文件。',
         '可用动作：project.list（查项目 id）、project.create、script.write、board.split（AI 拆分镜）、',
         'board.read、board.images（逐镜生图，自动复用角色参考图）、board.shotImage（单镜重拍）、timeline.build（生成 timeline.json）、',
         'timeline.get、timeline.addTransition（给第 N 镜加转场）、timeline.moveClip、timeline.setClipDuration、',

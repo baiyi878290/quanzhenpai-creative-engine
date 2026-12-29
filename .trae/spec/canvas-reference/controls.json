@@ -1,0 +1,1158 @@
+[
+  {
+    "tag": "button",
+    "role": "",
+    "label": "项目菜单",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_logoTrigger",
+    "rect": {
+      "x": 12,
+      "y": 8,
+      "w": 32,
+      "h": 32
+    }
+  },
+  {
+    "tag": "input",
+    "role": "",
+    "label": "空间名称",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "",
+    "disabled": false,
+    "classes": "text-nt-text-secondary focus:bg-canvas-controls-hover min-w-[30px] max-w-[160px] truncate rounded px-2 py-1 text-[13px] outline-none disabled:cursor-default",
+    "rect": {
+      "x": 64,
+      "y": 10,
+      "w": 81,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "全部画布",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "n3GNkq_create",
+    "rect": {
+      "x": 158,
+      "y": 10,
+      "w": 28,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "tab",
+    "label": "切换到画布 画布 1",
+    "title": "",
+    "placeholder": "",
+    "text": "画布 1",
+    "type": "button",
+    "disabled": false,
+    "classes": "n3GNkq_tabButton cursor-default",
+    "rect": {
+      "x": 196,
+      "y": 10,
+      "w": 128,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "更多操作",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "",
+    "rect": {
+      "x": 280,
+      "y": 12,
+      "w": 24,
+      "h": 24
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "关闭标签页",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": true,
+    "classes": "",
+    "rect": {
+      "x": 304,
+      "y": 12,
+      "w": 24,
+      "h": 24
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "新建画布",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "n3GNkq_create",
+    "rect": {
+      "x": 334,
+      "y": 10,
+      "w": 28,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "积分超市",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "canvas-titlebar-entry text-nt-text-default flex h-7 cursor-pointer items-center justify-center gap-1 rounded-lg text-[12px] font-normal leading-[18px] border-0 ",
+    "rect": {
+      "x": 940,
+      "y": 10,
+      "w": 28,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "会员中心",
+    "type": "button",
+    "disabled": false,
+    "classes": "canvas-titlebar-entry text-nt-text-default flex h-7 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 text-[12px] font-normal leading-[18px] bo",
+    "rect": {
+      "x": 976,
+      "y": 10,
+      "w": 98,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "20",
+    "type": "button",
+    "disabled": false,
+    "classes": "Uwl99q_trigger relative canvas-titlebar-entry text-nt-text-default flex h-7 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 text-[12px] font-",
+    "rect": {
+      "x": 1169,
+      "y": 10,
+      "w": 47,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "账号菜单",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "",
+    "rect": {
+      "x": 1224,
+      "y": 10,
+      "w": 28,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "导出设置",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_exportSettings _2tVVdq_export",
+    "rect": {
+      "x": 1260,
+      "y": 10,
+      "w": 76,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "发布与分享",
+    "title": "",
+    "placeholder": "",
+    "text": "发布与分享",
+    "type": "button",
+    "disabled": false,
+    "classes": "bg-nt-bg-invert text-nt-text-onbrand h-7 min-w-[60px] rounded-lg px-3 text-xs",
+    "rect": {
+      "x": 1344,
+      "y": 10,
+      "w": 84,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "节点列表",
+    "title": "",
+    "placeholder": "",
+    "text": "节点列表",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_menuItem",
+    "rect": {
+      "x": 0,
+      "y": 65,
+      "w": 56,
+      "h": 57
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "素材广场",
+    "title": "",
+    "placeholder": "",
+    "text": "素材广场",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_menuItem",
+    "rect": {
+      "x": 0,
+      "y": 134,
+      "w": 56,
+      "h": 57
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "资产库",
+    "title": "",
+    "placeholder": "",
+    "text": "资产库",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_menuItem",
+    "rect": {
+      "x": 0,
+      "y": 203,
+      "w": 56,
+      "h": 57
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "添加节点",
+    "title": "",
+    "placeholder": "",
+    "text": "添加节点",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_menuItem",
+    "rect": {
+      "x": 0,
+      "y": 285,
+      "w": 56,
+      "h": 57
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "全部功能",
+    "title": "",
+    "placeholder": "",
+    "text": "全部功能",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_menuItem",
+    "rect": {
+      "x": 0,
+      "y": 354,
+      "w": 56,
+      "h": 57
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "3D-BOX",
+    "title": "",
+    "placeholder": "",
+    "text": "3D-BOX",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_menuItem",
+    "rect": {
+      "x": 8,
+      "y": 423,
+      "w": 40,
+      "h": 57
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "剪辑器",
+    "title": "",
+    "placeholder": "",
+    "text": "剪辑器",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_menuItem",
+    "rect": {
+      "x": 8,
+      "y": 492,
+      "w": 40,
+      "h": 57
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "设置",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_menuButton",
+    "rect": {
+      "x": 8,
+      "y": 712,
+      "w": 40,
+      "h": 40
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "快捷键",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_menuButton",
+    "rect": {
+      "x": 8,
+      "y": 756,
+      "w": 40,
+      "h": 40
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "教程",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "_2tVVdq_menuButton",
+    "rect": {
+      "x": 8,
+      "y": 800,
+      "w": 40,
+      "h": 40
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "打开 3D-BOX",
+    "type": "button",
+    "disabled": false,
+    "classes": "nodrag bg-nt-bg-overlay hover:bg-nt-bg-overlay-hover text-nt-text-default flex h-8 items-center justify-center rounded-lg px-3 text-[13px] leading-[18px] disabl",
+    "rect": {
+      "x": 392,
+      "y": 392,
+      "w": 104,
+      "h": 32
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "预演一段城市街头的警匪追车戏",
+    "type": "button",
+    "disabled": false,
+    "classes": "nodrag text-nt-text-default hover:bg-nt-bg-overlay flex min-h-7 items-center gap-1 rounded-lg px-2 text-left text-[13px] leading-[18px] disabled:opacity-40",
+    "rect": {
+      "x": 302,
+      "y": 488,
+      "w": 284,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "环绕香水瓶运镜，预演产品广告",
+    "type": "button",
+    "disabled": false,
+    "classes": "nodrag text-nt-text-default hover:bg-nt-bg-overlay flex min-h-7 items-center gap-1 rounded-lg px-2 text-left text-[13px] leading-[18px] disabled:opacity-40",
+    "rect": {
+      "x": 302,
+      "y": 526,
+      "w": 284,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "用多个镜头预演古装庭院对峙戏",
+    "type": "button",
+    "disabled": false,
+    "classes": "nodrag text-nt-text-default hover:bg-nt-bg-overlay flex min-h-7 items-center gap-1 rounded-lg px-2 text-left text-[13px] leading-[18px] disabled:opacity-40",
+    "rect": {
+      "x": 302,
+      "y": 564,
+      "w": 284,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "上传",
+    "type": "button",
+    "disabled": false,
+    "classes": "pTWfDG_chip",
+    "rect": {
+      "x": 126,
+      "y": 647,
+      "w": 58,
+      "h": 24
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "画布参考",
+    "type": "button",
+    "disabled": false,
+    "classes": "pTWfDG_chip",
+    "rect": {
+      "x": 188,
+      "y": 647,
+      "w": 82,
+      "h": 24
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "展开输入框",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "pTWfDG_expandButton",
+    "rect": {
+      "x": 738,
+      "y": 647,
+      "w": 24,
+      "h": 24
+    }
+  },
+  {
+    "tag": "textarea",
+    "role": "",
+    "label": "描述 3D-BOX 场景",
+    "title": "",
+    "placeholder": "自由描述想要的场景或影片内容...",
+    "text": "",
+    "type": "",
+    "disabled": false,
+    "classes": "pTWfDG_input",
+    "rect": {
+      "x": 130,
+      "y": 683,
+      "w": 628,
+      "h": 66
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "选择模型：3D-BOX Model Pro",
+    "title": "",
+    "placeholder": "",
+    "text": "3D-BOX Model Pro",
+    "type": "button",
+    "disabled": false,
+    "classes": "pTWfDG_option",
+    "rect": {
+      "x": 122,
+      "y": 765,
+      "w": 190,
+      "h": 32
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "画幅与时长",
+    "title": "",
+    "placeholder": "",
+    "text": "16:9自动时长",
+    "type": "button",
+    "disabled": false,
+    "classes": "pTWfDG_option",
+    "rect": {
+      "x": 316,
+      "y": 765,
+      "w": 147,
+      "h": 32
+    }
+  },
+  {
+    "tag": "div",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "生成",
+    "type": "",
+    "disabled": false,
+    "classes": "pTWfDG_tools",
+    "rect": {
+      "x": 702,
+      "y": 765,
+      "w": 64,
+      "h": 32
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "生成 3D-BOX",
+    "title": "按实际用量计费",
+    "placeholder": "",
+    "text": "生成",
+    "type": "button",
+    "disabled": true,
+    "classes": "pTWfDG_sendButton",
+    "rect": {
+      "x": 706,
+      "y": 765,
+      "w": 60,
+      "h": 32
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "移动",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "NN5fXG_button NN5fXG_tool",
+    "rect": {
+      "x": 70,
+      "y": 806,
+      "w": 28,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "切换视图",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "NN5fXG_button NN5fXG_view [&_img]:invert [&_img]:dark:invert-0",
+    "rect": {
+      "x": 111,
+      "y": 806,
+      "w": 28,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "整理画布，Alt+Shift+F",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "NN5fXG_button NN5fXG_tidy",
+    "rect": {
+      "x": 141,
+      "y": 806,
+      "w": 28,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "隐藏节点连线",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "NN5fXG_button",
+    "rect": {
+      "x": 169,
+      "y": 806,
+      "w": 28,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "缩放选项",
+    "title": "",
+    "placeholder": "",
+    "text": "100%",
+    "type": "button",
+    "disabled": false,
+    "classes": "NN5fXG_button NN5fXG_zoom",
+    "rect": {
+      "x": 208,
+      "y": 806,
+      "w": 60,
+      "h": 28
+    }
+  },
+  {
+    "tag": "div",
+    "role": "button",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "新对话本地历史对话",
+    "type": "",
+    "disabled": false,
+    "classes": "flex h-7 min-w-0 max-w-full select-none items-center gap-0.5 rounded-full pl-2 pr-1.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-bla",
+    "rect": {
+      "x": 848,
+      "y": 60,
+      "w": 109,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "本地",
+    "title": "",
+    "placeholder": "",
+    "text": "本地",
+    "type": "button",
+    "disabled": false,
+    "classes": "flex shrink-0 cursor-pointer items-center rounded focus-visible:outline focus-visible:outline-1",
+    "rect": {
+      "x": 901,
+      "y": 66,
+      "w": 32,
+      "h": 16
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "当前已是新对话",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": true,
+    "classes": "flex size-7 shrink-0 items-center justify-center rounded-lg transition-colors cursor-not-allowed opacity-40",
+    "rect": {
+      "x": 1268,
+      "y": 60,
+      "w": 28,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "显示浏览器",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "relative flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-white/10",
+    "rect": {
+      "x": 1300,
+      "y": 60,
+      "w": 28,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "创作Agent 全局设置",
+    "title": "创作Agent 全局设置",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "hover:bg-canvas-controls-hover flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors",
+    "rect": {
+      "x": 1332,
+      "y": 60,
+      "w": 28,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "切换为浮窗",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "hover:bg-bg-surface-secondary flex size-7 shrink-0 items-center justify-center rounded-lg",
+    "rect": {
+      "x": 1364,
+      "y": 60,
+      "w": 28,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "关闭",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-white/10",
+    "rect": {
+      "x": 1396,
+      "y": 60,
+      "w": 28,
+      "h": 28
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "用浏览器找灵感参考图",
+    "placeholder": "",
+    "text": "用浏览器找灵感参考图",
+    "type": "button",
+    "disabled": false,
+    "classes": "flex h-[39px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-[14px] leading-[22px] text-black/55 transition-colors hover:bg-black/[0.03] dark:text-w",
+    "rect": {
+      "x": 852,
+      "y": 548,
+      "w": 558,
+      "h": 39
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "用 Blender 做预演",
+    "placeholder": "",
+    "text": "用 Blender 做预演",
+    "type": "button",
+    "disabled": false,
+    "classes": "flex h-[39px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-[14px] leading-[22px] text-black/55 transition-colors hover:bg-black/[0.03] dark:text-w",
+    "rect": {
+      "x": 852,
+      "y": 587,
+      "w": 558,
+      "h": 39
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "用 Davinci 精剪视频",
+    "placeholder": "",
+    "text": "用 Davinci 精剪视频",
+    "type": "button",
+    "disabled": false,
+    "classes": "flex h-[39px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-[14px] leading-[22px] text-black/55 transition-colors hover:bg-black/[0.03] dark:text-w",
+    "rect": {
+      "x": 852,
+      "y": 626,
+      "w": 558,
+      "h": 39
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "读取本地剧本/素材",
+    "placeholder": "",
+    "text": "读取本地剧本/素材",
+    "type": "button",
+    "disabled": false,
+    "classes": "flex h-[39px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-[14px] leading-[22px] text-black/55 transition-colors hover:bg-black/[0.03] dark:text-w",
+    "rect": {
+      "x": 852,
+      "y": 665,
+      "w": 558,
+      "h": 39
+    }
+  },
+  {
+    "tag": "input",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "file",
+    "disabled": false,
+    "classes": "absolute left-0 top-0 m-0 h-px w-px min-w-0 overflow-hidden border-0 p-0 opacity-0",
+    "rect": {
+      "x": 853,
+      "y": 725,
+      "w": 1,
+      "h": 1
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "删除 3D-BOX",
+    "title": "删除 3D-BOX",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "flex size-4 shrink-0 items-center justify-center rounded text-current opacity-60 hover:bg-black/10 hover:opacity-100 focus-visible:opacity-100 focus-visible:out",
+    "rect": {
+      "x": 934,
+      "y": 729,
+      "w": 16,
+      "h": 16
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "添加附件",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "text-fg-muted hover:bg-bg-surface-secondary hover:text-fg-default flex size-8 shrink-0 items-center justify-center rounded-xl transition-colors",
+    "rect": {
+      "x": 855,
+      "y": 797,
+      "w": 32,
+      "h": 32
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "选择模型",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "text-fg-muted hover:bg-bg-surface-secondary hover:text-fg-default flex size-8 shrink-0 items-center justify-center rounded-xl transition-colors",
+    "rect": {
+      "x": 890,
+      "y": 797,
+      "w": 32,
+      "h": 32
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "项目权限",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "hover:bg-bg-surface-secondary flex size-8 shrink-0 items-center justify-center rounded-xl transition-colors text-fg-muted hover:text-fg-default",
+    "rect": {
+      "x": 925,
+      "y": 797,
+      "w": 32,
+      "h": 32
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "推理模型：Qwen 3.8 Omni Flash",
+    "title": "",
+    "placeholder": "",
+    "text": "Qwen 3.8 Omni Flash限免",
+    "type": "button",
+    "disabled": false,
+    "classes": "group nodrag nopan relative inline-flex h-8 items-center justify-center rounded-[10px] [font-size:var(--nt-ui-body-md-size)] [line-height:var(--nt-ui-body-md-li",
+    "rect": {
+      "x": 1206,
+      "y": 797,
+      "w": 180,
+      "h": 32
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "发送",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "copilotKitInputControlButton copilotKitInputSendButton !ml-1 inline-flex cursor-pointer items-center justify-center",
+    "rect": {
+      "x": 1393,
+      "y": 801,
+      "w": 24,
+      "h": 24
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "固定侧栏",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "sER_EG_action",
+    "rect": {
+      "x": 345,
+      "y": 69,
+      "w": 24,
+      "h": 24
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "文本",
+    "type": "button",
+    "disabled": false,
+    "classes": "xSQXOW_row text-nt-text-default hover:bg-nt-bg-overlay-hover cursor-pointer",
+    "rect": {
+      "x": 69,
+      "y": 109,
+      "w": 302,
+      "h": 52
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "脚本",
+    "type": "button",
+    "disabled": false,
+    "classes": "xSQXOW_row text-nt-text-default cursor-pointer hover:bg-nt-bg-overlay-hover",
+    "rect": {
+      "x": 69,
+      "y": 165,
+      "w": 302,
+      "h": 52
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "图片",
+    "type": "button",
+    "disabled": false,
+    "classes": "xSQXOW_row text-nt-text-default hover:bg-nt-bg-overlay-hover cursor-pointer",
+    "rect": {
+      "x": 69,
+      "y": 221,
+      "w": 302,
+      "h": 52
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "视频New 本地 H3",
+    "type": "button",
+    "disabled": false,
+    "classes": "xSQXOW_row text-nt-text-default hover:bg-nt-bg-overlay-hover cursor-pointer",
+    "rect": {
+      "x": 69,
+      "y": 277,
+      "w": 302,
+      "h": 52
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "3D-BOX原导演台New",
+    "type": "button",
+    "disabled": false,
+    "classes": "xSQXOW_row pr-8! group-hover/three-d-box:bg-nt-bg-overlay-hover text-nt-text-default hover:bg-nt-bg-overlay-hover cursor-pointer",
+    "rect": {
+      "x": 69,
+      "y": 333,
+      "w": 302,
+      "h": 52
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "查看 3D-BOX 介绍",
+    "title": "",
+    "placeholder": "",
+    "text": "",
+    "type": "button",
+    "disabled": false,
+    "classes": "text-nt-icon-secondary hover:text-nt-icon-default focus-visible:ring-nt-border-neutral-l1 -mr-1 flex size-6 shrink-0 cursor-pointer items-center justify-center ",
+    "rect": {
+      "x": 343,
+      "y": 347,
+      "w": 24,
+      "h": 24
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "剪辑器",
+    "type": "button",
+    "disabled": false,
+    "classes": "xSQXOW_row text-nt-text-default hover:bg-nt-bg-overlay-hover cursor-pointer",
+    "rect": {
+      "x": 69,
+      "y": 389,
+      "w": 302,
+      "h": 52
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "",
+    "title": "",
+    "placeholder": "",
+    "text": "音频",
+    "type": "button",
+    "disabled": false,
+    "classes": "xSQXOW_row text-nt-text-default hover:bg-nt-bg-overlay-hover cursor-pointer",
+    "rect": {
+      "x": 69,
+      "y": 445,
+      "w": 302,
+      "h": 52
+    }
+  },
+  {
+    "tag": "button",
+    "role": "",
+    "label": "退出跟随",
+    "title": "",
+    "placeholder": "",
+    "text": "取消ESC",
+    "type": "button",
+    "disabled": false,
+    "classes": "peer rounded-full bg-white px-2 py-0.5 text-xs font-medium leading-none text-gray-900 transition-colors hover:bg-white/90",
+    "rect": {
+      "x": 730,
+      "y": 9,
+      "w": 64,
+      "h": 16
+    }
+  }
+]

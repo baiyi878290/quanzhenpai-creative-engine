@@ -2,7 +2,7 @@
   "name": "mcodex",
   "version": "0.48.0",
   "private": true,
-  "description": "多 Agent 编排的编码 Agent（MVP 骨架）",
+  "description": "全帧引擎 QuanFrame：多 Agent 编排的编码 Agent（桌面创作套件内置）",
   "type": "module",
   "main": "dist-desktop/main.cjs",
   "bin": {
@@ -17,13 +17,14 @@
     "build:app": "node scripts/build-desktop.mjs",
     "dist:app": "node scripts/build-desktop.mjs --package",
     "verify:video": "node scripts/verify-video-node.mjs",
+    "verify:canvas": "node scripts/verify-canvas-parity.mjs",
     "verify:assistant": "node scripts/verify-assistant-node.mjs",
     "test:assistant": "tsx --test tests/assistant-*.test.ts",
     "benchmark:assistant": "node scripts/benchmark-assistant-node.mjs"
   },
   "build": {
     "appId": "com.mcodex.desktop",
-    "productName": "mCodex",
+    "productName": "QuanFrame",
     "directories": {
       "output": "release"
     },

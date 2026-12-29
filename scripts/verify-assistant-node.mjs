@@ -1,4 +1,4 @@
-/** LibTV 对等 AI 助手端到端验证：真实 Electron IPC + 渲染层 + 本地模型 SSE。 */
+/** 参照画布对等 AI 助手端到端验证：真实 Electron IPC + 渲染层 + 本地模型 SSE。 */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -207,7 +207,7 @@ async function main() {
       'assistantModel', 'assistantThinking', 'assistantPermission', 'assistantContext', 'assistantChips',
     ];
     const dom = await cdp.evaluate(`Object.fromEntries(${JSON.stringify(expectedIds)}.map((id) => [id, Boolean(document.getElementById(id))]))`);
-    for (const id of expectedIds) check(`LibTV 控件 ${id}`, Boolean(dom && dom[id]));
+    for (const id of expectedIds) check(`参照画布控件 ${id}`, Boolean(dom && dom[id]));
     check('@引用与历史侧栏基线', await cdp.evaluate(`Boolean(document.getElementById('assistantMention') && document.getElementById('assistantHistoryPanel'))`));
 
     await cdp.evaluate(`api.apiConfigSave('llm', ${JSON.stringify({ enabled: true, baseUrl: `http://127.0.0.1:${modelPort}/v1`, apiKey: 'assistant-test-key', model: 'assistant-test' })})`);

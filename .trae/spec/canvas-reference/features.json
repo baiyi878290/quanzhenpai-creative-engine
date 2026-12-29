@@ -1,0 +1,578 @@
+[
+  {
+    "id": "shell-project-menu",
+    "group": "画布外壳",
+    "name": "项目菜单",
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:8964（cvTbProject 仅 go('projects') 跳转项目页）",
+    "note": "有入口但形态不同：直接跳项目列表页，没有下拉项目菜单（无重命名/复制/删除/导出等菜单项）"
+  },
+  {
+    "id": "shell-space-name",
+    "group": "画布外壳",
+    "name": "空间名称",
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:8126-8127（enter() 把 state.current.name 写入 cvProjName）",
+    "note": "只做只读展示，画布内不能就地改名，需回项目页操作"
+  },
+  {
+    "id": "shell-all-canvas",
+    "group": "画布外壳",
+    "name": "全部画布",
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:8435（openListPicker('保存到其他画布') 列出其它画布）；src/desktop/renderer/studio.html:1768（项目页网格列出全部项目）",
+    "note": "没有画布页签/切换器；只能在“保存到其他画布”时看到一个画布列表"
+  },
+  {
+    "id": "shell-more",
+    "group": "画布外壳",
+    "name": "更多操作",
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:8969-8988（cvTbMore → cvMoreMenu：表格/连线/批量生图/导出成片/撤销/重做）；src/desktop/renderer/studio.html:2378-2385",
+    "note": "菜单存在但只有 6 项，与参照的“更多操作”内容不对等"
+  },
+  {
+    "id": "shell-new-canvas",
+    "group": "画布外壳",
+    "name": "新建画布",
+    "status": "部分",
+    "evidence": "src/desktop/renderer/studio.html:1763（projNew 新建项目）、1622（btnNewTop）",
+    "note": "画布外壳内没有“新建画布”按钮，必须跳项目页新建项目"
+  },
+  {
+    "id": "shell-export",
+    "group": "画布外壳",
+    "name": "导出设置",
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:7117（openExport）、7160（doExport）、7038（exportNodes）；src/desktop/main.ts:2469（canvas:export → exportTimeline）",
+    "note": "比例/帧率/时长/分辨率/多轨音频/字幕可用；画质 exQuality 与 GIF 为 disabled（studio.html:2579、2589）"
+  },
+  {
+    "id": "shell-publish-share",
+    "group": "画布外壳",
+    "name": "发布与分享",
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:8620（openShare：复制摘要/导出预览 PNG/打开导出目录）、8588（shareSummary）、8611（shareSnapshot）",
+    "note": "只有本地摘要与截图，没有发布上线、分享链接或协作权限"
+  },
+  {
+    "id": "shell-node-list",
+    "group": "画布外壳",
+    "name": "节点列表",
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:6698（renderLayers 图层面板：序号/类型/名称/显隐/锁定/拖拽重排）；src/desktop/renderer/studio.html:2446-2452",
+    "note": "以“图层”面板实现节点列表，能力等价"
+  },
+  {
+    "id": "shell-asset-plaza",
+    "group": "画布外壳",
+    "name": "素材广场",
+    "status": "缺失",
+    "evidence": "全仓检索“素材广场/素材市场/stock”无任何命中；无出图后浏览/取用公共素材的页面",
+    "note": "完全没有任何入口"
+  },
+  {
+    "id": "shell-asset-lib",
+    "group": "画布外壳",
+    "name": "资产库",
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:8961（cvLibrary → openCvAssets）、8784（renderCvAssets）、8850（openCvAssets）；src/desktop/renderer/studio.html:1995-2005（资产与缓存页）",
+    "note": "项目级素材坞 + 全局资产页"
+  },
+  {
+    "id": "shell-add-node",
+    "group": "画布外壳",
+    "name": "添加节点",
+    "status": "一致",
+    "evidence": "src/desktop/renderer/studio.html:2361-2376（左轨按钮）；src/desktop/renderer/canvas.js:8928-8959（逐个绑定 addMedia/addKind/addVideoNode/addAudioNode）",
+    "note": "左轨即“添加节点”托盘，另加时间线/主体/3D/模板/资产库/上传/录屏"
+  },
+  {
+    "id": "shell-all-func",
+    "group": "画布外壳",
+    "name": "全部功能",
+    "status": "部分",
+    "evidence": "无统一面板；能力散落在 cvImagePanel（studio.html:2669-2734）、cvVideoPanel（2908-2985）、cvTransformPanel（2808-2854）、cvStitchPanel（2856-2886）、cvPanoPanel（2888-2906）",
+    "note": "没有按“视频/图片/音频/小工具”分组的一站式功能面板，入口分散在顶栏、右键菜单、选中工具条"
+  },
+  {
+    "id": "shell-3dbox",
+    "group": "画布外壳",
+    "name": "3D-BOX",
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:8737（open3D）、8683（paint3D 用 CSS perspective/rotate 做机位预览）、8674（applyNodeCamera 写回 node.camera）",
+    "note": "是 2D 节点的机位透视预览（环绕/俯仰/推拉三滑块），没有 3D 场景、模型或空间盒"
+  },
+  {
+    "id": "shell-editor",
+    "group": "画布外壳",
+    "name": "剪辑器",
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:8896（openCvTimeline 时间线坞）、8856（renderCvTimeline）、9234（cvTlEdit → go('timeline')）；src/desktop/renderer/timeline.js:1-60（V1/V2/A1-A3/字幕轨）",
+    "note": "以“时间线坞 + 完整编辑器页”实现，不是画布内常驻剪辑器"
+  },
+  {
+    "id": "shell-settings",
+    "group": "画布外壳",
+    "name": "设置",
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:9041（cvSettings → cvSettingsPanel）、89（applyCanvasPrefs）、77（saveCanvasPrefs）；src/desktop/main.ts:1182（画布偏好 IPC）",
+    "note": "吸附/网格/连线/自动保存间隔/节点上限/默认生成模式，与设置中心同源"
+  },
+  {
+    "id": "shell-shortcuts",
+    "group": "画布外壳",
+    "name": "快捷键",
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:9048（cvShortcutBtn）、8141（renderShortcuts 由 CANVAS_SHORTCUTS 单一数据源渲染）、7-26（清单）",
+    "note": "面板条目与 onKey 真实生效键位对齐"
+  },
+  {
+    "id": "shell-tutorial",
+    "group": "画布外壳",
+    "name": "教程",
+    "status": "部分",
+    "evidence": "src/desktop/renderer/studio.html:3464-3470（设置 → 新手跟练 四步卡片）；src/desktop/renderer/studio.js:2637（data-guide 跳转）",
+    "note": "教程在设置中心里，画布外壳无教程/帮助入口"
+  },
+  {
+    "id": "shell-move-tool",
+    "group": "画布外壳",
+    "name": "移动工具",
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:9001（cvToolHand → setTool('hand')）、8904（setTool 切光标）、9180-9203（抓手拖动视口）",
+    "note": ""
+  },
+  {
+    "id": "shell-switch-view",
+    "group": "画布外壳",
+    "name": "切换视图",
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:8927（.seg-btn → setMode）、8132（free/node 两模式）；src/desktop/renderer/studio.html:2401-2404",
+    "note": "画布 / 节点图两态"
+  },
+  {
+    "id": "shell-arrange",
+    "group": "画布外壳",
+    "name": "整理画布(Alt+Shift)",
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:8205-8207（altKey && shiftKey → arrange('grid')）、9002（cvArrange 按钮）、5868（arrange）",
+    "note": "键盘与按钮双入口"
+  },
+  {
+    "id": "shell-hide-edges",
+    "group": "画布外壳",
+    "name": "隐藏节点连线",
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:8989-8994（cvEdgeToggle 切 settings.edges）、6049（drawEdges）",
+    "note": ""
+  },
+  {
+    "id": "shell-zoom",
+    "group": "画布外壳",
+    "name": "缩放百分比",
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:9256-9265（cvZoomIn/Out）、2395（cvZoomBtn 显示百分比）、246（zoomAt）、9393（fit）",
+    "note": ""
+  },
+  {
+    "id": "shell-gen-image",
+    "group": "画布外壳",
+    "name": "生成图片",
+    "status": "需云端或模型",
+    "evidence": "src/desktop/renderer/canvas.js:4694（runImageGenerator）、651（hasImageKey 守卫）；src/desktop/main.ts:1645（canvas:generate → generateImageToAssets）",
+    "note": "守卫在渲染层 canvas.js:651（state.info.hasImageKey），未配置时只提示去设置；后端 main.ts:1626-1635 落盘失败才报错"
+  },
+  {
+    "id": "shell-gen-video",
+    "group": "画布外壳",
+    "name": "生成视频",
+    "status": "需云端或模型",
+    "evidence": "src/desktop/renderer/canvas.js:4799（runVideoGenerator）、3573（videoConfigIssue 校验 baseUrl/apiKey）；src/desktop/main.ts:3014（video:generate，3037-3041 双重守卫）",
+    "note": "依赖外部视频接口槽位（baseUrl + apiKey），另有能力矩阵校验（main.ts:3046）"
+  },
+  {
+    "id": "shell-gen-audio",
+    "group": "画布外壳",
+    "name": "生成音频",
+    "status": "需云端或模型",
+    "evidence": "src/desktop/renderer/canvas.js:6934（addAudioNode 只调 api.canvasImport 导入本地音频，画布无生成入口）；src/desktop/renderer/studio.js:4037（runMusicMake）、4020-4031（无绑定则 disabled）",
+    "note": "画布内零入口；配乐只能到音频页，且必须先绑定 ComfyUI 音乐工作流"
+  },
+  {
+    "id": "add-text",
+    "group": "添加节点",
+    "name": "文本",
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:8931（cvAddText → addText）、6858；2765（textNodeEditor）、2723（runTextNodeLlm 续写/翻译）",
+    "note": "文本节点带 LLM 续写与中英互译"
+  },
+  {
+    "id": "add-script",
+    "group": "添加节点",
+    "name": "脚本",
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:8932（cvAddScript → addKind('script')）、5278（createStoryboardFromScript 逐行拆镜）",
+    "note": "脚本节点每行一个镜头，可直接拆成分镜组"
+  },
+  {
+    "id": "add-image",
+    "group": "添加节点",
+    "name": "图片",
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:8928（cvAddImage → addMedia）、6836（addMedia）",
+    "note": ""
+  },
+  {
+    "id": "add-video",
+    "group": "添加节点",
+    "name": "视频",
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:8934（cvAddVideo → addVideoNode）、6945",
+    "note": ""
+  },
+  {
+    "id": "add-director",
+    "group": "添加节点",
+    "name": "原导演台(New)",
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:8933（cvAddDirector → addKind('director')）、334（directorCameraText）、8726（openDirector3D）",
+    "note": "是“导演台节点”= 在节点里存机位参数（机身/镜头/焦段/光圈），不是可编排多机位的导播台"
+  },
+  {
+    "id": "add-audio",
+    "group": "添加节点",
+    "name": "音频",
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:8959（cvAddAudio → addAudioNode）、6934-6942（只能 api.canvasImport 导入本地音频）",
+    "note": "只导入本地音频，画布内不能生成音频"
+  },
+  {
+    "id": "v-edit-dub",
+    "group": "全部功能·视频编辑",
+    "name": "多语种翻配",
+    "status": "缺失",
+    "evidence": "无“翻配”入口。仅分步存在：ASR 识别（studio.html:1933-1950）、文本中↔英翻译（canvas.js:2735-2743）、Edge-TTS 配音（studio.html:1908-1912）、时间线按音频能量生成口型关键帧（timeline.js:658）",
+    "note": "三步各自可用，但没有串成翻配流程，也没有视频级的译制/口型重配入口"
+  },
+  {
+    "id": "v-edit-matting",
+    "group": "全部功能·视频编辑",
+    "name": "抠图",
+    "status": "缺失",
+    "evidence": "src/desktop/main.ts:2890（video:ops 白名单仅 trim/speed/grade/transition/extractAudio/removeSub）",
+    "note": "视频无抠图/去背能力（图片侧有 GrabCut：main.ts:2793 cutout）"
+  },
+  {
+    "id": "v-edit-edit",
+    "group": "全部功能·视频编辑",
+    "name": "视频编辑",
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:7382（openVideoTools）、7445-7483（runVideoTrim/Speed/Grade/RemoveSub/Audio/Transition）；src/desktop/renderer/studio.html:2908-2984；src/desktop/main.ts:2874（video:ops FFmpeg）",
+    "note": "裁剪/变速/调色/去字幕/分离音轨/转场六件套，本地 FFmpeg 真实执行"
+  },
+  {
+    "id": "v-edit-hd",
+    "group": "全部功能·视频编辑",
+    "name": "高清",
+    "status": "缺失",
+    "evidence": "src/desktop/main.ts:2693-2724（image:process 的 upscale 用 -frames:v 1 只输出单帧图）；无视频超分入口",
+    "note": "只有图片超分（canvas.js:7257 runUpscale），视频侧为零"
+  },
+  {
+    "id": "v-edit-desub",
+    "group": "全部功能·视频编辑",
+    "name": "去字幕",
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:7467（runVideoRemoveSub）；src/desktop/main.ts:2917-2922（delogo 滤镜按矩形区域）",
+    "note": "需手填 X/Y/宽/高，非自动字幕检测"
+  },
+  {
+    "id": "v-edit-reshoot",
+    "group": "全部功能·视频编辑",
+    "name": "片段重拍",
+    "status": "部分",
+    "evidence": "src/desktop/actions.ts:320（board.shotImage 单镜生图/重拍）、284（board.images）；src/desktop/renderer/canvas.js:5355（runCurrentStoryboard 重跑分镜组）",
+    "note": "只能重拍分镜静帧，且走 Agent 动作总线；画布 UI 无“重拍片段”按钮，更不能重拍视频片段"
+  },
+  {
+    "id": "v-edit-splitav",
+    "group": "全部功能·视频编辑",
+    "name": "分离音视频",
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:7479（runVideoAudio）、7405（addVideoResultNode 生成音频节点）；src/desktop/main.ts:2923-2924（-vn -c:a libmp3lame）",
+    "note": "输出 MP3 并直接落成音频节点"
+  },
+  {
+    "id": "v-edit-framestep",
+    "group": "全部功能·视频编辑",
+    "name": "逐帧拉片",
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:3223（自定义播放器注释：播放/进度/时间码/逐帧/音量/循环/倍速/全屏/另存为）、3224（buildVideoPlayer）",
+    "note": "只有手动逐帧步进查看；没有拉片拆解、镜头切分或结构化输出"
+  },
+  {
+    "id": "v-edit-frameshot",
+    "group": "全部功能·视频编辑",
+    "name": "片段截图",
+    "status": "缺失",
+    "evidence": "src/desktop/renderer/canvas.js:3287-3288（播放器只有“全屏”“另存为”两个动作，另存为保存整段视频）",
+    "note": "无“导出当前帧为图片”入口"
+  },
+  {
+    "id": "v-edit-replace",
+    "group": "全部功能·视频编辑",
+    "name": "元素替换",
+    "status": "缺失",
+    "evidence": "全仓检索“元素替换”无命中；video:ops 无相关动作",
+    "note": ""
+  },
+  {
+    "id": "v-edit-mocap",
+    "group": "全部功能·视频编辑",
+    "name": "深度动作捕捉",
+    "status": "缺失",
+    "evidence": "全仓检索“动作捕捉/mocap”无命中",
+    "note": ""
+  },
+  {
+    "id": "v-edit-intro",
+    "group": "全部功能·视频编辑",
+    "name": "创意片头",
+    "status": "缺失",
+    "evidence": "全仓检索“片头”无命中；无片头模板/生成入口",
+    "note": ""
+  },
+  {
+    "id": "v-edit-crop",
+    "group": "全部功能·视频编辑",
+    "name": "画面裁切",
+    "status": "缺失",
+    "evidence": "src/desktop/main.ts:2901-2906（trim 只按 -ss/-to 切时间）；video:ops 无 crop/scale 画幅裁切参数",
+    "note": "有按时间裁剪，没有按画面空间裁切/改画幅"
+  },
+  {
+    "id": "v-edit-extend",
+    "group": "全部功能·视频编辑",
+    "name": "智能续写",
+    "status": "需云端或模型",
+    "evidence": "src/desktop/renderer/canvas.js:1000（{ id: 'extend', name: '视频续写' } 模式）、4862（编辑/续写至少需要一个参考视频）；src/desktop/main.ts:3046-3052（模式能力校验）",
+    "note": "作为视频生成的一种模式存在，完全依赖外部视频模型；守卫 canvas.js:3573 + main.ts:3037"
+  },
+  {
+    "id": "v-edit-objremove",
+    "group": "全部功能·视频编辑",
+    "name": "主体消除",
+    "status": "缺失",
+    "evidence": "全仓检索“主体消除”无命中；图片侧只有区域 delogo/erase（main.ts:2693、2787）",
+    "note": ""
+  },
+  {
+    "id": "v-edit-cut",
+    "group": "全部功能·视频编辑",
+    "name": "片段截取",
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:7445（runVideoTrim）；src/desktop/renderer/studio.html:2914-2922（起止秒输入 + 裁剪并生成新节点）；src/desktop/main.ts:2901-2906",
+    "note": "结果作为新节点入画布，原节点保留"
+  },
+  {
+    "id": "v-edit-smartmatte",
+    "group": "全部功能·视频编辑",
+    "name": "智能抠像",
+    "status": "缺失",
+    "evidence": "全仓检索“抠像/绿幕/chroma/matting”无命中",
+    "note": ""
+  },
+  {
+    "id": "v-edit-vprompt",
+    "group": "全部功能·视频编辑",
+    "name": "视频提示词反推",
+    "status": "缺失",
+    "evidence": "src/desktop/renderer/canvas.js:2889（pickTextReverseImage 仅支持挑图片，回调固定报“当前模型接入不支持图片反推”，2898）；视频无任何反推入口",
+    "note": "连图片反推都是占位实现，视频侧完全没有"
+  },
+  {
+    "id": "i-edit-element",
+    "group": "全部功能·图片编辑",
+    "name": "元素编辑",
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:7288（runEdit 局部重绘）、9326（imgMaskPick 选蒙版）；src/desktop/renderer/studio.html:2723-2730；src/desktop/main.ts:2784（image:edit）",
+    "note": "靠“提示词 + 蒙版”改画面元素，没有点选元素的对象级编辑"
+  },
+  {
+    "id": "i-edit-multiangle",
+    "group": "全部功能·图片编辑",
+    "name": "多角度",
+    "status": "缺失",
+    "evidence": "全仓检索“多角度”无命中；无同图多机位/多视角生成入口",
+    "note": ""
+  },
+  {
+    "id": "i-edit-gridsplit",
+    "group": "全部功能·图片编辑",
+    "name": "宫格切分",
+    "status": "缺失",
+    "evidence": "src/desktop/renderer/canvas.js:7608（openStitch）、7625（applyStitch）方向相反——只做多图拼成一图，无一图切成多图",
+    "note": "拼接有，切分没有"
+  },
+  {
+    "id": "i-edit-layersplit",
+    "group": "全部功能·图片编辑",
+    "name": "图层分离",
+    "status": "缺失",
+    "evidence": "全仓检索“图层分离”无命中；图片工具面板（studio.html:2669-2734）无该按钮",
+    "note": ""
+  },
+  {
+    "id": "i-edit-pano720",
+    "group": "全部功能·图片编辑",
+    "name": "720度全景图",
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:7713（openPano）、7722（applyPano）；src/desktop/main.ts:2793（panorama: stitch/concat）",
+    "note": "是多图拼接全景（智能拼接/顺序横拼），不是 720° 球面生成与浏览"
+  },
+  {
+    "id": "i-edit-portrait",
+    "group": "全部功能·图片编辑",
+    "name": "人像质感调节",
+    "status": "部分",
+    "evidence": "src/desktop/presets/promptTemplates.ts:118-122（人像质感调整 提示词模板）；src/desktop/renderer/canvas.js:2535（renderPromptTemplateMenu 可插入提示词）",
+    "note": "只有提示词模板，没有磨皮/肤色/光影等参数化面板"
+  },
+  {
+    "id": "i-edit-rotate",
+    "group": "全部功能·图片编辑",
+    "name": "旋转",
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:7545（applyTransform）、7535（openTransform）；src/desktop/renderer/studio.html:2824-2835（0/90/180/270 + -45~45 自定义角度）",
+    "note": "支持水平/垂直翻转与缩放同面板"
+  },
+  {
+    "id": "i-edit-annotate",
+    "group": "全部功能·图片编辑",
+    "name": "标注",
+    "status": "缺失",
+    "evidence": "全仓检索“标注”在图片编辑面（canvas.js 图片工具、studio.html cvImagePanel）无命中",
+    "note": ""
+  },
+  {
+    "id": "i-edit-outpaint",
+    "group": "全部功能·图片编辑",
+    "name": "扩图",
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:7343（runOutpaint）、7303（runImageOp）；src/desktop/main.ts:2820-2823（image:ops outpaint replicate/reflect，本地 OpenCV 像素延展）",
+    "note": "本地像素延展/镜像，无 AI 内容补全；界面自述“AI 内容扩图可在 ComfyUI 面板用重绘工作流完成”（studio.html:2721）"
+  },
+  {
+    "id": "i-edit-ninegrid",
+    "group": "全部功能·图片编辑",
+    "name": "九宫格",
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:7747（storySpec 解析 3x3）、7774（runStory 批量生成）、5232（createStoryboardGroup）；src/desktop/renderer/studio.html:2994-2998（2x2/3x3/5x5）、3005（全部成功后自动拼接）",
+    "note": "以“分镜批量生成 3x3 + 自动拼接”实现九宫格；需图片 Key"
+  },
+  {
+    "id": "i-edit-light",
+    "group": "全部功能·图片编辑",
+    "name": "打光",
+    "status": "部分",
+    "evidence": "src/desktop/presets/promptTemplates.ts:99-109（风格与打光分组模板）；src/desktop/main.ts:2856（GRADE_PRESETS 调色预设仅视频）",
+    "note": "只有提示词模板与视频调色预设，没有重打光工具"
+  },
+  {
+    "id": "i-edit-erase",
+    "group": "全部功能·图片编辑",
+    "name": "擦除",
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:7270（runDelogo）、7324（runErase）；src/desktop/main.ts:2693（image:process delogo）、2787（image:ops erase，本地 OpenCV）",
+    "note": "按像素矩形区域擦除，不依赖模型"
+  },
+  {
+    "id": "i-edit-redraw",
+    "group": "全部功能·图片编辑",
+    "name": "重绘",
+    "status": "需云端或模型",
+    "evidence": "src/desktop/renderer/canvas.js:7288（runEdit → api.editImage）、9326（蒙版选择）；src/desktop/main.ts:2747-2748（无 imageBaseUrl / imageKey 直接报错）",
+    "note": "守卫在 main.ts:2747-2748（图片接口地址与 Key），属外部图片接口调用"
+  },
+  {
+    "id": "i-edit-crop",
+    "group": "全部功能·图片编辑",
+    "name": "裁剪",
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:7545（applyTransform）、7519（ratioCrop）；src/desktop/renderer/studio.html:2814-2822（1:1/3:4/4:3/16:9/9:16/自由）",
+    "note": ""
+  },
+  {
+    "id": "i-edit-iprompt",
+    "group": "全部功能·图片编辑",
+    "name": "图片提示词反推",
+    "status": "缺失",
+    "evidence": "src/desktop/renderer/canvas.js:2889-2903（pickTextReverseImage 选完图后固定回调“当前模型接入不支持图片反推，请配置视觉模型”）",
+    "note": "只有占位入口，没有任何执行逻辑；连视觉模型调用都未接"
+  },
+  {
+    "id": "a-edit-trim",
+    "group": "全部功能·音频编辑",
+    "name": "截取",
+    "status": "部分",
+    "evidence": "src/desktop/renderer/timeline.js:252-262（片段拖拽右边缘改 duration、拖本体改 start）、6-8（A1 对白/A2 音乐/A3 环境轨）",
+    "note": "只能在时间线上拖拽改片段时长/位置，没有独立音频截取面板，也没有波形选区"
+  },
+  {
+    "id": "a-edit-customsplit",
+    "group": "全部功能·音频编辑",
+    "name": "自定义切分",
+    "status": "缺失",
+    "evidence": "全仓无音频切分 IPC（main.ts 无 audio:ops）；无按时间点切多段的入口",
+    "note": ""
+  },
+  {
+    "id": "a-edit-smartsplit",
+    "group": "全部功能·音频编辑",
+    "name": "智能切分",
+    "status": "缺失",
+    "evidence": "ASR 只产出字幕 SRT（studio.html:1933-1957，main.ts 语音识别走 mediaScript），不产出音频切分点",
+    "note": ""
+  },
+  {
+    "id": "a-edit-speed",
+    "group": "全部功能·音频编辑",
+    "name": "变速",
+    "status": "缺失",
+    "evidence": "src/desktop/main.ts:2907-2912（speed 动作属 video:ops，同时处理视频与内嵌音轨）；画布/TTS 侧无独立音频变速入口",
+    "note": "音频单独变速为零；音量可在导出面板调（studio.html:2615 expVoiceVol）"
+  },
+  {
+    "id": "util-charroom",
+    "group": "全部功能·小工具",
+    "name": "角色造型室",
+    "status": "部分",
+    "evidence": "src/desktop/renderer/studio.html:2065-2075（角色与场景页，libAddChar/Scene/Prop）；src/desktop/renderer/canvas.js:533（主体节点）、3949-3963（视频编辑器角色库勾选主体锚点）",
+    "note": "有角色卡与主体锚点做一致性，没有造型台（换装/多视图/三视图）"
+  },
+  {
+    "id": "util-3dbox",
+    "group": "全部功能·小工具",
+    "name": "3D-Box",
+    "status": "部分",
+    "evidence": "src/desktop/renderer/canvas.js:8737（open3D）、8683-8718（paint3D CSS 透视预览）、8747（setCameraPreset 四个机位）、8761（applyCamera）",
+    "note": "与外壳“3D-BOX”同一实现：2D 节点机位预览，非 3D 盒"
+  },
+  {
+    "id": "util-scriptset",
+    "group": "全部功能·小工具",
+    "name": "剧本设定器",
+    "status": "部分",
+    "evidence": "src/desktop/renderer/studio.html:1634（剧本页）；src/desktop/renderer/canvas.js:6858（文本/脚本节点）、5278（脚本拆分镜）；src/desktop/renderer/studio.js:562-563（立项提案/三集剧本任务卡）",
+    "note": "有脚本节点 + 剧本页 + Agent 剧本任务卡，没有结构化的“设定器”配置面板"
+  },
+  {
+    "id": "util-toolbox",
+    "group": "全部功能·小工具",
+    "name": "工具箱",
+    "status": "部分",
+    "evidence": "src/desktop/renderer/studio.js:561-568（TOOLS 六张卡：立项提案/三集剧本/资产板/分镜表/提示词/质检报告）；src/desktop/renderer/studio.html:2095-2101（工具面板页）",
+    "note": "是“把任务交给 Agent”的提示词卡，不是媒体处理工具集"
+  }
+]

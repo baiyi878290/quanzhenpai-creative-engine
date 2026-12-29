@@ -129,7 +129,7 @@ export class Diagnostics {
     const entries = this.readTrace(200);
     const snapshot = this.perfSnapshot();
     const body = [
-      '# mCodex 本地诊断报告',
+      '# 全帧引擎 本地诊断报告',
       '',
       `- 生成时间：${at.toISOString()}`,
       `- 应用版本：${snapshot.runtime.app}（Electron ${snapshot.runtime.electron} / Node ${snapshot.runtime.node} / Chromium ${snapshot.runtime.chrome}）`,

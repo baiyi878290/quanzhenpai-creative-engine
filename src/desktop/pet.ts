@@ -96,7 +96,7 @@ export class DesktopPet {
       skipTaskbar: true,
       hasShadow: false,
       show: false,
-      title: 'mCodex 桌面精灵',
+      title: '全帧引擎 桌面精灵',
       webPreferences: {
         preload: path.join(__dirname, 'preload.cjs'),
         contextIsolation: true,
@@ -238,7 +238,7 @@ export class DesktopPet {
       },
       { label: '回到右下角', click: () => this.resetPosition() },
       { type: 'separator' },
-      { label: '打开 mCodex', click: () => this.openMain() },
+      { label: '打开全帧引擎', click: () => this.openMain() },
       { label: '隐藏精灵', click: () => this.hide() },
     ]);
     menu.popup({ window: this.win });

@@ -173,7 +173,7 @@ ttsVoicesRefresh: () => ipcRenderer.invoke('tts:voices:refresh'),
 
 现状：应用已有完整可运行的「扩展接入」页（[studio.html](file:///C:/Users/Administrator/Documents/Trae-CN/default/src/desktop/renderer/studio.html#L1114-L1125)），支持 `http / cli / mcp` 三类，`integrations:run` 能真实执行 CLI 子进程、MCP JSON-RPC 握手与 `tools/list`、`tools/call`（[main.ts](file:///C:/Users/Administrator/Documents/Trae-CN/default/src/desktop/main.ts#L2386-L2528)）。但入口只是三个空白「＋ CLI 命令 / ＋ MCP 服务」按钮，用户不知道该填什么。
 
-已确认（用户决策）：本机 PATH 中不存在 `xyq / pippit / dreamina / libutv / libtv / jimeng` 任一命令；`libutv` 名称待确认。因此采用**模板占位 + 用户自填命令**方案，不写死任何未经核实的命令行、不伪造「已安装」状态。
+已确认（用户决策）：本机 PATH 中不存在 `xyq / pippit / dreamina / jimeng` 任一命令；参照产品 CLI 名称待确认。因此采用**模板占位 + 用户自填命令**方案，不写死任何未经核实的命令行、不伪造「已安装」状态。
 
 1. 渲染层新增预置模板常量 `IG_PRESETS`（[studio.js](file:///C:/Users/Administrator/Documents/Trae-CN/default/src/desktop/renderer/studio.js#L1354-L1369) 附近）：
 

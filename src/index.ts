@@ -45,7 +45,7 @@ function asString(value: string | boolean | undefined): string | undefined {
 }
 
 function printHelp(): void {
-  console.log(`mCodex ${VERSION} — 多 Agent 编排的编码 Agent
+  console.log(`全帧引擎 QuanFrame ${VERSION} — 多 Agent 编排的编码 Agent
 
 用法：
   mcodex                       进入交互式会话
@@ -139,7 +139,7 @@ async function main(): Promise<void> {
   const repoMap = buildRepoMap(cfg.workspace);
 
   io.print(
-    `${c.bold(c.magenta('mCodex'))} ${c.dim(VERSION)}  ${c.dim('model=')}${cfg.model}  ` +
+    `${c.bold(c.magenta('全帧引擎'))} ${c.dim(VERSION)}  ${c.dim('model=')}${cfg.model}  ` +
       `${c.dim('dir=')}${cfg.workspace}  ${c.dim('approval=')}${cfg.approval}  ` +
       `${c.dim('parallel=')}${cfg.concurrency}  ` +
       `${c.dim('verify=')}${cfg.verifyCommand ?? 'off'}`,

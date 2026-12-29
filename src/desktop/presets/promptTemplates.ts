@@ -1,5 +1,5 @@
 /**
- * 提示词模板：与 LibTV 图片生成器的 prompt_templates 一一对应。
+ * 提示词模板：与参照画布图片生成器的 prompt_templates 一一对应。
  * 正文为中文提示词，{{占位}} 由用户替换；不做自动改写。
  */
 export interface PromptTemplate {

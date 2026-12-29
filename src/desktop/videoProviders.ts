@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import type { VideoGenerationMode } from './presets/libtvCatalog.js';
+import type { VideoGenerationMode } from './presets/canvasCatalog.js';
 
 /** 视频服务商标识：火山方舟 / 可灵 / 阿里云百炼 HappyWan */
 export type VideoProviderId = 'ark' | 'kling' | 'happywan';

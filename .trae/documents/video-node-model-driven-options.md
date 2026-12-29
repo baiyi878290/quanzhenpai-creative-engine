@@ -1,10 +1,10 @@
-# 视频生成节点：LibTV 式选项 + 全模式真实接入（0.47.0）
+# 视频生成节点：参照画布式选项 + 全模式真实接入（0.47.0）
 
 ## 一、目标与最终范围
 
-按两张 LibTV 截图重做视频节点选项，并根据用户反馈：**所有官方支持的模式都真实接入，不做“禁用占位”。**
+按两张参照画布截图重做视频节点选项，并根据用户反馈：**所有官方支持的模式都真实接入，不做“禁用占位”。**
 
-1. 参数区改为 LibTV 式摘要按钮与统一弹层：比例图标、连续时长滑杆、分辨率、生成数量。
+1. 参数区改为参照画布式摘要按钮与统一弹层：比例图标、连续时长滑杆、分辨率、生成数量。
 2. 模式菜单覆盖：文生视频、全能参考、图生视频、首尾帧、图片参考、视频编辑、视频续写。
 3. 模型切换后，选项、素材要求、参数规则和请求协议同步变化。
 4. Seedance 2.5/2.6 与 HappyWan 接入其官方支持的全部 7 种模式；可灵 4.5 按用户决定保持该型号，只开放官方支持的文生与单图图生，不额外加入可灵 4.0。
@@ -19,7 +19,7 @@
 - `src/desktop/renderer/canvas.js`：底部仍是独立原生下拉；生成前把时长统一截到 3~12s；只传 `imageFile/lastFrameFile`。
 - `src/desktop/main.ts`：方舟仍按 4~15s 收敛；没有能力级校验，也没有参考视频/音频字段。
 - `src/desktop/videoProviders.ts`：方舟只构造首/尾帧图片；可灵只有 text2video/image2video；HappyWan 只有首帧。
-- `src/desktop/presets/libtvCatalog.ts`：8 个白名单模型只有通用参数；主进程已导入 `LIBTV_CATALOG`，渲染层已通过 `api.presets()` 获得同一目录，可作为能力单一数据源。
+- `src/desktop/presets/canvasCatalog.ts`：8 个白名单模型只有通用参数；主进程已导入 `CANVAS_CATALOG`，渲染层已通过 `api.presets()` 获得同一目录，可作为能力单一数据源。
 - `canvas:import` 当前只把文件分成 image/video；需扩展音频类型。
 
 ### 2.2 最新官方能力
@@ -60,7 +60,7 @@
 
 ## 三、实现步骤
 
-### 1）能力数据：`src/desktop/presets/libtvCatalog.ts`
+### 1）能力数据：`src/desktop/presets/canvasCatalog.ts`
 
 为 8 个白名单模型增加 `capabilities`，用系列常量 + 展开复用，避免复制 8 份：
 
@@ -99,7 +99,7 @@ Flash 使用 10/5/5 上限；HappyWan 使用 50/10/10，图生/首尾帧不强�
 
 7 个模式全部按模型 `modes` 渲染；可灵菜单只出现文生/图生，其它模型不再显示“未接入”的禁用项。
 
-### 3）LibTV 式模式菜单与参数弹层：`canvas.js` + `studio.html`
+### 3）参照画布式模式菜单与参数弹层：`canvas.js` + `studio.html`
 
 - 原生模式下拉改为自定义按钮/弹层，顺序与截图一致；复用 `toggleImageNodePopover()`、外部点击与 Esc 关闭。
 - 删除比例/分辨率/时长/数量 4 个独立原生下拉，换成摘要按钮：`比例 分辨率 时长s 数量个`；自适应/智能时长分别显示“自适应”“智能”。
@@ -225,7 +225,7 @@ referenceMedia?: Array<{
 执行顺序：
 
 1. `npm install @volcengine/tos-sdk`，构建并通过 `node --check`。
-2. 开发态 `npm run verify:video` 全绿；截图核对 LibTV 结构与交互。
+2. 开发态 `npm run verify:video` 全绿；截图核对参照画布结构与交互。
 3. 版本升为 0.47.0，打包 `release/mCodex 0.47.0.exe`。
 4. 打包版复跑全部验证；恢复 TOS/视频槽位配置，清理测试项目与 `.verify-profile`。
 

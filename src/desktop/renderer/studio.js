@@ -2124,7 +2124,7 @@ async function refreshComfyStatus() {
   $('sComfyState').textContent = '正在检测 ComfyUI…';
   const res = await api.comfyStatus();
   $('sComfyState').textContent = res.running
-    ? '✓ ComfyUI 运行中' + (res.started ? '（由 mCodex 启动）' : '')
+    ? '✓ ComfyUI 运行中' + (res.started ? '（由全帧引擎启动）' : '')
     : '○ ComfyUI 未就绪' + (res.error ? ' · ' + res.error : '');
 }
 
@@ -3581,7 +3581,7 @@ renderIgTemplates();
   updateAgentCtx();
 })();
 
-/* ── 预设与模板（对齐 LibTV） ── */
+/* ── 预设与模板（对齐参照画布） ── */
 const presetState = { data: null, loading: null, error: '', search: '', kind: 'all', bindId: '' };
 
 const PRESET_BIND_SLOTS = [
@@ -4696,7 +4696,7 @@ function dlBind() {
     return res;
   });
   localBtn('localNotify', async () => {
-    const res = await api.local.notify('mCodex Studio', '通知通道工作正常');
+    const res = await api.local.notify('全帧引擎', '通知通道工作正常');
     toast(res.ok ? '已发送系统通知' : `通知不可用：${res.error || ''}`);
     return res;
   });

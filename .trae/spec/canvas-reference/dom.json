@@ -1,0 +1,908 @@
+{
+  "title": "参照画布",
+  "outline": [
+    {
+      "depth": 0,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 0,
+      "tag": "script",
+      "id": "_R_",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 0,
+      "tag": "script",
+      "id": "",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 0,
+      "tag": "script",
+      "id": "",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 0,
+      "tag": "script",
+      "id": "",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 0,
+      "tag": "script",
+      "id": "howxm-init",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 0,
+      "tag": "next-route-announcer",
+      "id": "",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 0,
+      "tag": "style",
+      "id": "",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 0,
+      "tag": "style",
+      "id": "",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 0,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "flow-root h-screen w-screen overflow-hidden supports-[height:100dvh]:h-dvh",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "contents",
+      "children": 3
+    },
+    {
+      "depth": 3,
+      "tag": "div",
+      "id": "",
+      "classes": "z-(--z-sticky) fixed inset-x-0 top-0",
+      "children": 0
+    },
+    {
+      "depth": 3,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 4,
+      "tag": "div",
+      "id": "",
+      "classes": "_2tVVdq_layout",
+      "children": 4
+    },
+    {
+      "depth": 3,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 0,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 27
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "m_9df02822 mantine-Modal-root",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "m_9df02822 mantine-Modal-root",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "m_9df02822 mantine-Modal-root",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "m_9df02822 mantine-Modal-root",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "m_9df02822 mantine-Modal-root",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "m_9df02822 mantine-Modal-root",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "m_9df02822 mantine-Modal-root",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "m_b37d9ac7 mantine-Notifications-root",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "m_b37d9ac7 mantine-Notifications-root",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "m_b37d9ac7 mantine-Notifications-root width-before-scroll-bar",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "m_b37d9ac7 mantine-Notifications-root width-before-scroll-bar",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "m_b37d9ac7 mantine-Notifications-root",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "m_b37d9ac7 mantine-Notifications-root",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "m_9df02822 mantine-Modal-root",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "m_9df02822 mantine-Modal-root",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "m_9df02822 mantine-Modal-root",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "m_9df02822 mantine-Modal-root",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "m_9df02822 mantine-Modal-root",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "m_9df02822 mantine-Modal-root",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "m_9df02822 mantine-Modal-root",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "m_9df02822 mantine-Modal-root",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "m_9df02822 mantine-Modal-root",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "m_9df02822 mantine-Modal-root",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "m_9df02822 mantine-Modal-root",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "mantine-k5kcaw3mq-dropdown",
+      "classes": "m_38a85659 mantine-Popover-dropdown",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "flex max-h-[min(420px,70vh)] w-[200px] flex-col gap-1 overflow-y-auto p-1.5",
+      "children": 4
+    },
+    {
+      "depth": 3,
+      "tag": "button",
+      "id": "",
+      "classes": "hover:bg-canvas-controls-hover flex h-[32px] w-full shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] text-black/90 tra",
+      "children": 2
+    },
+    {
+      "depth": 4,
+      "tag": "svg",
+      "id": "参照-icon-_r_h8_",
+      "classes": "[object SVGAnimatedString]",
+      "children": 1
+    },
+    {
+      "depth": 4,
+      "tag": "span",
+      "id": "",
+      "classes": "whitespace-nowrap leading-none",
+      "children": 0
+    },
+    {
+      "depth": 3,
+      "tag": "button",
+      "id": "",
+      "classes": "hover:bg-canvas-controls-hover flex h-[32px] w-full shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] text-black/90 tra",
+      "children": 2
+    },
+    {
+      "depth": 4,
+      "tag": "svg",
+      "id": "参照-icon-_r_h9_",
+      "classes": "[object SVGAnimatedString]",
+      "children": 1
+    },
+    {
+      "depth": 4,
+      "tag": "span",
+      "id": "",
+      "classes": "whitespace-nowrap leading-none",
+      "children": 0
+    },
+    {
+      "depth": 3,
+      "tag": "button",
+      "id": "",
+      "classes": "hover:bg-canvas-controls-hover flex w-full shrink-0 items-center gap-2 text-left text-black/90 transition-colors duration-200 dark:text-[#f7",
+      "children": 2
+    },
+    {
+      "depth": 4,
+      "tag": "span",
+      "id": "",
+      "classes": "flex shrink-0 items-center justify-center size-5",
+      "children": 1
+    },
+    {
+      "depth": 4,
+      "tag": "span",
+      "id": "",
+      "classes": "whitespace-nowrap leading-[22px]",
+      "children": 0
+    },
+    {
+      "depth": 3,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 16
+    },
+    {
+      "depth": 4,
+      "tag": "button",
+      "id": "",
+      "classes": "text-fg-default hover:bg-bg-surface-secondary flex h-9 w-full items-center gap-2 rounded-[10px] px-2 text-sm leading-[22px]",
+      "children": 1
+    },
+    {
+      "depth": 4,
+      "tag": "button",
+      "id": "",
+      "classes": "text-fg-default hover:bg-bg-surface-secondary flex h-9 w-full items-center gap-2 rounded-[10px] px-2 text-left text-sm leading-[22px] transi",
+      "children": 2
+    },
+    {
+      "depth": 4,
+      "tag": "div",
+      "id": "",
+      "classes": "border-border-default mx-2 my-1 border-t",
+      "children": 0
+    },
+    {
+      "depth": 4,
+      "tag": "div",
+      "id": "",
+      "classes": "text-fg-subtle flex h-7 items-center px-2 text-xs leading-[18px]",
+      "children": 0
+    },
+    {
+      "depth": 4,
+      "tag": "div",
+      "id": "base-ui-_r_he_",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 4,
+      "tag": "div",
+      "id": "base-ui-_r_hh_",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 4,
+      "tag": "div",
+      "id": "base-ui-_r_hl_",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 4,
+      "tag": "div",
+      "id": "",
+      "classes": "text-fg-subtle mt-1 flex h-7 items-center px-2 text-xs leading-[18px]",
+      "children": 0
+    },
+    {
+      "depth": 4,
+      "tag": "div",
+      "id": "base-ui-_r_ho_",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 4,
+      "tag": "button",
+      "id": "",
+      "classes": "text-fg-default hover:bg-bg-surface-secondary flex h-9 w-full items-center gap-2 rounded-[10px] px-2 text-left text-sm leading-[22px] transi",
+      "children": 2
+    },
+    {
+      "depth": 4,
+      "tag": "button",
+      "id": "",
+      "classes": "text-fg-default hover:bg-bg-surface-secondary flex h-9 w-full items-center gap-2 rounded-[10px] px-2 text-left text-sm leading-[22px] transi",
+      "children": 2
+    },
+    {
+      "depth": 4,
+      "tag": "button",
+      "id": "",
+      "classes": "text-fg-default hover:bg-bg-surface-secondary flex h-9 w-full items-center gap-2 rounded-[10px] px-2 text-left text-sm leading-[22px] transi",
+      "children": 2
+    },
+    {
+      "depth": 4,
+      "tag": "button",
+      "id": "",
+      "classes": "text-fg-default hover:bg-bg-surface-secondary flex h-9 w-full items-center gap-2 rounded-[10px] px-2 text-left text-sm leading-[22px] transi",
+      "children": 2
+    },
+    {
+      "depth": 4,
+      "tag": "button",
+      "id": "",
+      "classes": "text-fg-default hover:bg-bg-surface-secondary flex h-9 w-full items-center gap-2 rounded-[10px] px-2 text-left text-sm leading-[22px] transi",
+      "children": 2
+    },
+    {
+      "depth": 4,
+      "tag": "div",
+      "id": "",
+      "classes": "border-border-default mx-2 my-1 border-t",
+      "children": 0
+    },
+    {
+      "depth": 4,
+      "tag": "button",
+      "id": "",
+      "classes": "text-fg-default hover:bg-bg-surface-secondary flex h-9 w-full items-center gap-2 rounded-[10px] px-2 text-left text-sm leading-[22px] transi",
+      "children": 2
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "m_9df02822 mantine-Modal-root",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "",
+      "classes": "m_9df02822 mantine-Modal-root",
+      "children": 0
+    },
+    {
+      "depth": 0,
+      "tag": "iframe",
+      "id": "",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 0,
+      "tag": "div",
+      "id": "_r_a_",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "pointer-events-none fixed inset-x-4 top-4 z-50 mx-auto w-full max-w-[min(90vw,600px)] outline-none",
+      "children": 0
+    },
+    {
+      "depth": 0,
+      "tag": "div",
+      "id": "",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 1,
+      "tag": "iframe",
+      "id": "",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 0,
+      "tag": "div",
+      "id": "YSF-BTN-HOLDER",
+      "classes": "",
+      "children": 3
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "YSF-CUSTOM-ENTRY-0",
+      "classes": "YSF-CUSTOM-ENTRY",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "img",
+      "id": "",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "span",
+      "id": "YSF-BTN-CIRCLE",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "YSF-BTN-BUBBLE",
+      "classes": "",
+      "children": 3
+    },
+    {
+      "depth": 2,
+      "tag": "div",
+      "id": "YSF-BTN-CONTENT",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 2,
+      "tag": "span",
+      "id": "YSF-BTN-ARROW",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 2,
+      "tag": "span",
+      "id": "YSF-BTN-CLOSE",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 0,
+      "tag": "div",
+      "id": "YSF-PANEL-INFO",
+      "classes": "ysf-chat-layer",
+      "children": 0
+    },
+    {
+      "depth": 0,
+      "tag": "iframe",
+      "id": "",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 0,
+      "tag": "div",
+      "id": "_r_8l_",
+      "classes": "",
+      "children": 1
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "motion-safe:transition-[left,top,bottom] motion-safe:duration-[280ms] motion-safe:ease-[cubic-bezier(0.2,0,0,1)]",
+      "children": 1
+    },
+    {
+      "depth": 2,
+      "tag": "nav",
+      "id": "base-ui-_r_a7_",
+      "classes": "",
+      "children": 3
+    },
+    {
+      "depth": 3,
+      "tag": "span",
+      "id": "",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 3,
+      "tag": "div",
+      "id": "_r_a8_",
+      "classes": "",
+      "children": 2
+    },
+    {
+      "depth": 4,
+      "tag": "section",
+      "id": "",
+      "classes": "sER_EG_drawer yalxVG_scope",
+      "children": 2
+    },
+    {
+      "depth": 4,
+      "tag": "section",
+      "id": "",
+      "classes": "sER_EG_drawer yalxVG_scope",
+      "children": 2
+    },
+    {
+      "depth": 3,
+      "tag": "span",
+      "id": "",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 0,
+      "tag": "canvas",
+      "id": "",
+      "classes": "",
+      "children": 0
+    },
+    {
+      "depth": 0,
+      "tag": "div",
+      "id": "",
+      "classes": "pointer-events-none fixed left-1/2 top-0 z-[305] -translate-x-1/2 motion-safe:transition-opacity motion-safe:duration-200",
+      "children": 1
+    },
+    {
+      "depth": 1,
+      "tag": "div",
+      "id": "",
+      "classes": "flex items-center gap-2 rounded-b-xl border px-3 py-1.5 text-white shadow-md pointer-events-none",
+      "children": 3
+    },
+    {
+      "depth": 2,
+      "tag": "span",
+      "id": "",
+      "classes": "inline-block size-2 shrink-0 rounded-full bg-white",
+      "children": 0
+    },
+    {
+      "depth": 2,
+      "tag": "span",
+      "id": "",
+      "classes": "text-sm",
+      "children": 0
+    },
+    {
+      "depth": 2,
+      "tag": "span",
+      "id": "",
+      "classes": "relative ml-1 inline-flex",
+      "children": 2
+    },
+    {
+      "depth": 3,
+      "tag": "button",
+      "id": "",
+      "classes": "peer rounded-full bg-white px-2 py-0.5 text-xs font-medium leading-none text-gray-900 transition-colors hover:bg-white/90",
+      "children": 0
+    },
+    {
+      "depth": 3,
+      "tag": "span",
+      "id": "",
+      "classes": "pointer-events-none absolute left-1/2 top-full z-10 mt-2 -translate-x-1/2 whitespace-nowrap rounded-md bg-black/90 px-2 py-1 text-xs font-no",
+      "children": 0
+    },
+    {
+      "depth": 0,
+      "tag": "div",
+      "id": "",
+      "classes": "pointer-events-none fixed inset-0 z-[180] motion-safe:transition-opacity motion-safe:duration-200",
+      "children": 0
+    }
+  ]
+}

@@ -630,7 +630,7 @@ async function main() {
     happyBody ? JSON.stringify(happyBody).slice(0, 140) : '未收到请求',
   );
 
-  /* I. LibTV 式参数弹层与全模式协议 */
+  /* I. 参照画布式参数弹层与全模式协议 */
   mock.mode = 'normal';
   mock.polls = 0;
   const openParams = async () => {
@@ -713,7 +713,7 @@ async function main() {
       interactive: Boolean(hit && ratioChoice.contains(hit)),
     };
   })()`);
-  check('可灵参数弹层符合 LibTV 结构', klingOptions.ratios === 6 && klingOptions.min === '3' && klingOptions.max === '45'
+  check('可灵参数弹层符合参照画布结构', klingOptions.ratios === 6 && klingOptions.min === '3' && klingOptions.max === '45'
     && klingOptions.resolutions.join(',') === '480P,1080P' && klingOptions.counts.join(',') === '1,2,4' && klingOptions.oldSelects === 0
     && klingOptions.open && klingOptions.height > 150 && klingOptions.interactive,
     JSON.stringify(klingOptions));

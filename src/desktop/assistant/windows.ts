@@ -27,7 +27,7 @@ export class AssistantWindows {
       minWidth: 340,
       minHeight: 420,
       parent,
-      title: 'mCodex AI 助手',
+      title: '全帧引擎 AI 助手',
       backgroundColor: '#111111',
       webPreferences: { preload: this.preload, contextIsolation: true, nodeIntegration: false, sandbox: false },
     });

@@ -58,7 +58,7 @@ import {
 import { register, requireFields } from './bridge/router.js';
 import { execCommand } from '../tools/shell.js';
 import { resolveInRoot, setAccessGuard } from '../safety.js';
-import { LIBTV_CATALOG, getVideoModelCapabilities, type VideoGenerationMode } from './presets/libtvCatalog.js';
+import { CANVAS_CATALOG, getVideoModelCapabilities, type VideoGenerationMode } from './presets/canvasCatalog.js';
 import { PROMPT_TEMPLATES } from './presets/promptTemplates.js';
 import { AssistantStore } from './assistant/store.js';
 import { AssistantRuntime } from './assistant/runtime.js';
@@ -67,6 +67,12 @@ import { registerAssistantIpc } from './assistant/ipc.js';
 import { pluginStatuses as assistantPluginStates } from './assistant/plugins.js';
 import type { AssistantPermission, AssistantSettings } from './assistant/types.js';
 import { DesktopPet } from './pet.js';
+
+// 对外品牌已改为「全帧引擎 QuanFrame」：用户数据目录（含 data-dir.json 指针）仍沿用旧名，
+// 避免升级后找不到自定义数据目录；测试用 --user-data-dir 隔离时不覆盖，保证验证互不影响。
+if (!process.argv.some((arg) => arg.startsWith('--user-data-dir'))) {
+  app.setPath('userData', path.join(app.getPath('appData'), 'mCodex'));
+}
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -510,7 +516,7 @@ const captureService = new CaptureService(dataDir());
 const downloadQueue = new DownloadQueue(dataDir());
 /** 本地诊断：轨迹与报告只写 dataDir()/diagnostics，不外发 */
 const diagnostics = new Diagnostics(dataDir());
-/** LibTV 对等助手：会话与运行状态均在当前数据目录内，窗口能力复用同一 preload。 */
+/** 参照画布对等助手：会话与运行状态均在当前数据目录内，窗口能力复用同一 preload。 */
 const assistantStore = new AssistantStore(dataDir());
 const assistantWindows = new AssistantWindows(
   path.join(__dirname, 'preload.cjs'),
@@ -574,7 +580,7 @@ const assistantRuntime = new AssistantRuntime({
   onChanged: (payload) => assistantBroadcast(CH_EVENT.assistantChanged, payload),
   onTrace: (record) => diagnostics.appendAgentTrace({ kind: 'turn', ...record }),
   onNotice: (settings, text) => {
-    if (settings.notifications.system && Notification.isSupported()) new Notification({ title: 'mCodex AI 助手', body: text }).show();
+    if (settings.notifications.system && Notification.isSupported()) new Notification({ title: '全帧引擎 AI 助手', body: text }).show();
     assistantBroadcast(CH_EVENT.assistantRun, { type: 'assistant.notice', text, sound: settings.notifications.sound });
   },
 });
@@ -677,7 +683,7 @@ function restoreWindow(): void {
 
 function trayMenu(): Menu {
   return Menu.buildFromTemplate([
-    { label: '显示 mCodex Studio', click: () => restoreWindow() },
+    { label: '显示全帧引擎', click: () => restoreWindow() },
     {
       label: desktopPet.isVisible() ? '隐藏桌面精灵' : '显示桌面精灵',
       click: () => desktopPet.toggle(),
@@ -706,7 +712,7 @@ function ensureTray(): void {
   // 图标缺失时放弃托盘，绝不能因此卡住启动
   if (!icon) return;
   const created = new Tray(icon);
-  created.setToolTip('mCodex Studio');
+  created.setToolTip('全帧引擎 QuanFrame');
   // 不调用 setContextMenu：Windows 上托盘菜单会吞掉左键单击，导致单击无法恢复窗口
   created.on('click', () => restoreWindow());
   created.on('double-click', () => restoreWindow());
@@ -743,7 +749,7 @@ function createWindow(): void {
     minWidth: 1000,
     minHeight: 620,
     backgroundColor: '#121212',
-    title: 'mCodex Studio',
+    title: '全帧引擎',
     ...(windowIcon ? { icon: windowIcon } : {}),
     autoHideMenuBar: true,
     webPreferences: {
@@ -776,7 +782,7 @@ function createWindow(): void {
     closePromptOpen = true;
     void dialog.showMessageBox(next, {
       type: 'question',
-      title: '关闭 mCodex Studio',
+      title: '关闭全帧引擎',
       message: '要最小化到系统托盘，还是退出应用？',
       buttons: ['最小化到托盘', '退出', '取消'],
       defaultId: 0,
@@ -1011,10 +1017,10 @@ ipcMain.handle(CH_IPC.settingsProviders, () => ({ presets: PROVIDER_PRESETS }));
 
 let presetsCache: Record<string, unknown> | null = null;
 
-/** 预设目录：LibTV 模型预设 + 提示词模板（纯读，进程内缓存） */
+/** 预设目录：参照画布模型预设 + 提示词模板（纯读，进程内缓存） */
 ipcMain.handle(CH_IPC.studioPresets, () => {
   if (!presetsCache) {
-    presetsCache = { ...LIBTV_CATALOG, promptTemplates: PROMPT_TEMPLATES };
+    presetsCache = { ...CANVAS_CATALOG, promptTemplates: PROMPT_TEMPLATES };
   }
   return presetsCache;
 });
@@ -1147,10 +1153,31 @@ ipcMain.handle(CH_IPC.studioSettingsSave, async (_event, payload: Partial<Settin
   }
 });
 
+/** 画布数据加载侧兜底：补齐后加的字段，保证旧项目能直接打开（不在加载时写盘） */
+function normalizeCanvasData(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const data = raw as Record<string, unknown>;
+  const nodes = Array.isArray(data.nodes) ? data.nodes : [];
+  return {
+    ...data,
+    nodes: nodes.map((item) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+      const node = item as Record<string, unknown>;
+      return {
+        ...node,
+        visible: node.visible !== false,
+        z: Number.isFinite(Number(node.z)) ? Number(node.z) : 1,
+      };
+    }),
+    edges: Array.isArray(data.edges) ? data.edges : [],
+    groups: Array.isArray(data.groups) ? data.groups : [],
+  };
+}
+
 ipcMain.handle(CH_IPC.canvasLoad, (_event, payload: { id: string }) => {
   const file = path.join(store().dir(payload.id), 'canvas.json');
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) as unknown;
+    return normalizeCanvasData(JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')));
   } catch {
     return null;
   }
@@ -1444,7 +1471,7 @@ function findLocalUpdates() {
     }
     for (const entry of entries) {
       if (!entry.isFile()) continue;
-      const match = entry.name.match(/^mCodex\s+v?(.+)\.exe$/i);
+      const match = entry.name.match(/^(?:mCodex|QuanFrame)\s+v?(.+)\.exe$/i);
       if (!match || !parseVersion(match[1])) continue;
       if (!latest || compareVersions(match[1], latest.version) > 0) {
         latest = { version: match[1], path: path.join(dir, entry.name), dir };

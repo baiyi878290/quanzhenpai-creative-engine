@@ -1,4 +1,4 @@
-/** 由 scripts/gen-libtv-presets.mjs 从本机 LibTV 远程配置快照生成，请勿手改。 */
+/** 由 scripts/gen-canvas-presets.mjs 从本机参照画布远程配置快照生成，请勿手改。 */
 export type VideoGenerationMode = 'text' | 'omni' | 'image' | 'frames' | 'reference' | 'edit' | 'extend';
 
 export interface VideoReferenceRule {
@@ -88,14 +88,14 @@ const KLING_CAPABILITIES: VideoModelCapabilities = {
 };
 
 export function getVideoModelCapabilities(modelId: string): VideoModelCapabilities {
-  const item = (LIBTV_CATALOG.video as readonly { id: string; capabilities?: VideoModelCapabilities }[])
+  const item = (CANVAS_CATALOG.video as readonly { id: string; capabilities?: VideoModelCapabilities }[])
     .find((entry) => entry.id === modelId);
   return item?.capabilities || SEEDANCE_CAPABILITIES;
 }
 
-export const LIBTV_CATALOG = {
+export const CANVAS_CATALOG = {
   "generatedAt": "2026-12-26T17:15:31.132Z",
-  "source": "libtv-remote-config",
+  "source": "canvas-reference-remote-config",
   "defaultImageModel": "lib-image-2.5-s",
   "promptTemplateIds": [
     "portrait_texture_adjustment",

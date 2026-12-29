@@ -1,0 +1,68 @@
+{
+  "name": "mcodex",
+  "version": "0.48.0",
+  "private": true,
+  "description": "多 Agent 编排的编码 Agent（MVP 骨架）",
+  "type": "module",
+  "main": "dist-desktop/main.cjs",
+  "bin": {
+    "mcodex": "dist/cli.cjs"
+  },
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "build:exe": "node scripts/build.mjs --exe",
+    "app": "node scripts/build-desktop.mjs && electron .",
+    "build:app": "node scripts/build-desktop.mjs",
+    "dist:app": "node scripts/build-desktop.mjs --package",
+    "verify:video": "node scripts/verify-video-node.mjs",
+    "verify:assistant": "node scripts/verify-assistant-node.mjs",
+    "test:assistant": "tsx --test tests/assistant-*.test.ts",
+    "benchmark:assistant": "node scripts/benchmark-assistant-node.mjs"
+  },
+  "build": {
+    "appId": "com.mcodex.desktop",
+    "productName": "mCodex",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist-desktop/**/*",
+      "src/desktop/renderer/**/*",
+      "build/icon.ico",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "scripts/media",
+        "to": "media"
+      },
+      {
+        "from": "build/icon.ico",
+        "to": "icon.ico"
+      }
+    ],
+    "win": {
+      "target": [
+        "portable"
+      ],
+      "icon": "build/icon.ico"
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.24.2",
+    "postject": "^1.0.0-alpha.6",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "ws": "^8.23.4"
+  },
+  "dependencies": {
+    "@volcengine/tos-sdk": "^2.9.1",
+    "dompurify": "^3.5.2",
+    "marked": "^18.4.4"
+  }
+}

@@ -1,0 +1,44 @@
+import type { ToolSchema } from '../llm.js';
+import type { Pack } from '../pack/loader.js';
+import type { Approval } from '../safety.js';
+
+export interface ToolContext {
+  root: string;
+  approval: Approval;
+  readOnly: boolean;
+  maxOutput: number;
+  /** 支持取消的工具应在信号中止时尽快返回 */
+  signal?: AbortSignal;
+  /** 挂载的剧组专家包；未挂载时 pack 工具不可用 */
+  pack?: Pack | null;
+  /** 桌面端工作台动作总线；CLI 模式下没有，相关工具会直接报错 */
+  app?: (action: string, params: Record<string, unknown>) => Promise<string>;
+  /** 桌面端命令提案闸门；存在时 shell 工具必须经提案审批，不走终端式确认 */
+  commandGate?: CommandGate;
+}
+
+/** 命令提案闸门：由 desktop/commandPolicy.ts 实现 */
+export interface CommandGate {
+  propose(input: { command: string; cwd: string; reason?: string; source?: 'agent' | 'ui' }): { id: string };
+  waitFor(id: string, timeoutMs?: number): Promise<{ id: string; status: string; scope?: string } | null>;
+}
+
+export interface AgentTool {
+  schema: ToolSchema;
+  /** 返回需要人工确认的描述；返回 null 表示免确认 */
+  risk?(args: Record<string, any>): string | null;
+  run(args: Record<string, any>, ctx: ToolContext): Promise<string>;
+}
+
+/** 只读模式下禁止使用的工具 */
+export const WRITE_TOOLS = new Set(['write_file', 'edit_file', 'run_shell']);
+
+/** 工具输出必须截断，否则一次 cat 就能撑爆上下文 */
+export function truncate(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  return `${text.slice(0, limit)}\n...(输出已截断，原始长度 ${text.length} 字符)`;
+}
+
+export function firstLine(text: string): string {
+  return text.split(/\r?\n/).find((l) => l.trim().length > 0) ?? '';
+}

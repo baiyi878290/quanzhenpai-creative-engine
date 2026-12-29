@@ -1,0 +1,11 @@
+node_modules/
+dist/
+dist-desktop/
+release/
+release-test/
+.env
+*.log
+.screenshots/
+.trae-html-share-packages/
+.verify-profile/
+.verify-assistant-profile/

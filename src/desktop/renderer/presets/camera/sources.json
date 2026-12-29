@@ -1,0 +1,212 @@
+[
+  {
+    "id": "arri-alexa-35",
+    "file": "body-arri-alexa-35.jpg",
+    "source": "arri.com",
+    "note": "ARRI ALEXA 35",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "arri-alexa-mini-lf",
+    "file": "body-arri-alexa-mini-lf.jpg",
+    "source": "arri.com",
+    "note": "ARRI ALEXA Mini LF",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "sony-venice-2",
+    "file": "body-sony-venice-2.jpg",
+    "source": "sony.jp",
+    "note": "Sony VENICE 2",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "sony-fx9",
+    "file": "body-sony-fx9.jpg",
+    "source": "sony.jp",
+    "note": "Sony FX9",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "sony-fx3",
+    "file": "body-sony-fx3.jpg",
+    "source": "sony.jp",
+    "note": "Sony FX3",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "red-v-raptor",
+    "file": "body-red-v-raptor.jpg",
+    "source": "pexels",
+    "note": "RED cinema camera (Pexels License)",
+    "license": "Pexels License (free for commercial use)"
+  },
+  {
+    "id": "red-komodo-x",
+    "file": "body-red-komodo-x.jpg",
+    "source": "arri-placeholder",
+    "note": "fallback: body-cinema.jpg",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "bmd-ursa-12k",
+    "file": "body-bmd-ursa-12k.jpg",
+    "source": "blackmagicdesign.com",
+    "note": "Blackmagic URSA Cine 12K",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "bmd-pocket-6k",
+    "file": "body-bmd-pocket-6k.jpg",
+    "source": "blackmagicdesign.com",
+    "note": "Blackmagic Pocket Cinema 6K",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "canon-eos-c400",
+    "file": "body-canon-eos-c400.jpg",
+    "source": "canon-placeholder",
+    "note": "fallback: body-super35.jpg",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "canon-eos-c70",
+    "file": "body-canon-eos-c70.jpg",
+    "source": "canon-placeholder",
+    "note": "fallback: body-cinema.jpg",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "panasonic-varicam",
+    "file": "body-panasonic-varicam.jpg",
+    "source": "panasonic-placeholder",
+    "note": "fallback: body-cinema.jpg",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "kodak-16mm",
+    "file": "body-kodak-16mm.jpg",
+    "source": "pexels",
+    "note": "16mm film camera (Pexels License)",
+    "license": "Pexels License (free for commercial use)"
+  },
+  {
+    "id": "imax-65",
+    "file": "body-imax-65.jpg",
+    "source": "imax-placeholder",
+    "note": "fallback: body-imax65.jpg",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "arri-signature-47",
+    "file": "lens-arri-signature-47.jpg",
+    "source": "arri.com",
+    "note": "ARRI Signature Prime 47mm",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "arri-ultra-24",
+    "file": "lens-arri-ultra-24.jpg",
+    "source": "arri.com",
+    "note": "ARRI Ultra Prime 24mm",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "cooke-s4-50",
+    "file": "lens-cooke-s4-50.jpg",
+    "source": "cooke-placeholder",
+    "note": "fallback: lens-prime-50.jpg",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "cooke-s5-32",
+    "file": "lens-cooke-s5-32.jpg",
+    "source": "cooke-placeholder",
+    "note": "fallback: lens-prime-35.jpg",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "zeiss-supreme-35",
+    "file": "lens-zeiss-supreme-35.jpg",
+    "source": "zeiss.com",
+    "note": "ZEISS Supreme Prime 35mm",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "zeiss-cp3-50",
+    "file": "lens-zeiss-cp3-50.jpg",
+    "source": "zeiss.com",
+    "note": "ZEISS CP.3 50mm",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "angenieux-24-290",
+    "file": "lens-angenieux-24-290.jpg",
+    "source": "angenieux.com",
+    "note": "Angenieux Optimo series (24-290 同系列代用)",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "angenieux-15-40",
+    "file": "lens-angenieux-15-40.jpg",
+    "source": "angenieux.com",
+    "note": "Angenieux Optimo series (15-40 同系列代用)",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "sony-cinealta-50",
+    "file": "lens-sony-cinealta-50.jpg",
+    "source": "sony-placeholder",
+    "note": "fallback: lens-prime-85.jpg",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "canon-cne-50",
+    "file": "lens-canon-cne-50.jpg",
+    "source": "canon-placeholder",
+    "note": "fallback: lens-prime-135.jpg",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "sigma-cine-35",
+    "file": "lens-sigma-cine-35.jpg",
+    "source": "sigma-global.com",
+    "note": "Sigma Cine 35mm T1.5",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "dzofilm-vespid-25",
+    "file": "lens-dzofilm-vespid-25.jpg",
+    "source": "dzo-placeholder",
+    "note": "fallback: lens-zoom-70-200.jpg",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "tokina-vista-50",
+    "file": "lens-tokina-vista-50.jpg",
+    "source": "tokina-placeholder",
+    "note": "fallback: lens-tilt-90.jpg",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "panavision-anamorphic",
+    "file": "lens-panavision-anamorphic.jpg",
+    "source": "panavision.com",
+    "note": "Panavision Ultra Panatar II anamorphic",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "laowa-24-probe",
+    "file": "lens-laowa-24-probe.jpg",
+    "source": "laowa-placeholder",
+    "note": "fallback: lens-probe-macro.jpg",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  },
+  {
+    "id": "laowa-8-fisheye",
+    "file": "lens-laowa-8-fisheye.jpg",
+    "source": "laowa-placeholder",
+    "note": "fallback: lens-fisheye-8.jpg",
+    "license": "厂商官网产品图，仅用于本机 UI 参考"
+  }
+]

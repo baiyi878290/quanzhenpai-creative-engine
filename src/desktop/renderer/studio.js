@@ -1,0 +1,4941 @@
+const $ = (id) => document.getElementById(id);
+const api = window.studio;
+
+const state = {
+  info: null,
+  projects: [],
+  current: null,
+  assets: [],
+  roles: [],
+  runs: 0,
+  tools: 0,
+  busy: false,
+  search: '',
+  board: [],
+  library: [],
+  integrations: [],
+};
+
+function toast(text) {
+  const el = $('toast');
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('show'), 1800);
+}
+
+window.mcodexAssistantHost = {
+  getCurrentProject: () => state.current,
+  getLibrary: async () => {
+    await ensureLibrary();
+    return state.library;
+  },
+  openPage: async (page, options = {}) => {
+    if (options.projectId && (!state.current || state.current.id !== options.projectId)) {
+      if (!state.projects.some((project) => project.id === options.projectId)) await loadProjects();
+      if (!state.projects.some((project) => project.id === options.projectId)) throw new Error('会话关联的项目已不存在');
+      await openProject(options.projectId);
+    }
+    if (page === 'settings') {
+      await openSettings();
+      if (options.page) switchSettingsPage(options.page);
+      return;
+    }
+    go(page);
+    if (page === 'canvas' && window.mcodexCanvas && typeof window.mcodexCanvas.enter === 'function') {
+      await window.mcodexCanvas.enter();
+    }
+  },
+  refreshProjects: () => loadProjects(),
+  toast,
+};
+
+function fmtSize(bytes) {
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + ' KB';
+  return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+}
+
+function fmtDate(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/* ── 路由 ── */
+function go(page) {
+  document.querySelectorAll('.page').forEach((el) => el.classList.remove('active'));
+  const target = $('page-' + page);
+  if (target) target.classList.add('active');
+  /* 目标页在收起的分组里时先展开，避免高亮项看不见 */
+  const owner = document.querySelector(`.nav-item[data-page="${page}"]`)?.closest('.nav-set[data-set]');
+  if (owner && owner.classList.contains('is-collapsed')) setNavCollapsed(owner.dataset.set, false);
+  const main = document.querySelector('main');
+  if (main) main.scrollTop = 0;
+  document.querySelectorAll('.nav-item').forEach((el) => {
+    el.classList.toggle('active', el.dataset.page === page);
+  });
+  if (page === 'projects') renderProjects();
+  if (page === 'assets') renderAssets();
+  if (page === 'team') renderRoles();
+  if (page === 'skills') renderSkills();
+  if (page === 'produce') renderProduce();
+  if (page === 'script') loadScript();
+  if (page === 'board') loadBoard();
+  if (page === 'timeline' && typeof renderTimeline === 'function') renderTimeline();
+  if (page === 'library') loadLibraryPage();
+  if (page === 'integrations') loadIntegrations();
+  if (page === 'commands') renderCommands();
+  if (page === 'mcp') renderMcp();
+  if (page === 'grants') renderGrants();
+  if (page === 'downloads') renderDownloads();
+  if (page === 'audio') loadAudioPage();
+}
+
+document.querySelectorAll('.nav-item[data-page]').forEach((el) => {
+  el.addEventListener('click', () => {
+    const page = el.dataset.page;
+    if (page === 'settings') return openSettings();
+    go(page);
+  });
+});
+
+/* ── 侧栏折叠分组 ── */
+const NAV_COLLAPSE_KEY = 'mcodex.nav.collapsed';
+
+function readCollapsedGroups() {
+  try {
+    const raw = localStorage.getItem(NAV_COLLAPSE_KEY);
+    if (raw === null) return ['system'];
+    const list = JSON.parse(raw);
+    return Array.isArray(list) ? list : ['system'];
+  } catch {
+    return ['system'];
+  }
+}
+
+function setNavCollapsed(name, collapsed, persist = true) {
+  const set = document.querySelector(`.nav-set[data-set="${name}"]`);
+  const label = document.querySelector(`.nav-group[data-collapsible="${name}"]`);
+  if (!set || !label) return;
+  set.classList.toggle('is-collapsed', collapsed);
+  label.classList.toggle('is-collapsed', collapsed);
+  label.setAttribute('aria-expanded', String(!collapsed));
+  if (!persist) return;
+  const saved = new Set(readCollapsedGroups());
+  if (collapsed) saved.add(name);
+  else saved.delete(name);
+  localStorage.setItem(NAV_COLLAPSE_KEY, JSON.stringify([...saved]));
+}
+
+readCollapsedGroups().forEach((name) => setNavCollapsed(name, true, false));
+
+document.querySelectorAll('.nav-group[data-collapsible]').forEach((label) => {
+  label.setAttribute('role', 'button');
+  label.setAttribute('tabindex', '0');
+  const toggle = () => {
+    const name = label.dataset.collapsible;
+    const set = document.querySelector(`.nav-set[data-set="${name}"]`);
+    setNavCollapsed(name, !(set && set.classList.contains('is-collapsed')));
+  };
+  label.addEventListener('click', toggle);
+  label.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      toggle();
+    }
+  });
+});
+
+/* ── 通用输入弹层 ── */
+function askText(title, placeholder) {
+  return new Promise((resolve) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'modal show';
+    wrap.innerHTML = `
+      <div class="sheet" style="width:420px">
+        <h3>${title}</h3>
+        <div class="field"><input id="askInput" placeholder="${placeholder}" /></div>
+        <div class="actions">
+          <button class="btn" id="askCancel">取消</button>
+          <button class="btn primary" id="askOk">确定</button>
+        </div>
+      </div>`;
+    document.body.appendChild(wrap);
+    const input = wrap.querySelector('#askInput');
+    input.focus();
+    const done = (value) => {
+      wrap.remove();
+      resolve(value);
+    };
+    wrap.querySelector('#askOk').onclick = () => done(input.value.trim());
+    wrap.querySelector('#askCancel').onclick = () => done(null);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') done(input.value.trim());
+      if (e.key === 'Escape') done(null);
+    });
+  });
+}
+
+/* ── 项目 ── */
+async function loadProjects() {
+  state.projects = await api.projects();
+  renderHome();
+  renderProjects();
+}
+
+function projectCard(meta) {
+  const btn = document.createElement('button');
+  btn.className = 'proj';
+  btn.innerHTML = `
+    <div class="thumb">▤</div>
+    <div class="meta">
+      <div class="name"></div>
+      <div class="sub"></div>
+    </div>`;
+  btn.querySelector('.name').textContent = meta.name;
+  btn.querySelector('.sub').textContent =
+    `${meta.group ? meta.group + ' · ' : ''}${meta.mode || '未定模式'} · ${fmtDate(meta.updatedAt)}`;
+  btn.onclick = () => openProject(meta.id);
+  btn.oncontextmenu = (e) => {
+    e.preventDefault();
+    openProjMenu(e.clientX, e.clientY, meta.id);
+  };
+  return btn;
+}
+
+let projMenuId = null;
+
+function openProjMenu(x, y, id) {
+  projMenuId = id;
+  const menu = $('projMenu');
+  menu.style.left = Math.min(x, window.innerWidth - 170) + 'px';
+  menu.style.top = Math.min(y, window.innerHeight - 190) + 'px';
+  menu.classList.add('show');
+}
+
+function closeProjMenu() {
+  $('projMenu').classList.remove('show');
+}
+
+const HOME_TPL = [
+  { t: '三集成片工作台', d: '剧本 → 资产 → 分镜 → 提示词，一条链跑完', badge: '全链路', task: '按全帧派标准做三集成片：先立项，再剧本、资产板、分镜、提示词，每步落盘' },
+  { t: '卡点诊断', d: '按八项审计找出一票否决项', badge: '质检', task: '以质检总监身份审计当前项目产出，按八项出质检报告，写出一票否决项与修改建议' },
+  { t: '角色定妆', d: '外观锚点 + 跨剧不撞脸校验', badge: '资产', task: '以角色设计身份为当前项目主角出定妆描述：外观锚点、服装形制、记忆点，并检查跨剧撞脸风险' },
+];
+
+function renderHome() {
+  $('homeModel').textContent = (state.info && state.info.model) || 'deepseek-chat';
+  $('homePackTip').textContent =
+    state.info && state.info.packName
+      ? `${state.info.packName} · ${state.info.packRoles} 位专家`
+      : '未挂载专家包';
+
+  const car = $('homeCarousel');
+  car.innerHTML = '';
+
+  const add = document.createElement('button');
+  add.className = 'pcard new';
+  add.textContent = '＋ 新建项目';
+  add.onclick = async () => {
+    const created = await createProject();
+    if (created) await openProject(created.id);
+  };
+  car.appendChild(add);
+
+  state.projects.slice(0, 10).forEach((meta) => {
+    const btn = document.createElement('button');
+    btn.className = 'pcard';
+    btn.innerHTML = '<div class="thumb">▤</div><div class="nm"></div><div class="st"></div>';
+    btn.querySelector('.nm').textContent = meta.name;
+    btn.querySelector('.st').textContent = `${meta.mode || '未定模式'} · ${fmtDate(meta.updatedAt)}`;
+    btn.onclick = () => openProject(meta.id);
+    car.appendChild(btn);
+
+    // 用项目里第一张图当封面
+    api.getProject(meta.id).then((data) => {
+      const cover = data.assets.find((a) => /\.(png|jpe?g|webp|gif)$/i.test(a.name));
+      if (!cover || !state.info) return;
+      const abs = `${state.info.projectRoot}\\${meta.id}\\assets\\${cover.name}`.replace(/\\/g, '/');
+      const thumb = btn.querySelector('.thumb');
+      thumb.style.background = `url("file:///${abs}") center/cover no-repeat`;
+      thumb.textContent = '';
+    }).catch(() => {});
+  });
+
+  const pills = $('homePills');
+  pills.innerHTML = '';
+  TOOLS.forEach((tool) => {
+    const b = document.createElement('button');
+    b.className = 'pill';
+    b.textContent = tool.t;
+    b.onclick = () => {
+      go('editor');
+      $('edTask').value = tool.task;
+      $('edTask').focus();
+      toast('已填入编辑器，补齐项目后发送');
+    };
+    pills.appendChild(b);
+  });
+
+  const grid = $('homeTpl');
+  grid.innerHTML = '';
+  [...HOME_TPL, ...TOOLS.slice(0, 5)].forEach((item) => {
+    const card = document.createElement('div');
+    card.className = 'tpl';
+    card.innerHTML = '<div class="bg"></div><div class="tt"></div><div class="dd"></div>' +
+      (item.badge ? '<div class="badge"></div>' : '');
+    card.querySelector('.tt').textContent = item.t;
+    card.querySelector('.dd').textContent = item.d;
+    if (item.badge) card.querySelector('.badge').textContent = item.badge;
+    card.onclick = () => {
+      go('editor');
+      $('edTask').value = item.task;
+      $('edTask').focus();
+      toast('已填入编辑器，补齐项目后发送');
+    };
+    grid.appendChild(card);
+  });
+}
+
+let projQuery = '';
+let projGroup = '全部';
+
+function renderProjects() {
+  const grid = $('projGrid');
+  grid.innerHTML = '';
+
+  const groups = ['全部', ...new Set(state.projects.map((p) => p.group).filter(Boolean))];
+  const bar = $('projGroups');
+  bar.innerHTML = '';
+  groups.forEach((g) => {
+    const b = document.createElement('button');
+    b.className = 'gchip' + (projGroup === g ? ' on' : '');
+    b.textContent = g;
+    b.onclick = () => {
+      projGroup = g;
+      renderProjects();
+    };
+    bar.appendChild(b);
+  });
+
+  const list = state.projects.filter((p) => {
+    if (projGroup !== '全部' && (p.group || '') !== projGroup) return false;
+    if (projQuery && !p.name.toLowerCase().includes(projQuery.toLowerCase())) return false;
+    return true;
+  });
+
+  $('projCount').textContent = `${list.length} / ${state.projects.length} 个项目 · 全部存在本地文件夹`;
+  if (list.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.textContent = state.projects.length ? '没有匹配的项目' : '还没有项目，点右上「新建项目」';
+    grid.appendChild(empty);
+    return;
+  }
+  list.forEach((meta) => grid.appendChild(projectCard(meta)));
+}
+
+async function createProject() {
+  const name = await askText('新建项目', '项目名称，例如：七零林场 第一季');
+  if (name === null) return null;
+  const meta = await api.createProject(name || '未命名项目');
+  await loadProjects();
+  toast('项目已创建');
+  return meta;
+}
+
+async function openProject(id) {
+  const data = await api.getProject(id);
+  if (!data.meta) return toast('项目不存在');
+  state.current = data.meta;
+  state.assets = data.assets;
+  $('edTitle').textContent = `${data.meta.name} · ${data.meta.mode || '未定模式'}`;
+  $('edPreview').textContent = '选择左侧素材预览';
+  renderEditorAssets();
+  if (typeof updateAgentCtx === 'function') updateAgentCtx();
+  go('editor');
+}
+
+function renderEditorAssets() {
+  const box = $('edAssets');
+  box.innerHTML = '';
+  if (state.assets.length === 0) {
+    const p = document.createElement('div');
+    p.style.cssText = 'color:var(--gray-400);font-size:12px;padding:8px';
+    p.textContent = '还没有素材，点右上「导入」';
+    box.appendChild(p);
+    return;
+  }
+  state.assets.forEach((asset) => {
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.innerHTML = `<span class="fname"></span><span class="meta"></span>`;
+    row.querySelector('.fname').textContent = asset.name;
+    row.querySelector('.meta').textContent = fmtSize(asset.size);
+    row.onclick = () => previewAsset(asset);
+    box.appendChild(row);
+  });
+}
+
+function previewAsset(asset) {
+  const box = $('edPreview');
+  const lower = asset.name.toLowerCase();
+  const isImage = /\.(png|jpe?g|webp|gif)$/.test(lower);
+  if (isImage && state.current) {
+    const dir = `${state.info.projectRoot}\\${state.current.id}\\assets\\${asset.name}`;
+    box.innerHTML = `<img src="file:///${dir.replace(/\\/g, '/')}" alt="" />`;
+  } else {
+    box.textContent = `${asset.name} · ${fmtSize(asset.size)}（不可预览，可用系统程序打开）`;
+  }
+}
+
+/* ── 资产与缓存 ── */
+const assetState = { rows: [], total: 0, sort: 'size' };
+
+function formatMtime(ms) {
+  return fmtDate(new Date(ms).toISOString());
+}
+
+async function renderAssets() {
+  const box = $('assetList');
+  box.innerHTML = '<div style="padding:12px;color:var(--gray-400);font-size:12px">扫描中…</div>';
+  try {
+    const res = await api.assetsList();
+    assetState.rows = res.rows || [];
+    assetState.total = res.total || 0;
+  } catch (err) {
+    box.innerHTML = '<div style="padding:12px;color:var(--danger-ink-muted);font-size:12px">读取失败：' +
+      (err && err.message ? err.message : String(err)) + '</div>';
+    return;
+  }
+  drawAssets();
+}
+
+function drawAssets() {
+  const box = $('assetList');
+  const rows = [...assetState.rows];
+  if (assetState.sort === 'size') rows.sort((a, b) => b.size - a.size);
+  else if (assetState.sort === 'time') rows.sort((a, b) => b.mtime - a.mtime);
+  else rows.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+
+  const projects = new Set(assetState.rows.map((r) => r.projectId)).size;
+  $('assetCount').textContent = `${assetState.rows.length} 个文件 · ${projects} 个项目`;
+  $('assetTotal').textContent = `共占用 ${fmtSize(assetState.total)}`;
+
+  box.innerHTML = '';
+  if (!rows.length) {
+    box.innerHTML = '<div style="padding:26px;text-align:center;color:var(--gray-400);font-size:12px">还没有素材，去项目里导入或生成</div>';
+    return;
+  }
+
+  const table = document.createElement('table');
+  table.className = 'tbl';
+  table.innerHTML =
+    '<thead><tr><th>名称</th><th>项目</th><th style="width:88px">大小</th>' +
+    '<th style="width:132px">修改时间</th><th style="width:128px"></th></tr></thead>';
+  const body = document.createElement('tbody');
+  rows.forEach((row) => {
+    const tr = document.createElement('tr');
+
+    const tdName = document.createElement('td');
+    tdName.className = 'nm';
+    tdName.textContent = row.name;
+    tdName.title = row.path;
+
+    const tdProj = document.createElement('td');
+    tdProj.textContent = row.projectName;
+
+    const tdSize = document.createElement('td');
+    tdSize.textContent = fmtSize(row.size);
+
+    const tdTime = document.createElement('td');
+    tdTime.textContent = formatMtime(row.mtime);
+
+    const tdOps = document.createElement('td');
+    tdOps.className = 'ops';
+    const locate = document.createElement('button');
+    locate.textContent = '定位';
+    locate.onclick = () => api.assetsReveal(row.path);
+    const del = document.createElement('button');
+    del.className = 'danger';
+    del.textContent = '删除';
+    del.onclick = async () => {
+      if (!window.confirm(`删除「${row.name}」？文件会从项目 assets 里删掉，不可恢复。`)) return;
+      await api.assetsDelete([row.path]);
+      assetState.rows = assetState.rows.filter((r) => r.path !== row.path);
+      assetState.total -= row.size;
+      drawAssets();
+      toast('已删除');
+    };
+    tdOps.append(locate, del);
+
+    tr.append(tdName, tdProj, tdSize, tdTime, tdOps);
+    body.appendChild(tr);
+  });
+  table.appendChild(body);
+  box.appendChild(table);
+}
+
+async function runDupes() {
+  const box = $('assetList');
+  box.innerHTML = '<div style="padding:12px;color:var(--gray-400);font-size:12px">按体积分组并计算哈希…</div>';
+  let groups = [];
+  try {
+    groups = await api.assetsDupes();
+  } catch (err) {
+    box.innerHTML = '<div style="padding:12px;color:var(--danger-ink-muted);font-size:12px">检测失败：' +
+      (err && err.message ? err.message : String(err)) + '</div>';
+    return;
+  }
+  box.innerHTML = '';
+  if (!groups.length) {
+    box.innerHTML = '<div style="padding:26px;text-align:center;color:var(--gray-400);font-size:12px">没有发现重复文件</div>';
+    return;
+  }
+  const wasted = groups.reduce((sum, g) => sum + g.size * (g.files.length - 1), 0);
+  const head = document.createElement('div');
+  head.style.cssText = 'padding:6px 2px 10px;color:var(--gray-250);font-size:12px';
+  head.textContent = `${groups.length} 组重复内容，清理后可回收 ${fmtSize(wasted)}`;
+  box.appendChild(head);
+
+  groups.forEach((group) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'dupe-group';
+    const title = document.createElement('div');
+    title.className = 'dg-head';
+    const label = document.createElement('span');
+    label.textContent = `${group.files.length} 份相同 · 每份 ${fmtSize(group.size)} · ${group.hash.slice(0, 8)}`;
+    const clean = document.createElement('button');
+    clean.className = 'btn';
+    clean.style.cssText = 'margin-left:auto;padding:2px 8px;font-size:11px';
+    clean.textContent = '保留一份，删除其余';
+    clean.onclick = async () => {
+      const paths = group.files.slice(1).map((f) => f.path);
+      await api.assetsDelete(paths);
+      toast(`已删除 ${paths.length} 个重复文件`);
+      await renderAssets();
+    };
+    title.append(label, clean);
+    wrap.appendChild(title);
+
+    group.files.forEach((file, index) => {
+      const line = document.createElement('div');
+      line.style.cssText = 'display:flex;gap:8px;font-size:11.5px;color:var(--gray-200);padding:2px 0';
+      const nameEl = document.createElement('span');
+      nameEl.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+      nameEl.textContent = `${file.projectName} / ${file.name}`;
+      const tag = document.createElement('span');
+      tag.style.color = index === 0 ? '#7fae7f' : 'var(--gray-300)';
+      tag.textContent = index === 0 ? '保留' : '重复';
+      line.append(nameEl, tag);
+      wrap.appendChild(line);
+    });
+    box.appendChild(wrap);
+  });
+}
+
+/* ── 制作组 ── */
+function renderRoles() {
+  const grid = $('roleGrid');
+  grid.innerHTML = '';
+  $('teamDesc').textContent = state.roles.length
+    ? `${state.roles.length} 个角色，来自专家包`
+    : '未挂载专家包，可在设置里指定目录';
+  state.roles.forEach((role) => {
+    const btn = document.createElement('button');
+    btn.className = 'role';
+    btn.innerHTML = `<div class="n"></div><div class="p"></div>`;
+    btn.querySelector('.n').textContent = role.name || role.id;
+    btn.querySelector('.p').textContent = role.profession || role.id;
+    btn.onclick = () => {
+      go('editor');
+      $('edTask').value = `请以「${role.name}（${role.profession}）」的身份，先 load_role 读取你的职责，然后…`;
+      $('edTask').focus();
+    };
+    grid.appendChild(btn);
+  });
+}
+
+/* ── 工具 ── */
+const TOOLS = [
+  { t: '立项提案', d: '读市场情报与模式表，出 3 个可立项方案', task: '以主理人身份出立项提案：3 个方案（题材、模式、钩子、平台、成本档），文末列待拍板项，写入 立项提案.md' },
+  { t: '三集剧本', d: '按总编剧标准拆三集，卡点前置', task: '以总编剧边有骨的身份写三集剧本大纲，每集卡一个钩子，写入 剧本大纲.md' },
+  { t: '资产板', d: '角色/场景/道具六类资产描述', task: '以美术指导的身份输出六类资产板描述（角色、场景、道具、服装、妆造、光效），写入 资产板.md' },
+  { t: '分镜表', d: '三级坐标 + 机位 + 景别阶梯', task: '以分镜导演的身份输出分镜表：三级坐标、机位、景别、时长，写入 分镜表.md' },
+  { t: '提示词', d: '五段式，逐镜可生成', task: '以提示词工程师身份把分镜转成五段式提示词，写入 prompts.md' },
+  { t: '质检报告', d: '八项审计 + 一票否决', task: '以质检总监身份审计当前项目产出，按八项出质检报告，写入 质检报告.md' },
+];
+
+function renderTools() {
+  const grid = $('toolGrid');
+  grid.innerHTML = '';
+  TOOLS.forEach((tool) => {
+    const btn = document.createElement('button');
+    btn.className = 'tool';
+    btn.innerHTML = `<div class="t"></div><div class="d"></div>`;
+    btn.querySelector('.t').textContent = tool.t;
+    btn.querySelector('.d').textContent = tool.d;
+    btn.onclick = () => {
+      go('editor');
+      $('edTask').value = tool.task;
+      $('edTask').focus();
+    };
+    grid.appendChild(btn);
+  });
+}
+
+/* ── 学院 ── */
+const ACADEMY = [
+  { t: '三级坐标系统', d: '场景物理坐标 → 屏幕方向 → 机位库，连戏不崩的根' },
+  { t: '景别阶梯', d: '相邻镜不同档、组内呼吸、跨段落差 ≥1 档' },
+  { t: '损失沿链传递', d: '画质上限由最原始素材决定，禁止链式重生成' },
+  { t: '物理行为写实', d: '只写手在哪、呼吸深浅、视线落点，不写情绪词' },
+  { t: '服装看形制，妆造看脸', d: '同时间轴上服装记攥皱，妆造记血痕' },
+  { t: '八种项目模式', d: '模式决定全片取舍，选错比做错镜头更致命' },
+];
+
+function renderAcademy() {
+  const grid = $('academyGrid');
+  grid.innerHTML = '';
+  $('academyDesc').textContent = state.info?.packName
+    ? `内容来自 ${state.info.packName}（${state.info.packRoles} 个角色）`
+    : '未挂载专家包';
+  ACADEMY.forEach((item) => {
+    const div = document.createElement('div');
+    div.className = 'tool';
+    div.innerHTML = `<div class="t"></div><div class="d"></div>`;
+    div.querySelector('.t').textContent = item.t;
+    div.querySelector('.d').textContent = item.d;
+    grid.appendChild(div);
+  });
+}
+
+/* ── 技能 · 指令 ── */
+let skillBusy = false;
+let skillEditing = null;
+let appActionList = [];
+
+async function renderSkills() {
+  renderSkillLib();
+  renderLearnCandidates();
+  renderActionPicker();
+  renderSkillScripts();
+}
+
+async function renderSkillLib() {
+  const grid = $('skillLibGrid');
+  grid.innerHTML = '';
+  let list = [];
+  try {
+    list = (await api.skillsLibList()) || [];
+  } catch (err) {
+    $('skillLibSub').textContent = '读取技能库失败';
+    return;
+  }
+  const enabled = list.filter((item) => item.enabled).length;
+  $('skillLibSub').textContent = `${list.length} 个技能 · ${enabled} 个已启用 · 启用的技能会注入 Agent 上下文`;
+  if (!list.length) {
+    grid.innerHTML = '<div class="empty">还没有技能，点右上「新建技能」写一条</div>';
+    return;
+  }
+  list.forEach((item) => {
+    const card = document.createElement('div');
+    card.className = 'sk' + (item.enabled ? ' on' : '');
+    const nm = document.createElement('div');
+    nm.className = 'nm';
+    nm.textContent = item.name;
+    const ds = document.createElement('div');
+    ds.className = 'ds';
+    ds.textContent = item.desc || '（没有说明）';
+    const ft = document.createElement('div');
+    ft.className = 'ft';
+    const sw = document.createElement('button');
+    sw.className = 'sw' + (item.enabled ? ' on' : '');
+    sw.title = item.enabled ? '点击停用' : '点击启用';
+    sw.onclick = async (event) => {
+      event.stopPropagation();
+      await api.skillsLibToggle(item.id, !item.enabled);
+      renderSkillLib();
+    };
+    const edit = document.createElement('button');
+    edit.className = 'edit';
+    edit.textContent = '编辑';
+    edit.onclick = (event) => {
+      event.stopPropagation();
+      openSkillEditor(item.id);
+    };
+    const size = document.createElement('span');
+    size.textContent = `${Math.max(1, Math.round(item.size / 1024))} KB`;
+    ft.append(sw, edit, size);
+    card.append(nm, ds, ft);
+    grid.appendChild(card);
+  });
+}
+
+async function openSkillEditor(id) {
+  const box = $('skillEditor');
+  let doc = { id: '', name: '', desc: '', body: '' };
+  if (id) {
+    try {
+      doc = (await api.skillsLibRead(id)) || doc;
+    } catch (err) {
+      toast('读取技能失败');
+    }
+  }
+  skillEditing = doc.id || null;
+  $('skName').value = doc.name || '';
+  $('skDesc').value = doc.desc || '';
+  $('skBody').value = doc.body || '';
+  box.style.display = 'block';
+  box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  $('skBody').focus();
+}
+
+async function saveSkill() {
+  const name = $('skName').value.trim();
+  if (!name) return toast('先填技能名称');
+  await api.skillsLibSave({
+    id: skillEditing || undefined,
+    name,
+    desc: $('skDesc').value.trim(),
+    body: $('skBody').value,
+  });
+  toast('技能已保存');
+  $('skillEditor').style.display = 'none';
+  skillEditing = null;
+  renderSkillLib();
+}
+
+async function deleteSkill() {
+  if (!skillEditing) return toast('这是新技能，直接收起即可');
+  const res = await api.skillsLibDelete(skillEditing);
+  if (res && res.ok) {
+    toast('技能已删除');
+    $('skillEditor').style.display = 'none';
+    skillEditing = null;
+    renderSkillLib();
+  } else {
+    toast('删除失败');
+  }
+}
+
+async function renderActionPicker() {
+  const sel = $('appActionSel');
+  if (!appActionList.length) {
+    try {
+      appActionList = (await api.appActions()) || [];
+    } catch (err) {
+      appActionList = [];
+    }
+  }
+  if (!appActionList.length) {
+    $('appActionDesc').textContent = '指令总线未就绪';
+    return;
+  }
+  if (!sel.options.length) {
+    appActionList.forEach((item) => {
+      const opt = document.createElement('option');
+      opt.value = item.id;
+      opt.textContent = `${item.title} · ${item.id}`;
+      sel.appendChild(opt);
+    });
+    sel.onchange = syncActionArgs;
+  }
+  syncActionArgs();
+}
+
+function syncActionArgs() {
+  const act = appActionList.find((item) => item.id === $('appActionSel').value);
+  $('appActionDesc').textContent = act ? act.desc : '';
+  if (!act) return;
+  const example = JSON.parse(JSON.stringify(act.example || {}));
+  if (Object.prototype.hasOwnProperty.call(example, 'projectId')) {
+    example.projectId = state.current ? state.current.id : '';
+  }
+  $('appArgs').value = JSON.stringify(example, null, 2);
+}
+
+async function runAppAction() {
+  const log = $('appLog');
+  log.classList.add('show');
+  const action = $('appActionSel').value;
+  let args = {};
+  try {
+    args = JSON.parse($('appArgs').value || '{}');
+  } catch (err) {
+    return toast('参数不是合法 JSON');
+  }
+  const res = await api.appRun(action, args);
+  log.textContent += `${res.ok ? '✓' : '✕'} ${action} · ${res.summary}${res.error ? '：' + res.error : ''}\n`;
+  if (res.ok && res.data !== undefined) {
+    log.textContent += JSON.stringify(res.data, null, 2).slice(0, 1600) + '\n';
+  }
+  log.scrollTop = log.scrollHeight;
+  if (res.ok) {
+    toast(res.summary);
+    if (action.startsWith('project.')) await loadProjects();
+    if (action.startsWith('board.') && $('page-board').classList.contains('active')) loadBoard();
+  } else {
+    toast('执行失败：' + (res.error || res.summary));
+  }
+}
+
+async function undoAppAction() {
+  const res = await api.appUndo();
+  toast(res && res.summary ? res.summary : '没有可撤销的步骤');
+}
+
+async function renderSkillScripts() {
+  const grid = $('skillGrid');
+  grid.innerHTML = '';
+  let data = { dir: '', scripts: [] };
+  try {
+    data = await api.skillsList();
+  } catch (err) {
+    $('skillDesc').textContent = '读取脚本目录失败';
+  }
+  const scripts = data.scripts || [];
+  $('skillDesc').textContent = scripts.length
+    ? `${scripts.length} 个脚本 · 项目级脚本在当前项目目录执行，质检脚本留在专家包内`
+    : '未找到专家包 scripts 目录，可在设置里指定专家包';
+  if (!scripts.length) {
+    grid.innerHTML = '<div class="empty">没有可用的 Python 脚本</div>';
+    return;
+  }
+  scripts.forEach((script) => {
+    const btn = document.createElement('button');
+    btn.className = 'tool';
+    btn.innerHTML = '<div class="t"></div><div class="d"></div>';
+    btn.querySelector('.t').textContent = script.name + (script.internal ? '（内部）' : '');
+    btn.querySelector('.d').textContent = `${script.desc} · ${Math.round(script.size / 1024)} KB`;
+    btn.onclick = () => runSkill(script.name);
+    grid.appendChild(btn);
+  });
+}
+
+async function runSkill(name) {
+  if (skillBusy) return toast('上一个脚本还在运行');
+  skillBusy = true;
+  const out = $('skillOut');
+  out.classList.add('show');
+  out.textContent = `▶ python ${name} ${$('skillArgs').value.trim()}\n`;
+  try {
+    const res = await api.skillsRun({
+      script: name,
+      args: $('skillArgs').value.trim(),
+      projectId: state.current ? state.current.id : undefined,
+    });
+    out.textContent += `\n[退出码 ${res.code === null ? '—' : res.code}]`;
+    out.scrollTop = out.scrollHeight;
+    if (res.ok) toast('脚本执行完成');
+    else toast('脚本退出码 ' + res.code);
+  } catch (err) {
+    out.textContent += '\n执行失败：' + (err && err.message ? err.message : String(err));
+  } finally {
+    skillBusy = false;
+  }
+}
+
+/* ── 剧本 ── */
+async function loadScript() {
+  const meta = $('scriptMeta');
+  if (!state.current) {
+    meta.textContent = '先在「项目」里打开一个项目';
+    $('scriptText').value = '';
+    return;
+  }
+  const text = (await api.readText(state.current.id, 'script.md')) || '';
+  $('scriptText').value = text;
+  meta.textContent = `${state.current.name} · ${text.length} 字`;
+}
+
+async function saveScript(silent) {
+  if (!state.current) return toast('先打开项目');
+  const text = $('scriptText').value;
+  await api.writeText(state.current.id, 'script.md', text);
+  $('scriptMeta').textContent = `${state.current.name} · ${text.length} 字`;
+  if (!silent) toast('剧本已保存');
+}
+
+function normalizeShot(item, index) {
+  return {
+    no: Number(item.no) || index + 1,
+    scene: String(item.scene ?? ''),
+    shotSize: String(item.shotSize ?? item.size ?? ''),
+    camera: String(item.camera ?? ''),
+    seconds: Number(item.seconds) || 2,
+    visual: String(item.visual ?? ''),
+    dialogue: String(item.dialogue ?? ''),
+    prompt: String(item.prompt ?? ''),
+    image: String(item.image ?? ''),
+  };
+}
+
+async function breakScript() {
+  if (!state.current) return toast('先打开项目');
+  const text = $('scriptText').value.trim();
+  if (!text) return toast('先导入或粘贴剧本');
+  await saveScript(true);
+  $('scriptMsg').textContent = 'AI 正在拆解分镜，视剧本长度约 10–60 秒…';
+  const res = await api.aiJson({
+    projectId: state.current.id,
+    system:
+      '你是短剧分镜导演。把剧本拆成镜头表，只输出 JSON 数组，不要解释、不要 Markdown。' +
+      '每个元素字段：no(镜号数字)、scene(场次)、shotSize(景别)、camera(机位/运镜)、' +
+      'seconds(时长秒数，0.5-8)、visual(画面描述，写清人物位置与动作)、' +
+      'dialogue(台词或旁白，没有就空串)、prompt(可直接用于文生图的五段式提示词)。' +
+      '镜头数 6-24 个，按剧本顺序。',
+    prompt: text.slice(0, 12000),
+  });
+  if (!res.ok) {
+    $('scriptMsg').textContent = '拆解失败：' + (res.error || '未知错误');
+    return;
+  }
+  const list = Array.isArray(res.data)
+    ? res.data
+    : res.data && Array.isArray(res.data.shots)
+      ? res.data.shots
+      : null;
+  if (!list) {
+    $('scriptMsg').textContent = '模型没有返回镜头数组：' + String(res.raw || '').slice(0, 160);
+    return;
+  }
+  const rows = list.map((item, index) => normalizeShot(item || {}, index));
+  await api.writeText(state.current.id, 'board.json', JSON.stringify(rows, null, 2));
+  state.board = rows;
+  $('scriptMsg').textContent = `已拆出 ${rows.length} 个镜头，切到「分镜」查看`;
+  go('board');
+}
+
+/* ── 分镜 ── */
+let boardTimer = null;
+
+function scheduleBoardSave() {
+  clearTimeout(boardTimer);
+  boardTimer = setTimeout(() => saveBoard(true), 800);
+}
+
+async function loadBoard() {
+  if (!state.current) {
+    $('boardMeta').textContent = '先在「项目」里打开一个项目';
+    state.board = [];
+    renderBoard();
+    return;
+  }
+  const raw = await api.readText(state.current.id, 'board.json');
+  try {
+    state.board = raw ? JSON.parse(raw) : [];
+  } catch {
+    state.board = [];
+  }
+  if (!Array.isArray(state.board)) state.board = [];
+  state.board = state.board.map((item, index) => normalizeShot(item || {}, index));
+  renderBoard();
+}
+
+async function saveBoard(silent) {
+  if (!state.current) return;
+  await api.writeText(state.current.id, 'board.json', JSON.stringify(state.board, null, 2));
+  $('boardMeta').textContent = `${state.current.name} · ${state.board.length} 个镜头`;
+  if (!silent) toast('分镜已保存');
+}
+
+function boardCell(row, key, className) {
+  const td = document.createElement('td');
+  if (className) td.className = className;
+  td.contentEditable = 'true';
+  td.spellcheck = false;
+  td.textContent = String(row[key] ?? '');
+  td.addEventListener('input', () => {
+    row[key] = key === 'seconds' ? Number(td.textContent) || 0 : td.textContent;
+    scheduleBoardSave();
+  });
+  return td;
+}
+
+function renderBoard() {
+  const table = $('boardTable');
+  table.innerHTML = '';
+  $('boardMeta').textContent = state.current
+    ? `${state.current.name} · ${state.board.length} 个镜头`
+    : '先在「项目」里打开一个项目';
+
+  const thead = document.createElement('thead');
+  thead.innerHTML =
+    '<tr><th class="col-no">镜号</th><th class="col-sec">场次</th><th class="col-size">景别</th>' +
+    '<th class="col-cam">机位</th><th class="col-no">秒</th><th class="col-vis">画面</th>' +
+    '<th class="col-dlg">台词/旁白</th><th class="col-pr">提示词</th><th class="col-img">成图</th></tr>';
+  table.appendChild(thead);
+
+  const tbody = document.createElement('tbody');
+  if (!state.board.length) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 9;
+    td.style.cssText = 'padding:26px;text-align:center;color:var(--gray-400);font-size:12px';
+    td.textContent = state.current
+      ? '还没有分镜：去「剧本」点 AI 拆解分镜，或点右上「加一镜」'
+      : '先在「项目」里打开一个项目';
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  }
+
+  state.board.forEach((row) => {
+    const tr = document.createElement('tr');
+    tr.append(
+      boardCell(row, 'no', 'col-no'),
+      boardCell(row, 'scene', 'col-sec'),
+      boardCell(row, 'shotSize', 'col-size'),
+      boardCell(row, 'camera', 'col-cam'),
+      boardCell(row, 'seconds', 'col-no'),
+      boardCell(row, 'visual', 'col-vis'),
+      boardCell(row, 'dialogue', 'col-dlg'),
+      boardCell(row, 'prompt', 'col-pr'),
+    );
+
+    const tdImg = document.createElement('td');
+    tdImg.className = 'col-img';
+    const thumb = document.createElement('div');
+    thumb.className = 'thumb';
+    if (row.image) {
+      const img = document.createElement('img');
+      img.src = row.image;
+      img.alt = '';
+      thumb.appendChild(img);
+    } else {
+      thumb.textContent = '点击生成';
+    }
+    thumb.title = '点击生成/重新生成这一镜';
+    thumb.onclick = () => genShot(row).then((res) => {
+      if (res.ok) {
+        renderBoard();
+        toast(`镜 ${row.no} 已生成`);
+      } else {
+        toast('生成失败：' + (res.error || '未知错误'));
+      }
+    });
+    const ops = document.createElement('div');
+    ops.className = 'row-ops';
+    const del = document.createElement('button');
+    del.className = 'danger';
+    del.textContent = '删除';
+    del.onclick = () => {
+      state.board = state.board.filter((r) => r !== row);
+      renderBoard();
+      scheduleBoardSave();
+    };
+    ops.appendChild(del);
+    tdImg.append(thumb, ops);
+    tr.appendChild(tdImg);
+    tbody.appendChild(tr);
+  });
+  table.appendChild(tbody);
+}
+
+async function ensureLibrary() {
+  if (!state.current) {
+    state.library = [];
+    return;
+  }
+  const raw = await api.readText(state.current.id, 'library.json');
+  try {
+    const parsed = raw ? JSON.parse(raw) : [];
+    state.library = Array.isArray(parsed) ? parsed : [];
+  } catch {
+    state.library = [];
+  }
+}
+
+function anchorText(text) {
+  return (state.library || [])
+    .filter((it) => it.type === 'character' && it.name && it.anchor && text.includes(it.name))
+    .map((it) => `${it.name}：${it.anchor}`)
+    .join('；');
+}
+
+function rawPath(src) {
+  if (!src) return '';
+  if (!src.startsWith('file:///')) return src;
+  return decodeURIComponent(src.replace(/^file:\/\/\//, '')).replace(/\//g, '\\');
+}
+
+/** 角色一致性：命中角色且有参考图时走图生图，否则纯文生图 */
+function characterRef(text) {
+  return (state.library || []).find(
+    (item) => item.type === 'character' && item.image && item.name && text.includes(item.name),
+  );
+}
+
+async function genShot(row) {
+  if (!state.current) return { ok: false, error: '先打开项目' };
+  const base = String(row.prompt || row.visual || '').trim();
+  if (!base) return { ok: false, error: '该镜没有提示词' };
+  await ensureLibrary();
+  const anchors = anchorText(`${row.visual} ${row.prompt} ${row.dialogue}`);
+  const prompt = anchors ? `${anchors}。${base}` : base;
+  const ref = characterRef(`${row.visual} ${row.prompt} ${row.dialogue}`);
+  const res =
+    ref && api.editImage
+      ? await api.editImage({ id: state.current.id, file: rawPath(ref.image), prompt, size: '1280x720' })
+      : await api.generate({ id: state.current.id, prompt, size: '1280x720' });
+  if (res.ok) {
+    row.image = res.path;
+    scheduleBoardSave();
+  }
+  return res;
+}
+
+async function genAllShots() {
+  if (!state.current) return toast('先打开项目');
+  if (!state.board.length) return toast('没有镜头');
+  await ensureLibrary();
+  let done = 0;
+  for (let i = 0; i < state.board.length; i++) {
+    $('boardMsg').textContent = `生成中 ${i + 1}/${state.board.length}…`;
+    const res = await genShot(state.board[i]);
+    if (res.ok) {
+      done++;
+      renderBoard();
+    }
+  }
+  $('boardMsg').textContent = `完成：${done}/${state.board.length} 张`;
+  toast('逐镜生图完成');
+}
+
+async function exportPrompts() {
+  if (!state.current) return toast('先打开项目');
+  if (!state.board.length) return toast('没有镜头');
+  const md = state.board
+    .map((r) => `## 镜 ${r.no} · ${r.shotSize || ''}\n\n${r.prompt || r.visual || ''}\n`)
+    .join('\n');
+  await api.writeText(state.current.id, 'prompts.md', md);
+  toast('已导出 prompts.md 到项目目录');
+}
+
+function addShot() {
+  if (!state.current) return toast('先打开项目');
+  const no = state.board.length ? Math.max(...state.board.map((r) => r.no)) + 1 : 1;
+  state.board.push(normalizeShot({ no, seconds: 2 }, state.board.length));
+  renderBoard();
+  scheduleBoardSave();
+}
+
+/* ── 角色与场景库 ── */
+const LIB_TYPE = { character: '角色', scene: '场景', prop: '道具' };
+
+async function loadLibraryPage() {
+  if (!state.current) {
+    $('libMeta').textContent = '先在「项目」里打开一个项目';
+    state.library = [];
+    renderLibrary();
+    return;
+  }
+  await ensureLibrary();
+  renderLibrary();
+}
+
+function saveLibrary(silent) {
+  if (!state.current) return;
+  api.writeText(state.current.id, 'library.json', JSON.stringify(state.library, null, 2));
+  if (!silent) toast('已保存');
+}
+
+function renderLibrary() {
+  const grid = $('libGrid');
+  grid.innerHTML = '';
+  $('libMeta').textContent = state.current
+    ? `${state.current.name} · ${state.library.length} 条资产（生图时自动带角色锚点）`
+    : '先在「项目」里打开一个项目';
+
+  if (!state.current) {
+    grid.innerHTML = '<div class="empty">先在「项目」里打开一个项目</div>';
+    return;
+  }
+  if (!state.library.length) {
+    grid.innerHTML = '<div class="empty">还没有角色/场景，点右上按钮新建</div>';
+    return;
+  }
+
+  state.library.forEach((item) => {
+    const card = document.createElement('div');
+    card.className = 'lib-card';
+
+    const head = document.createElement('div');
+    head.className = 'lc-head';
+    const tag = document.createElement('span');
+    tag.className = 'tag';
+    tag.textContent = LIB_TYPE[item.type] || '资产';
+    const name = document.createElement('input');
+    name.className = 'lc-name';
+    name.value = item.name || '';
+    name.placeholder = '名称';
+    name.addEventListener('input', () => {
+      item.name = name.value;
+      saveLibrary(true);
+    });
+    const del = document.createElement('button');
+    del.className = 'lc-del';
+    del.textContent = '删除';
+    del.onclick = () => {
+      state.library = state.library.filter((it) => it !== item);
+      renderLibrary();
+      saveLibrary(true);
+    };
+    head.append(tag, name, del);
+
+    const body = document.createElement('div');
+    body.className = 'lc-body';
+    const thumb = document.createElement('div');
+    thumb.className = 'lc-thumb';
+    thumb.title = '点击生成参考图';
+    if (item.image) {
+      const img = document.createElement('img');
+      img.src = item.image;
+      img.alt = '';
+      thumb.appendChild(img);
+    } else {
+      thumb.textContent = '生成参考图';
+    }
+    const anchor = document.createElement('textarea');
+    anchor.className = 'lc-anchor';
+    anchor.placeholder =
+      item.type === 'character'
+        ? '外观锚点：年龄、脸型、发型、服装形制、记忆点（生图时自动拼接）'
+        : '空间/道具锚点：年代、材质、色调、关键细节';
+    anchor.value = item.anchor || '';
+    anchor.addEventListener('input', () => {
+      item.anchor = anchor.value;
+      saveLibrary(true);
+    });
+    body.append(thumb, anchor);
+
+    const ops = document.createElement('div');
+    ops.className = 'lc-ops';
+    const pick = document.createElement('button');
+    pick.className = 'btn';
+    pick.textContent = '导入参考图';
+    pick.onclick = async () => {
+      const picked = await api.importLibraryImage(state.current.id);
+      if (picked && picked.path) {
+        item.image = picked.path;
+        renderLibrary();
+        saveLibrary(true);
+      }
+    };
+    const gen = document.createElement('button');
+    gen.className = 'btn';
+    gen.textContent = '生成参考图';
+    gen.onclick = async () => {
+      const label = LIB_TYPE[item.type] || '资产';
+      const prompt =
+        item.type === 'character'
+          ? `${item.name} 角色定妆照，正面半身，纯色背景，${item.anchor || ''}`
+          : `${item.name} 概念图，${item.anchor || ''}`;
+      toast('生成中…');
+      const res = await api.generate({ id: state.current.id, prompt, size: '1024x1024' });
+      if (res.ok) {
+        item.image = res.path;
+        renderLibrary();
+        saveLibrary(true);
+        toast(label + '参考图已生成');
+      } else {
+        toast('生成失败：' + (res.error || '未知错误'));
+      }
+    };
+    ops.append(pick, gen);
+
+    thumb.onclick = gen.onclick;
+    card.append(head, body, ops);
+    grid.appendChild(card);
+  });
+}
+
+function addLibraryItem(type) {
+  if (!state.current) return toast('先打开项目');
+  state.library.push({
+    id: 'l' + Date.now(),
+    type,
+    name: type === 'character' ? '新角色' : type === 'scene' ? '新场景' : '新道具',
+    anchor: '',
+    image: '',
+  });
+  renderLibrary();
+  saveLibrary(true);
+}
+
+/* ── 扩展接入 ── */
+const IG_TYPE = { http: 'HTTP', cli: 'CLI', mcp: 'MCP' };
+
+const IG_PRESETS = [
+  {
+    name: '小云雀 CLI', type: 'cli', use: '调小云雀 CLI 出营销成片 / 短剧',
+    hint: '填小云雀 CLI 的可执行文件名或完整路径（如 xyq、pippit-tool-cli，以你本机实际为准）',
+  },
+  {
+    name: '小云雀 MCP', type: 'mcp', use: '接小云雀 MCP 服务做素材与成片',
+    hint: '填 MCP 启动命令与参数，例如 npx -y <包名> 或本地 xxx-mcp.exe',
+  },
+  {
+    name: '即梦 CLI', type: 'cli', use: '调即梦 CLI 批量出图 / 出视频',
+    hint: '填即梦 CLI 命令或脚本路径',
+  },
+  {
+    name: '即梦 MCP', type: 'mcp', use: '接即梦 MCP 服务生成素材',
+    hint: '填即梦 MCP 启动命令',
+  },
+  {
+    name: 'libutv CLI', type: 'cli', use: '调 libutv 命令行工具',
+    hint: '名称待确认：填你本机 libutv 的命令或路径',
+  },
+  {
+    name: 'libutv MCP', type: 'mcp', use: '接 libutv MCP 服务',
+    hint: '填 libutv MCP 启动命令',
+  },
+];
+
+const IG_HINT_GENERIC = 'CLI 需填命令；MCP 留空运行 = 列出工具';
+
+function igPresetOf(item) {
+  if (!item) return null;
+  const name = String(item.name || '').trim();
+  return IG_PRESETS.find((preset) => preset.type === item.type && preset.name === name) || null;
+}
+
+function igHintOf(item) {
+  const preset = igPresetOf(item);
+  if (preset) return preset.hint;
+  if (item.type === 'http') return 'HTTP 接口：URL 支持 {{input}}，Headers / Body 填 JSON';
+  return IG_HINT_GENERIC;
+}
+
+function renderIgTemplates() {
+  const box = $('igTemplates');
+  if (!box) return;
+  box.innerHTML = '';
+  IG_PRESETS.forEach((preset) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ig-tpl';
+    btn.title = preset.hint;
+    const name = document.createElement('div');
+    name.className = 'ig-tpl-name';
+    name.textContent = preset.name;
+    const tag = document.createElement('span');
+    tag.className = 'ig-tpl-tag';
+    tag.textContent = preset.type === 'mcp' ? 'MCP' : 'CLI';
+    name.appendChild(tag);
+    const use = document.createElement('div');
+    use.className = 'ig-tpl-use';
+    use.textContent = preset.use;
+    btn.append(name, use);
+    btn.onclick = () => addIntegrationFromTemplate(preset);
+    box.appendChild(btn);
+  });
+}
+
+function highlightIntegration(target) {
+  const items = state.integrations || [];
+  const index = items.indexOf(target);
+  const grid = $('igGrid');
+  const card = index >= 0 && grid ? grid.children[index] : null;
+  if (!card || !card.classList.contains('ig-card')) return;
+  card.classList.add('ig-hl');
+  card.scrollIntoView({ block: 'nearest' });
+  setTimeout(() => card.classList.remove('ig-hl'), 1600);
+}
+
+function addIntegrationFromTemplate(preset) {
+  if (!Array.isArray(state.integrations)) state.integrations = [];
+  const exists = state.integrations.find((item) => igPresetOf(item) === preset);
+  if (exists) {
+    toast('已添加过');
+    highlightIntegration(exists);
+    return;
+  }
+  const item = {
+    id: 'ig' + Date.now(),
+    name: preset.name,
+    type: preset.type,
+    method: 'POST',
+    url: '',
+    headers: '',
+    body: '',
+    command: '',
+    args: preset.type === 'cli' ? '{{input}}' : '',
+    cwd: '',
+  };
+  state.integrations.push(item);
+  renderIntegrations();
+  saveIntegrations();
+  highlightIntegration(item);
+}
+
+async function loadIntegrations() {
+  try {
+    state.integrations = await api.integrationsList();
+  } catch (err) {
+    state.integrations = [];
+  }
+  renderIntegrations();
+}
+
+function saveIntegrations() {
+  api.integrationsSave(state.integrations || []);
+}
+
+function igInput(card, label, value, placeholder, onChange) {
+  const row = document.createElement('div');
+  row.className = 'ig-row';
+  const tag = document.createElement('span');
+  tag.className = 'ig-label';
+  tag.textContent = label;
+  const input = document.createElement('input');
+  input.className = 'mini-input';
+  input.value = value || '';
+  input.placeholder = placeholder || '';
+  input.addEventListener('input', () => {
+    onChange(input.value);
+    saveIntegrations();
+  });
+  row.append(tag, input);
+  card.appendChild(row);
+  return input;
+}
+
+function igText(card, label, value, placeholder, onChange) {
+  const row = document.createElement('div');
+  row.className = 'ig-row';
+  const tag = document.createElement('span');
+  tag.className = 'ig-label';
+  tag.textContent = label;
+  const area = document.createElement('textarea');
+  area.style.flex = '1';
+  area.style.minWidth = '0';
+  area.value = value || '';
+  area.placeholder = placeholder || '';
+  area.addEventListener('input', () => {
+    onChange(area.value);
+    saveIntegrations();
+  });
+  row.appendChild(tag);
+  row.appendChild(area);
+  card.appendChild(row);
+  return area;
+}
+
+function igMethod(card, item) {
+  const row = document.createElement('div');
+  row.className = 'ig-row';
+  const tag = document.createElement('span');
+  tag.className = 'ig-label';
+  tag.textContent = '方法';
+  const select = document.createElement('select');
+  select.className = 'mini-input';
+  select.style.flex = '1';
+  ['GET', 'POST', 'PUT', 'DELETE'].forEach((method) => {
+    const option = document.createElement('option');
+    option.value = method;
+    option.textContent = method;
+    select.appendChild(option);
+  });
+  select.value = item.method || 'POST';
+  select.onchange = () => {
+    item.method = select.value;
+    saveIntegrations();
+  };
+  row.append(tag, select);
+  card.appendChild(row);
+}
+
+function renderIntegrations() {
+  const grid = $('igGrid');
+  grid.innerHTML = '';
+  const items = state.integrations || [];
+  if (!items.length) {
+    grid.innerHTML = '<div class="empty">还没有扩展，点右上新建：HTTP API / CLI / MCP</div>';
+    return;
+  }
+
+  items.forEach((item) => {
+    const card = document.createElement('div');
+    card.className = 'ig-card';
+
+    const head = document.createElement('div');
+    head.className = 'lc-head';
+    const tag = document.createElement('span');
+    tag.className = 'tag';
+    tag.textContent = IG_TYPE[item.type] || '?';
+    const name = document.createElement('input');
+    name.className = 'lc-name';
+    name.value = item.name || '';
+    name.placeholder = '名称';
+    name.addEventListener('input', () => {
+      item.name = name.value;
+      saveIntegrations();
+    });
+    const del = document.createElement('button');
+    del.className = 'lc-del';
+    del.textContent = '删除';
+    del.onclick = () => {
+      state.integrations = state.integrations.filter((it) => it !== item);
+      renderIntegrations();
+      saveIntegrations();
+    };
+    head.append(tag, name, del);
+    card.appendChild(head);
+
+    const hint = document.createElement('div');
+    hint.className = 'ig-hint';
+    hint.textContent = igHintOf(item);
+    card.appendChild(hint);
+
+    if (item.type === 'http') {
+      igMethod(card, item);
+      igInput(card, 'URL', item.url, 'https://api.example.com/run（支持 {{input}}）', (v) => (item.url = v));
+      igText(card, 'Headers', item.headers, '{"Authorization":"Bearer xxx"}', (v) => (item.headers = v));
+      igText(card, 'Body', item.body, '{"prompt":"{{input}}"}', (v) => (item.body = v));
+    } else {
+      igInput(card, '命令', item.command, 'python / node / npx / 可执行文件路径', (v) => (item.command = v));
+      igInput(card, '参数', item.args, '例如 -y "{{input}}"', (v) => (item.args = v));
+      if (item.type === 'cli') {
+        igInput(card, '目录', item.cwd, '工作目录（可选）', (v) => (item.cwd = v));
+      }
+    }
+
+    const input = document.createElement('textarea');
+    input.className = 'ig-input';
+    input.placeholder =
+      item.type === 'mcp'
+        ? '留空 = 列出工具；或 {"tool":"名称","arguments":{...}}'
+        : '运行输入：替换 {{input}}，CLI 无占位符时写入 stdin';
+    card.appendChild(input);
+
+    const ops = document.createElement('div');
+    ops.className = 'ig-ops';
+    const run = document.createElement('button');
+    run.className = 'btn primary';
+    run.textContent = '运行';
+    const stat = document.createElement('span');
+    stat.className = 'ig-stat';
+    run.onclick = async () => {
+      const out = $('igOut');
+      out.classList.add('show');
+      out.textContent = `▶ ${item.name || item.type}\n`;
+      stat.textContent = '运行中…';
+      run.disabled = true;
+      try {
+        const res = await api.integrationRun(item.id, input.value);
+        out.textContent += `\n[${res.ok ? '成功' : '失败'}]\n`;
+        out.scrollTop = out.scrollHeight;
+        stat.textContent = res.ok ? '成功' : '失败';
+      } catch (err) {
+        out.textContent += '\n出错：' + (err && err.message ? err.message : String(err));
+        stat.textContent = '出错';
+      } finally {
+        run.disabled = false;
+      }
+    };
+    ops.append(run, stat);
+    card.appendChild(ops);
+    grid.appendChild(card);
+  });
+}
+
+function addIntegration(type) {
+  state.integrations.push({
+    id: 'ig' + Date.now(),
+    name: type === 'http' ? '新接口' : type === 'cli' ? '新命令' : '新 MCP',
+    type,
+    method: 'POST',
+    url: '',
+    headers: '',
+    body: '',
+    command: '',
+    args: '',
+    cwd: '',
+  });
+  renderIntegrations();
+  saveIntegrations();
+}
+
+/* ── 音频与字幕 ── */
+const audioState = { voices: [], langs: [], ttsPath: '', ttsName: '', asrFile: '', asrRaw: '', asrPath: '', asrName: '' };
+const DEFAULT_TTS_VOICE = 'zh-CN-XiaoxiaoNeural';
+const TTS_LANG_ORDER = ['普通话', '东北话', '陕西话', '粤语', '台湾国语', '英语', '哈萨克语', '蒙古语', '朝鲜语'];
+const TTS_LANG_OTHER = '其他语言';
+
+function ttsLangLabel(voice) {
+  const label = (voice && voice.langLabel) || (voice && voice.locale) || '';
+  if (!label) return TTS_LANG_OTHER;
+  return TTS_LANG_ORDER.includes(label) ? label : TTS_LANG_OTHER;
+}
+
+function countVoiceLangs(voices) {
+  const map = new Map();
+  (voices || []).forEach((voice) => {
+    const label = ttsLangLabel(voice);
+    map.set(label, (map.get(label) || 0) + 1);
+  });
+  const list = [];
+  map.forEach((count, key) => {
+    list.push({
+      locale: key,
+      label: key,
+      count,
+    });
+  });
+  return list;
+}
+
+async function fetchTtsVoices(refresh) {
+  const fn = refresh ? api.ttsVoicesRefresh : api.ttsVoices;
+  if (typeof fn !== 'function') throw new Error(refresh ? '当前版本不支持刷新音色' : '当前版本不支持读取音色');
+  const data = await fn();
+  if (Array.isArray(data)) return { voices: data, langs: countVoiceLangs(data), source: 'builtin', updatedAt: '' };
+  return {
+    voices: Array.isArray(data && data.voices) ? data.voices : [],
+    langs: Array.isArray(data && data.langs) ? data.langs : [],
+    source: (data && data.source) || 'builtin',
+    updatedAt: (data && data.updatedAt) || '',
+  };
+}
+
+function renderTtsLangFilter() {
+  const select = $('ttsLang');
+  if (!select) return;
+  const previous = select.value || 'all';
+  select.innerHTML = '';
+  const all = document.createElement('option');
+  all.value = 'all';
+  all.textContent = '全部语言';
+  select.appendChild(all);
+  TTS_LANG_ORDER.forEach((label) => {
+    const exists = (audioState.voices || []).some((voice) => ttsLangLabel(voice) === label);
+    if (!exists) return;
+    const opt = document.createElement('option');
+    opt.value = label;
+    opt.textContent = label;
+    select.appendChild(opt);
+  });
+  if ((audioState.voices || []).some((voice) => ttsLangLabel(voice) === TTS_LANG_OTHER)) {
+    const other = document.createElement('option');
+    other.value = TTS_LANG_OTHER;
+    other.textContent = TTS_LANG_OTHER;
+    select.appendChild(other);
+  }
+  const cloud = document.createElement('option');
+  cloud.value = 'ug';
+  cloud.textContent = '维吾尔语（需云端）';
+  cloud.dataset.cloud = '1';
+  select.appendChild(cloud);
+  const kept = Array.from(select.options).some((opt) => opt.value === previous);
+  select.value = kept ? previous : 'all';
+}
+
+function renderTtsVoices() {
+  const select = $('ttsVoice');
+  if (!select) return;
+  const filter = $('ttsLang') ? $('ttsLang').value : 'all';
+  const previous = select.value;
+  select.innerHTML = '';
+  const groups = new Map();
+  (audioState.voices || []).forEach((voice) => {
+    const label = ttsLangLabel(voice);
+    if (filter && filter !== 'all' && label !== filter) return;
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(voice);
+  });
+  const ordered = [];
+  TTS_LANG_ORDER.forEach((label) => {
+    if (groups.has(label)) {
+      ordered.push([label, groups.get(label)]);
+      groups.delete(label);
+    }
+  });
+  groups.forEach((list, label) => ordered.push([label, list]));
+  ordered.forEach((pair) => {
+    const group = document.createElement('optgroup');
+    group.label = pair[0];
+    pair[1].forEach((voice) => {
+      const option = document.createElement('option');
+      option.value = voice.id;
+      option.textContent = voice.name;
+      group.appendChild(option);
+    });
+    select.appendChild(group);
+  });
+  const hasPrevious = Array.from(select.options).some((opt) => opt.value === previous);
+  const hasDefault = Array.from(select.options).some((opt) => opt.value === DEFAULT_TTS_VOICE);
+  if (hasPrevious) select.value = previous;
+  else if (hasDefault) select.value = DEFAULT_TTS_VOICE;
+}
+
+async function loadAudioPage() {
+  $('audioMeta').textContent = state.current
+    ? `${state.current.name} · 结果保存到项目`
+    : '未打开项目：结果暂存到全局目录';
+  if (!audioState.voices.length) {
+    try {
+      const data = await fetchTtsVoices(false);
+      audioState.voices = data.voices;
+      audioState.langs = data.langs;
+    } catch (err) {
+      audioState.voices = [];
+      audioState.langs = [];
+      $('ttsStatus').textContent = '音色读取失败：' + errText(err);
+    }
+  }
+  renderTtsLangFilter();
+  renderTtsVoices();
+  renderMusicSection();
+  ensureMusicPresets();
+}
+
+if ($('ttsLang')) {
+  $('ttsLang').onchange = () => {
+    if ($('ttsLang').value === 'ug') {
+      $('ttsLang').value = 'all';
+      renderTtsVoices();
+      $('ttsStatus').textContent = '本地 Edge 暂不提供维语，请用设置里的云端 TTS';
+      toast('本地 Edge 暂不提供维语，请用设置里的云端 TTS');
+      return;
+    }
+    renderTtsVoices();
+  };
+}
+if ($('ttsRefresh')) {
+  $('ttsRefresh').onclick = async () => {
+    $('ttsRefresh').disabled = true;
+    $('ttsStatus').textContent = '正在刷新音色目录…';
+    try {
+      const data = await fetchTtsVoices(true);
+      audioState.voices = data.voices;
+      audioState.langs = data.langs;
+      renderTtsLangFilter();
+      renderTtsVoices();
+      $('ttsStatus').textContent = `音色已刷新：${data.voices.length} 个（来源：${data.source === 'edge' ? '在线目录' : '内置兜底'}）`;
+    } catch (err) {
+      $('ttsStatus').textContent = '音色刷新失败：' + errText(err);
+    } finally {
+      $('ttsRefresh').disabled = false;
+    }
+  };
+}
+
+async function runTts() {
+  const text = $('ttsText').value.trim();
+  if (!text) return toast('先写台词或旁白');
+  $('ttsRun').disabled = true;
+  $('ttsStatus').textContent = '生成中…';
+  const res = await api.ttsSpeak({
+    projectId: state.current ? state.current.id : undefined,
+    text,
+    voice: $('ttsVoice').value,
+    rate: $('ttsRate').value,
+  });
+  $('ttsRun').disabled = false;
+  if (res.ok) {
+    audioState.ttsPath = res.raw;
+    audioState.ttsName = res.name;
+    const player = $('ttsPlayer');
+    player.src = res.path;
+    player.style.display = 'block';
+    player.play().catch(() => {});
+    $('ttsStatus').textContent = '已生成：' + res.name;
+    $('ttsUse').disabled = false;
+  } else {
+    $('ttsStatus').textContent = '失败：' + res.error;
+  }
+}
+
+async function pickAsrFile() {
+  const picked = await api.pickMedia('av');
+  if (!picked) return;
+  audioState.asrFile = picked.path;
+  $('asrFile').textContent = '已选择：' + picked.name;
+  $('asrRun').disabled = false;
+}
+
+async function runAsr() {
+  if (!audioState.asrFile) return toast('先选择视频或音频');
+  $('asrRun').disabled = true;
+  $('asrStatus').textContent = '识别中…首次会下载模型';
+  const res = await api.asrRun({
+    projectId: state.current ? state.current.id : undefined,
+    file: audioState.asrFile,
+    model: $('asrModel').value,
+    language: $('asrLang').value,
+  });
+  $('asrRun').disabled = false;
+  if (res.ok) {
+    audioState.asrRaw = res.raw;
+    audioState.asrName = res.name;
+    audioState.asrPath = res.path;
+    $('asrSrt').value = res.srt || '';
+    $('asrStatus').textContent = '识别完成：' + res.name;
+    $('asrSave').disabled = false;
+    $('asrUse').disabled = false;
+  } else {
+    $('asrStatus').textContent = '失败：' + res.error;
+  }
+}
+
+async function saveAsr() {
+  if (!state.current) return toast('先打开项目');
+  await api.writeText(state.current.id, 'subtitles.srt', $('asrSrt').value);
+  toast('已保存到项目 subtitles.srt');
+}
+
+/* ── 旧助手调用兼容：消息状态统一由 assistant.js 管理 ── */
+function agentAppend(role, text) {
+  return window.mcodexAssistant && window.mcodexAssistant.legacyAppend(role, text);
+}
+
+function agentLog(text) {
+  if (window.mcodexAssistant) window.mcodexAssistant.legacyLog(text);
+}
+
+function updateAgentCtx() {
+  if (window.mcodexAssistant) window.mcodexAssistant.updateContext();
+}
+
+async function agentSend() {
+  if (!window.mcodexAssistant) return toast('助手尚未就绪，请稍后重试');
+  return window.mcodexAssistant.send();
+}
+
+async function hermesRun(intent) {
+  if (!window.mcodexAssistant) return toast('助手尚未就绪，请稍后重试');
+  return window.mcodexAssistant.runHermes(intent);
+}
+
+/* ── 对话 ── */
+function chatClass(line) {
+  if (/^\s*⏺/.test(line)) return 'tool';
+  if (/^\s*↳/.test(line)) return 'res';
+  if (/^\s*⚙/.test(line)) return 'warn';
+  if (/^\s*[✓]/.test(line)) return 'ok';
+  if (/^\s*[✗✕]/.test(line)) return 'err';
+  if (/^\s*▌/.test(line)) return 'hd';
+  return '';
+}
+
+function appendChat(text) {
+  const box = $('edChat');
+  const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  for (const line of String(text).split('\n')) {
+    const div = document.createElement('div');
+    div.className = 'l ' + chatClass(line);
+    div.textContent = line.length ? line : ' ';
+    box.appendChild(div);
+  }
+  if (stick) box.scrollTop = box.scrollHeight;
+}
+
+async function sendTask() {
+  if (state.busy) return;
+  const task = $('edTask').value.trim();
+  if (!task) return;
+  if (!state.current) {
+    const created = await createProject();
+    if (!created) return;
+    await openProject(created.id);
+  }
+  state.busy = true;
+  $('edSend').disabled = true;
+  $('edTask').value = '';
+  hidePalette();
+  hideSuggestions();
+  appendChat('› ' + task);
+  state.runs++;
+
+  try {
+    const res = await api.run({
+      projectId: state.current ? state.current.id : undefined,
+      task,
+      single: false,
+      useVerify: false,
+    });
+    state.tools += res.toolCount || 0;
+    appendChat(res.ok ? `✓ 完成（${res.toolCount} 次工具调用）` : `✗ ${res.text}`);
+    await loadProjects();
+  } catch (err) {
+    appendChat('✗ ' + (err && err.message ? err.message : String(err)));
+  } finally {
+    state.busy = false;
+    $('edSend').disabled = false;
+    refreshUsage();
+  }
+}
+
+/* ── 设置中心 ── */
+const SETTINGS_TITLES = {
+  general: '通用', account: '账号管理', storage: '存储', network: '网络', models: '模型接入',
+  memory: '记忆', assets: '资产库', comfy: 'ComfyUI', advanced: '高级', presets: '预设与模板',
+  guide: '新手跟练', updates: '软件更新',
+};
+let settingsPageCurrent = 'general';
+const systemThemeMedia = window.matchMedia('(prefers-color-scheme: dark)');
+
+function applyAppPreferences() {
+  const info = state.info || {};
+  const theme = info.theme === 'system' || !info.theme
+    ? (systemThemeMedia.matches ? 'dark' : 'light')
+    : info.theme;
+  document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
+  document.body.classList.toggle('floating-layout', info.floatingLayout !== false);
+  if (info.aiSuggestions === false) hideSuggestions();
+}
+
+systemThemeMedia.addEventListener('change', () => {
+  if (!state.info || state.info.theme === 'system') applyAppPreferences();
+});
+
+function switchSettingsPage(page) {
+  if (!SETTINGS_TITLES[page]) page = 'general';
+  settingsPageCurrent = page;
+  document.querySelectorAll('[data-settings-target]').forEach((el) => {
+    el.classList.toggle('active', el.dataset.settingsTarget === page);
+  });
+  document.querySelectorAll('[data-settings-page]').forEach((el) => {
+    el.classList.toggle('active', el.dataset.settingsPage === page);
+  });
+  $('settingsTitle').textContent = SETTINGS_TITLES[page];
+  const content = document.querySelector('.settings-content');
+  if (content) content.scrollTop = 0;
+  if (page === 'storage' || page === 'assets' || page === 'account') refreshSettingsStats();
+  if (page === 'storage') refreshDataRoot();
+  if (page === 'memory') renderMemories();
+  if (page === 'updates') refreshUpdates();
+  if (page === 'comfy') refreshComfyStatus();
+  if (page === 'presets') renderPresetsPage();
+}
+
+function fillSettingsForm() {
+  const info = state.info || {};
+  $('sVer').textContent = info.version || '-';
+  $('sDir').textContent = info.dataDir || '-';
+  $('sAccountDir').textContent = info.dataDir || '-';
+  $('sPack').value = info.packDir || '';
+  $('sOllama').value = info.ollamaUrl || '';
+  $('sChatProvider').value = info.chatProvider || 'cloud';
+  $('sOllamaModel').value = info.ollamaModel || '';
+  $('sComfy').value = info.comfyUrl || '';
+  $('sComfyDir').value = info.comfyDir || '';
+  $('sLanguage').value = info.language || 'zh-CN';
+  $('sTheme').value = info.theme || 'system';
+  $('sFloating').checked = info.floatingLayout !== false;
+  $('sAiSuggestions').checked = info.aiSuggestions !== false;
+  $('sRemoveWatermark').checked = info.removeWatermark !== false;
+  $('sCloseBehavior').value = info.closeBehavior || 'ask';
+  $('sOpenAtLogin').checked = Boolean(info.openAtLogin);
+  $('sTrayEnabled').checked = info.trayEnabled !== false;
+  $('sAccountName').value = info.accountName || '本机创作者';
+  $('sNetworkMode').value = info.networkMode || 'system';
+  $('sProxyUrl').value = info.proxyUrl || '';
+  $('sMemoryEnabled').checked = info.memoryEnabled !== false;
+  $('sHardwareAcceleration').checked = info.hardwareAcceleration !== false;
+  $('sProxyRow').style.display = $('sNetworkMode').value === 'proxy' ? '' : 'none';
+  $('sTestMsg').textContent = '';
+  $('sGeneralMsg').textContent = '';
+  $('sNetworkMsg').textContent = '';
+  $('sStorageMsg').textContent = '';
+  $('sMemoryMsg').textContent = '';
+  $('sAdvancedMsg').textContent = '';
+  $('sCvPrefMsg').textContent = '';
+  fillCanvasPrefs();
+  renderMemories();
+}
+
+async function openSettings() {
+  try {
+    state.info = await api.info();
+  } catch (err) {
+    toast('读取设置失败：' + (err && err.message ? err.message : String(err)));
+    return;
+  }
+  applyAppPreferences();
+  fillSettingsForm();
+  $('modal').classList.add('show');
+  switchSettingsPage(settingsPageCurrent);
+  renderApiConfig();
+  initModelCards();
+  refreshSettingsStats();
+}
+
+function closeSettings() {
+  $('modal').classList.remove('show');
+}
+
+async function persistSettings(payload) {
+  const res = await api.saveSettings(payload);
+  if (!res || res.ok === false) throw new Error((res && res.error) || '保存失败');
+  state.info = await api.info();
+  applyAppPreferences();
+  $('userLabel').textContent = (state.info.accountName || '本机创作者') + (state.info.hasKey ? ' · 就绪' : ' · 缺 Key');
+  refreshUsage();
+  renderHome();
+  return state.info;
+}
+
+async function savePreference(key, control) {
+  const previous = state.info ? state.info[key] : undefined;
+  const value = control.type === 'checkbox' ? control.checked : control.value;
+  control.disabled = true;
+  try {
+    await persistSettings({ [key]: value });
+    $('sGeneralMsg').textContent = '✓ 已保存并立即应用';
+    if (key === 'aiSuggestions' && value) renderSuggestions();
+  } catch (err) {
+    if (control.type === 'checkbox') control.checked = Boolean(previous);
+    else control.value = previous || (key === 'theme' ? 'system' : '');
+    toast('设置保存失败：' + (err && err.message ? err.message : String(err)));
+  } finally {
+    control.disabled = false;
+  }
+}
+
+/* ── 画布偏好：与画布内「⚙ 画布设置」读写同一份 canvasPrefs ── */
+const CANVAS_PREF_DEFAULTS = {
+  snap: true,
+  showGrid: true,
+  showEdges: true,
+  autosaveMs: 1500,
+  nodeLimit: 30,
+  defaultGenMode: 'cloud',
+  exportDefaults: { ratio: '16:9', fps: 30, duration: 10, quality: 'high', format: 'mp4' },
+};
+
+function canvasPrefsOf(info) {
+  const raw = (info && info.canvasPrefs) || {};
+  return Object.assign({}, CANVAS_PREF_DEFAULTS, raw, {
+    exportDefaults: Object.assign({}, CANVAS_PREF_DEFAULTS.exportDefaults, raw.exportDefaults || {}),
+  });
+}
+
+function fillCanvasPrefs() {
+  const prefs = canvasPrefsOf(state.info);
+  $('sCvSnap').checked = prefs.snap !== false;
+  $('sCvGrid').checked = prefs.showGrid !== false;
+  $('sCvEdges').checked = prefs.showEdges !== false;
+  $('sCvAutosave').value = prefs.autosaveMs;
+  $('sCvNodeLimit').value = prefs.nodeLimit;
+  $('sCvGenMode').value = prefs.defaultGenMode === 'local' ? 'local' : 'cloud';
+}
+
+async function saveCanvasPrefsPatch(patch, control, revert) {
+  const before = state.info ? canvasPrefsOf(state.info) : canvasPrefsOf(null);
+  const next = Object.assign({}, before, patch || {});
+  next.exportDefaults = Object.assign({}, before.exportDefaults, (patch && patch.exportDefaults) || {});
+  if (control) control.disabled = true;
+  try {
+    const res = await api.saveSettings({ canvasPrefs: next });
+    if (!res || res.ok === false) throw new Error((res && res.error) || '保存失败');
+    state.info = await api.info();
+    fillCanvasPrefs();
+    $('sCvPrefMsg').textContent = '✓ 已保存并立即应用到画布';
+    if (window.mcodexCanvas && window.mcodexCanvas.applyPrefs) window.mcodexCanvas.applyPrefs();
+  } catch (err) {
+    if (state.info) state.info.canvasPrefs = before;
+    if (typeof revert === 'function') revert();
+    fillCanvasPrefs();
+    $('sCvPrefMsg').textContent = '✗ ' + (err && err.message ? err.message : String(err));
+    toast('画布偏好保存失败：' + (err && err.message ? err.message : String(err)));
+  } finally {
+    if (control) control.disabled = false;
+  }
+}
+
+async function refreshSettingsStats() {
+  try {
+    const [stats, storage, library] = await Promise.all([
+      api.settingsStats(),
+      api.settingsStorage(state.current ? state.current.id : undefined),
+      api.assetsList(),
+    ]);
+    $('sRoles').textContent = String(stats.packRoles || 0);
+    $('sKnowledge').textContent = (stats.knowledgeFiles || 0) + ' 个 md';
+    $('sProjects').textContent = String(storage.projects || 0);
+    $('sAssets').textContent = String(storage.assets || 0);
+    $('sSize').textContent = typeof storage.bytes === 'number' ? fmtSize(storage.bytes) : (storage.sizeMB || 0) + ' MB';
+    $('sProxyFiles').textContent = String(storage.proxyFiles || 0);
+    $('sProxySize').textContent = fmtSize(storage.proxyBytes || 0);
+    $('sAccountProjects').textContent = (storage.projects || 0) + ' 个项目';
+    $('sAssetAll').textContent = String((library.rows || []).length);
+    $('sAssetSize').textContent = fmtSize(library.total || 0);
+    $('sAssetCurrent').textContent = String(storage.currentAssets || 0);
+  } catch (err) {
+    $('sStorageMsg').textContent = '读取统计失败：' + (err && err.message ? err.message : String(err));
+  }
+}
+
+function renderMemories() {
+  const memories = (state.info && Array.isArray(state.info.memories)) ? state.info.memories : [];
+  $('sMemoryCount').textContent = memories.length + ' 条';
+  const list = $('sMemoryList');
+  list.innerHTML = '';
+  if (!memories.length) {
+    const empty = document.createElement('div');
+    empty.className = 'settings-desc';
+    empty.textContent = '还没有记忆。添加后，只有开启记忆时才会注入模型上下文。';
+    list.appendChild(empty);
+    return;
+  }
+  memories.slice().sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))).forEach((memory) => {
+    const row = document.createElement('div');
+    row.className = 'memory-item';
+    const text = document.createElement('div');
+    text.className = 'memory-text';
+    text.textContent = memory.text;
+    const date = document.createElement('span');
+    date.className = 'memory-date';
+    date.textContent = memory.updatedAt ? new Date(memory.updatedAt).toLocaleDateString('zh-CN') : '';
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.title = '删除这条记忆';
+    del.textContent = '×';
+    del.onclick = async () => {
+      const res = await api.memoryDelete(memory.id);
+      if (!res || !res.ok) return toast((res && res.error) || '删除失败');
+      state.info.memories = res.memories || [];
+      renderMemories();
+      toast('记忆已删除');
+    };
+    row.append(text, date, del);
+    list.appendChild(row);
+  });
+}
+
+async function refreshUpdates() {
+  $('sUpdateStatus').textContent = '正在扫描本地安装包…';
+  try {
+    const res = await api.settingsUpdates();
+    $('sVer').textContent = res.currentVersion || (state.info && state.info.version) || '-';
+    $('sBuildType').textContent = res.buildType || '便携版';
+    $('sUpdateStatus').textContent = res.message || (res.hasUpdate ? `发现 ${res.latestVersion}` : '暂无更新的本地安装包');
+    $('sUpdatePath').textContent = res.latestPath || res.releaseDir || '-';
+  } catch (err) {
+    $('sUpdateStatus').textContent = '检查失败：' + (err && err.message ? err.message : String(err));
+  }
+}
+
+async function refreshComfyStatus() {
+  $('sComfyState').textContent = '正在检测 ComfyUI…';
+  const res = await api.comfyStatus();
+  $('sComfyState').textContent = res.running
+    ? '✓ ComfyUI 运行中' + (res.started ? '（由 mCodex 启动）' : '')
+    : '○ ComfyUI 未就绪' + (res.error ? ' · ' + res.error : '');
+}
+
+function coreSettingsPayload() {
+  return {
+    packDir: $('sPack').value.trim(),
+    ollamaUrl: $('sOllama').value.trim(),
+    ollamaModel: $('sOllamaModel').value.trim(), chatProvider: $('sChatProvider').value,
+    comfyUrl: $('sComfy').value.trim(), comfyDir: $('sComfyDir').value.trim(),
+  };
+}
+
+async function saveCoreSettings(extra) {
+  const payload = { ...coreSettingsPayload(), ...(extra || {}) };
+  await persistSettings(payload);
+  state.roles = await api.roles();
+  renderRoles();
+  renderModelsSummary();
+  toast('设置已保存');
+}
+
+function refreshUsage() {
+  const info = state.info || {};
+  $('uModel').textContent = info.model || '-';
+  $('uBase').textContent = info.baseUrl || '-';
+  $('uRuns').textContent = String(state.runs);
+  $('uTools').textContent = String(state.tools);
+  $('uDir').textContent = info.projectRoot || '-';
+}
+
+/* ── 事件绑定 ── */
+async function startFromHome() {
+  const prompt = $('homePrompt').value.trim();
+  if (!prompt) return toast('先写一句想拍的剧');
+  if (!state.current) {
+    const created = await createProject();
+    if (!created) return;
+    await openProject(created.id);
+  } else {
+    go('editor');
+  }
+  $('edTask').value = prompt;
+  $('edTask').focus();
+  toast('已带入编辑器，Ctrl+Enter 发送');
+}
+
+$('homeSend').onclick = startFromHome;
+$('homePrompt').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    startFromHome();
+  }
+});
+$('homeAttach').onclick = async () => {
+  let created = state.current;
+  if (!created) {
+    created = await createProject();
+    if (!created) return;
+    await openProject(created.id);
+  }
+  const res = await api.importAssets(created.id);
+  toast(`导入 ${res.added} 个素材`);
+};
+$('homeCanvas').onclick = async () => {
+  if (!state.current) {
+    const created = await createProject();
+    if (!created) return;
+    await openProject(created.id);
+  }
+  go('canvas');
+  setTimeout(() => window.mcodexCanvas && window.mcodexCanvas.enter(), 40);
+};
+$('homeAll').onclick = () => go('projects');
+
+/* ── 项目库：搜索 / 右键菜单 ── */
+$('projSearch').addEventListener('input', (e) => {
+  projQuery = e.target.value.trim();
+  renderProjects();
+});
+
+$('projMenu').addEventListener('click', async (e) => {
+  const act = e.target.dataset ? e.target.dataset.act : null;
+  if (!act || !projMenuId) return;
+  const id = projMenuId;
+  closeProjMenu();
+
+  if (act === 'open') {
+    await openProject(id);
+  } else if (act === 'rename') {
+    const name = await askText('重命名项目', '新的项目名称');
+    if (name === null || !name.trim()) return;
+    await api.updateProject(id, { name: name.trim() });
+    await loadProjects();
+  } else if (act === 'dup') {
+    await api.duplicateProject(id);
+    await loadProjects();
+    toast('已复制项目');
+  } else if (act === 'folder') {
+    const data = await api.getProject(id);
+    if (data.dir) api.open('path', data.dir);
+  } else if (act === 'del') {
+    const meta = state.projects.find((p) => p.id === id);
+    if (!window.confirm(`删除项目「${meta ? meta.name : id}」？本地文件夹会一并删除，不可恢复。`)) return;
+    await api.deleteProject(id);
+    if (state.current && state.current.id === id) state.current = null;
+    await loadProjects();
+    toast('项目已删除');
+  }
+});
+
+document.addEventListener('mousedown', (e) => {
+  if (!e.target.closest('#projMenu')) closeProjMenu();
+});
+
+/* ── 编辑器：/ 调角色，@ 引素材 ── */
+function hidePalette() {
+  $('edPalette').classList.remove('show');
+  $('edPalette').innerHTML = '';
+}
+
+function insertAtCursor(text) {
+  const el = $('edTask');
+  const caret = el.selectionStart || 0;
+  const before = el.value.slice(0, caret);
+  const token = before.match(/[/@][^\s/@]*$/);
+  const start = token ? caret - token[0].length : caret;
+  el.value = el.value.slice(0, start) + text + el.value.slice(caret);
+  const pos = start + text.length;
+  el.setSelectionRange(pos, pos);
+  el.focus();
+}
+
+function showPalette(kind, query) {
+  const box = $('edPalette');
+  const source = kind === 'role'
+    ? (state.roles || []).map((r) => ({ k: r.name || r.id, d: r.profession || (r.lead ? '主理人' : '') }))
+    : (state.assets || []).map((a) => ({ k: a.name, d: Math.round(a.size / 1024) + ' KB' }));
+  const items = source
+    .filter((x) => !query || x.k.toLowerCase().includes(query.toLowerCase()))
+    .slice(0, 18);
+
+  if (!items.length) {
+    hidePalette();
+    return;
+  }
+
+  box.innerHTML = '';
+  items.forEach((item) => {
+    const b = document.createElement('button');
+    b.className = 'item';
+    b.innerHTML = '<span class="k"></span><span class="d"></span>';
+    b.querySelector('.k').textContent = item.k;
+    b.querySelector('.d').textContent = item.d;
+    b.onclick = () => {
+      insertAtCursor(kind === 'role' ? `（以${item.k}身份）` : `@${item.k} `);
+      hidePalette();
+    };
+    box.appendChild(b);
+  });
+  box.classList.add('show');
+}
+
+let suggestionItems = [];
+let suggestionIndex = 0;
+
+function hideSuggestions() {
+  const box = $('edSuggestions');
+  if (!box) return;
+  box.classList.remove('show');
+  box.querySelectorAll('button').forEach((el) => el.remove());
+  suggestionItems = [];
+}
+
+function renderSuggestions() {
+  const box = $('edSuggestions');
+  if (!box || !state.info || state.info.aiSuggestions === false || $('modal').classList.contains('show') || $('edPalette').classList.contains('show')) {
+    return hideSuggestions();
+  }
+  const input = $('edTask');
+  const query = input.value.trim().toLowerCase();
+  const prefix = state.current ? `针对项目「${state.current.name}」，` : '';
+  suggestionItems = HOME_TPL.map((item) => ({ ...item, task: prefix + item.task }))
+    .filter((item) => !query || `${item.t} ${item.d} ${item.task}`.toLowerCase().includes(query))
+    .slice(0, 4);
+  suggestionIndex = Math.min(suggestionIndex, Math.max(0, suggestionItems.length - 1));
+  box.querySelectorAll('button').forEach((el) => el.remove());
+  if (!suggestionItems.length) {
+    box.classList.remove('show');
+    return;
+  }
+  suggestionItems.forEach((item, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = index === suggestionIndex ? 'active' : '';
+    button.textContent = item.t + ' · ' + item.d;
+    button.onmousedown = (e) => e.preventDefault();
+    button.onclick = () => chooseSuggestion(index);
+    box.appendChild(button);
+  });
+  box.classList.add('show');
+}
+
+function chooseSuggestion(index) {
+  const item = suggestionItems[index];
+  if (!item) return;
+  $('edTask').value = item.task;
+  hideSuggestions();
+  $('edTask').focus();
+  const end = $('edTask').value.length;
+  $('edTask').setSelectionRange(end, end);
+}
+
+$('edTask').addEventListener('input', (e) => {
+  const el = e.target;
+  const before = el.value.slice(0, el.selectionStart || 0);
+  const hit = before.match(/([/@])([^\s/@]{0,20})$/);
+  if (!hit) {
+    hidePalette();
+    renderSuggestions();
+    return;
+  }
+  hideSuggestions();
+  showPalette(hit[1] === '/' ? 'role' : 'asset', hit[2]);
+});
+$('edTask').addEventListener('focus', renderSuggestions);
+$('edTask').addEventListener('blur', () => setTimeout(hideSuggestions, 100));
+
+$('edTask').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    e.stopPropagation();
+    hidePalette();
+    hideSuggestions();
+  }
+  if (e.key === 'Tab' && $('edSuggestions').classList.contains('show')) {
+    e.preventDefault();
+    e.stopPropagation();
+    chooseSuggestion(suggestionIndex);
+  }
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && $('edSuggestions').classList.contains('show')) {
+    e.preventDefault();
+    suggestionIndex = (suggestionIndex + (e.key === 'ArrowDown' ? 1 : -1) + suggestionItems.length) % suggestionItems.length;
+    $('edSuggestions').querySelectorAll('button').forEach((el, index) => el.classList.toggle('active', index === suggestionIndex));
+  }
+});
+$('btnNewTop').onclick = async () => {
+  const created = await createProject();
+  if (created) await openProject(created.id);
+};
+$('projNew').onclick = async () => {
+  const created = await createProject();
+  if (created) await openProject(created.id);
+};
+$('projOpenDir').onclick = () => api.open('data');
+$('assetOpenDir').onclick = () => api.open('data');
+$('assetSort').addEventListener('change', (e) => {
+  assetState.sort = e.target.value;
+  drawAssets();
+});
+$('assetDupes').onclick = runDupes;
+$('skillNew').onclick = () => openSkillEditor(null);
+$('skillImport').onclick = async () => {
+  const list = await api.skillsLibImport();
+  if (list && list.length) {
+    toast(`已导入 ${list.length} 个技能`);
+    renderSkillLib();
+  }
+};
+$('skillOpenDir').onclick = () => api.skillsLibOpen();
+$('skSave').onclick = saveSkill;
+$('skDelete').onclick = deleteSkill;
+$('skClose').onclick = () => {
+  $('skillEditor').style.display = 'none';
+  skillEditing = null;
+};
+$('appRun').onclick = runAppAction;
+$('appUndo').onclick = undoAppAction;
+api.onAppLog((line) => {
+  const log = $('appLog');
+  log.classList.add('show');
+  log.textContent += line.endsWith('\n') ? line : line + '\n';
+  log.scrollTop = log.scrollHeight;
+});
+
+/* ── 剧本 / 分镜 / 角色库事件 ── */
+$('scriptImport').onclick = async () => {
+  if (!state.current) return toast('先打开项目');
+  const res = await api.importScript(state.current.id);
+  if (res) {
+    $('scriptText').value = res.text;
+    $('scriptMeta').textContent = `${state.current.name} · ${res.text.length} 字 · ${res.name}`;
+    toast('剧本已导入');
+  }
+};
+$('scriptSave').onclick = () => saveScript(false);
+$('scriptBreak').onclick = breakScript;
+$('boardAdd').onclick = addShot;
+$('boardSave').onclick = () => saveBoard(false);
+$('boardGenAll').onclick = genAllShots;
+$('boardExport').onclick = exportPrompts;
+$('libAddChar').onclick = () => addLibraryItem('character');
+$('libAddScene').onclick = () => addLibraryItem('scene');
+$('libAddProp').onclick = () => addLibraryItem('prop');
+$('igAddHttp').onclick = () => addIntegration('http');
+$('igAddCli').onclick = () => addIntegration('cli');
+$('igAddMcp').onclick = () => addIntegration('mcp');
+api.onIntegrationLog((text) => {
+  const out = $('igOut');
+  if (!out.classList.contains('show')) return;
+  out.textContent += text;
+  out.scrollTop = out.scrollHeight;
+});
+
+/* ── 音频事件 ── */
+$('ttsRun').onclick = runTts;
+$('ttsUse').onclick = () => {
+  if (!audioState.ttsPath) return;
+  if (window.mcodexCanvas && window.mcodexCanvas.setVoiceFile) {
+    window.mcodexCanvas.setVoiceFile(audioState.ttsPath, audioState.ttsName);
+    toast('已填入成片 A1 配音轨');
+  } else {
+    toast('先打开画布页');
+  }
+};
+$('asrPick').onclick = pickAsrFile;
+$('asrRun').onclick = runAsr;
+$('asrSave').onclick = saveAsr;
+$('asrUse').onclick = () => {
+  if (!audioState.asrRaw) return;
+  if (window.mcodexCanvas && window.mcodexCanvas.setSubtitleFile) {
+    window.mcodexCanvas.setSubtitleFile(audioState.asrRaw, audioState.asrName);
+    toast('已填入成片字幕轨');
+  } else {
+    toast('先打开画布页');
+  }
+};
+api.onAudioLog((text) => {
+  const box = $('audioLog');
+  box.classList.add('show');
+  box.textContent += text;
+  box.scrollTop = box.scrollHeight;
+});
+
+/* ── 常驻侧栏助手：保留旧函数名并委托新模块 ── */
+function toggleAgent(open) {
+  if (!window.mcodexAssistant) return false;
+  return window.mcodexAssistant.toggle(open);
+}
+$('agentToggle').onclick = () => toggleAgent();
+api.onSkillLog((text) => {
+  const out = $('skillOut');
+  if (!out.classList.contains('show')) return;
+  out.textContent += text;
+  out.scrollTop = out.scrollHeight;
+});
+api.onAgentLog((text) => agentLog(text));
+api.onAgentAsk((payload) => {
+  if (window.mcodexAssistant) window.mcodexAssistant.showLegacyAsk(payload);
+});
+$('btnOpenData').onclick = () => api.open('data');
+$('academyOpen').onclick = () => api.open('pack');
+$('edImport').onclick = async () => {
+  if (!state.current) return toast('先打开一个项目');
+  const res = await api.importAssets(state.current.id);
+  toast(`导入 ${res.added} 个文件`);
+  await openProject(state.current.id);
+};
+$('edSend').onclick = sendTask;
+$('edTask').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    sendTask();
+  }
+});
+$('sSave').onclick = async () => {
+  try { await saveCoreSettings(); } catch (err) { $('sTestMsg').textContent = '✗ ' + (err.message || String(err)); }
+};
+document.querySelectorAll('[data-settings-target]').forEach((el) => {
+  el.onclick = () => switchSettingsPage(el.dataset.settingsTarget);
+});
+$('sClose').onclick = closeSettings;
+[
+  ['sLanguage', 'language'], ['sTheme', 'theme'], ['sFloating', 'floatingLayout'],
+  ['sAiSuggestions', 'aiSuggestions'], ['sRemoveWatermark', 'removeWatermark'],
+  ['sCloseBehavior', 'closeBehavior'], ['sOpenAtLogin', 'openAtLogin'], ['sTrayEnabled', 'trayEnabled'],
+].forEach(([id, key]) => {
+  $(id).addEventListener('change', () => savePreference(key, $(id)));
+});
+[['sCvSnap', 'snap'], ['sCvGrid', 'showGrid'], ['sCvEdges', 'showEdges']].forEach(([id, key]) => {
+  $(id).addEventListener('change', () => {
+    const control = $(id);
+    saveCanvasPrefsPatch({ [key]: control.checked }, control, () => {
+      control.checked = canvasPrefsOf(state.info)[key] !== false;
+    });
+  });
+});
+$('sCvAutosave').addEventListener('change', () => {
+  const control = $('sCvAutosave');
+  const value = Math.min(10000, Math.max(500, Math.round(Number(control.value) || 1500)));
+  control.value = value;
+  saveCanvasPrefsPatch({ autosaveMs: value }, control, () => {
+    control.value = canvasPrefsOf(state.info).autosaveMs;
+  });
+});
+$('sCvNodeLimit').addEventListener('change', () => {
+  const control = $('sCvNodeLimit');
+  const value = Math.min(60, Math.max(10, Math.round(Number(control.value) || 30)));
+  control.value = value;
+  saveCanvasPrefsPatch({ nodeLimit: value }, control, () => {
+    control.value = canvasPrefsOf(state.info).nodeLimit;
+  });
+});
+$('sCvGenMode').addEventListener('change', () => {
+  const control = $('sCvGenMode');
+  saveCanvasPrefsPatch({ defaultGenMode: control.value }, control, () => {
+    control.value = canvasPrefsOf(state.info).defaultGenMode;
+  });
+});
+$('sNetworkMode').addEventListener('change', () => {
+  $('sProxyRow').style.display = $('sNetworkMode').value === 'proxy' ? '' : 'none';
+});
+async function saveNetworkSettings() {
+  await persistSettings({ networkMode: $('sNetworkMode').value, proxyUrl: $('sProxyUrl').value.trim() });
+  $('sNetworkMsg').textContent = '✓ 网络设置已保存并应用';
+}
+$('sNetworkSave').onclick = async () => {
+  $('sNetworkMsg').textContent = '正在保存…';
+  try { await saveNetworkSettings(); } catch (err) { $('sNetworkMsg').textContent = '✗ ' + (err.message || String(err)); }
+};
+$('sNetworkTest').onclick = async () => {
+  $('sNetworkMsg').textContent = '正在保存并测试真实接口…';
+  try {
+    await saveNetworkSettings();
+    const res = await api.settingsTest(state.info.hasKey ? 'chat' : 'image');
+    $('sNetworkMsg').textContent = (res.ok ? '✓ ' : '✗ ') + res.msg;
+  } catch (err) {
+    $('sNetworkMsg').textContent = '✗ ' + (err.message || String(err));
+  }
+};
+$('sAccountSave').onclick = async () => {
+  try {
+    await persistSettings({ accountName: $('sAccountName').value.trim() || '本机创作者' });
+    $('sAccountName').value = state.info.accountName;
+    $('sAccountMsg').textContent = '✓ 本机资料已保存';
+    toast('本机资料已保存');
+  } catch (err) { $('sAccountMsg').textContent = '✗ ' + (err.message || String(err)); }
+};
+$('sAccountOpen').onclick = () => api.open('data');
+$('sClearProxies').onclick = async () => {
+  if (!window.confirm('确定清理所有项目的代理预览缓存吗？只会删除 proxies 目录中的文件，素材、导出、剧本和画布均会保留。')) return;
+  $('sClearProxies').disabled = true;
+  $('sStorageMsg').textContent = '正在清理…';
+  try {
+    const res = await api.clearProxies();
+    if (!res || !res.ok) throw new Error((res && res.error) || '清理失败');
+    $('sStorageMsg').textContent = `✓ 已删除 ${res.removed || 0} 个缓存文件，释放 ${fmtSize(res.releasedBytes || 0)}`;
+    await refreshSettingsStats();
+  } catch (err) { $('sStorageMsg').textContent = '✗ ' + (err.message || String(err)); }
+  finally { $('sClearProxies').disabled = false; }
+};
+$('sAssetOpenManager').onclick = () => { closeSettings(); go('assets'); };
+$('sAssetRunDupes').onclick = () => { closeSettings(); go('assets'); runDupes(); };
+$('sAssetOpenDir').onclick = () => api.open('data');
+$('sMemoryEnabled').addEventListener('change', async () => {
+  const control = $('sMemoryEnabled');
+  const previous = state.info.memoryEnabled;
+  control.disabled = true;
+  try {
+    await persistSettings({ memoryEnabled: control.checked });
+    $('sMemoryMsg').textContent = control.checked ? '✓ 记忆已启用，将注入后续请求' : '✓ 记忆已停用，不再注入请求';
+  } catch (err) {
+    control.checked = Boolean(previous);
+    $('sMemoryMsg').textContent = '✗ ' + (err.message || String(err));
+  } finally { control.disabled = false; }
+});
+$('sMemoryAdd').onclick = async () => {
+  const text = $('sMemoryInput').value.trim();
+  if (!text) return toast('先填写一条记忆');
+  $('sMemoryAdd').disabled = true;
+  try {
+    const res = await api.memoryAdd(text);
+    if (!res || !res.ok) throw new Error((res && res.error) || '添加失败');
+    state.info.memories = res.memories || [];
+    $('sMemoryInput').value = '';
+    $('sMemoryMsg').textContent = '✓ 记忆已保存到本机';
+    renderMemories();
+  } catch (err) { $('sMemoryMsg').textContent = '✗ ' + (err.message || String(err)); }
+  finally { $('sMemoryAdd').disabled = false; }
+};
+$('sMemoryClear').onclick = async () => {
+  if (!state.info.memories || !state.info.memories.length) return toast('当前没有记忆');
+  if (!window.confirm('确定清空全部本机记忆吗？此操作不可恢复。')) return;
+  const res = await api.memoryClear();
+  if (!res || !res.ok) return toast((res && res.error) || '清空失败');
+  state.info.memories = [];
+  renderMemories();
+  $('sMemoryMsg').textContent = '✓ 已清空全部记忆';
+};
+$('sAdvancedSave').onclick = async () => {
+  try {
+    await saveCoreSettings({ hardwareAcceleration: $('sHardwareAcceleration').checked });
+    $('sAdvancedMsg').textContent = '✓ 已保存；硬件加速变更将在重启应用后生效';
+  } catch (err) { $('sAdvancedMsg').textContent = '✗ ' + (err.message || String(err)); }
+};
+$('sComfySave').onclick = async () => {
+  try { await saveCoreSettings(); $('sComfyState').textContent = '✓ ComfyUI 配置已保存'; }
+  catch (err) { $('sComfyState').textContent = '✗ ' + (err.message || String(err)); }
+};
+$('sCheckUpdates').onclick = refreshUpdates;
+$('sOpenRelease').onclick = () => api.open('release');
+document.querySelectorAll('[data-guide]').forEach((el) => {
+  el.onclick = async () => {
+    const action = el.dataset.guide;
+    closeSettings();
+    let project = state.current;
+    if (!project) {
+      project = await createProject();
+      if (!project) return;
+      await openProject(project.id);
+    } else if (action === 'create') {
+      project = await createProject();
+      if (!project) return;
+      await openProject(project.id);
+    }
+    if (action === 'canvas') {
+      go('canvas');
+      setTimeout(() => window.mcodexCanvas && window.mcodexCanvas.enter(), 40);
+    } else if (action === 'timeline' || action === 'export') {
+      go('timeline');
+      if (action === 'export') setTimeout(() => $('tlExport').click(), 80);
+    }
+  };
+});
+$('modal').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeSettings();
+  }
+  if (e.target.closest('.settings-content')) e.stopPropagation();
+});
+$('sOpenCfg').onclick = () => api.open('config');
+$('sOpenData').onclick = () => api.open('data');
+$('sOpenPack').onclick = () => api.open('pack');
+
+/* ── 专家包目录：选择 / 合规校验 / 空目录复制迁移 ── */
+$('sPackPick').onclick = async () => {
+  const msg = $('sAdvancedMsg');
+  try {
+    const dir = await api.files.pick($('sPack').value.trim());
+    if (!dir) return;
+    let res = await api.packApply(dir, false);
+    if (res && !res.ok && res.code === 'empty') {
+      const roles = (state.info && state.info.packRoles) || 0;
+      const knowledge = $('sKnowledge') ? $('sKnowledge').textContent : '';
+      const confirmed = window.confirm(
+        `该目录为空。\n\n是否把当前专家包（${roles} 个角色 / 知识库 ${knowledge}）复制到：\n${dir}\n\n复制完成后自动切换，原目录保留。`,
+      );
+      if (!confirmed) return;
+      if (msg) msg.textContent = '正在复制专家包…';
+      res = await api.packApply(dir, true);
+    }
+    if (!res || !res.ok) {
+      if (msg) msg.textContent = '✗ ' + ((res && res.error) || '切换失败');
+      return;
+    }
+    $('sPack').value = res.dir;
+    state.info = await api.info();
+    state.roles = await api.roles();
+    renderRoles();
+    renderModelsSummary();
+    await refreshSettingsStats();
+    if (msg) {
+      msg.textContent = `✓ 已切换到 ${res.dir}（${res.roles} 个角色 / ${res.knowledge} 个知识库` +
+        (res.copied ? `，已复制 ${res.files} 个文件` : '') + '）';
+    }
+    toast('专家包目录已更新');
+  } catch (err) {
+    if (msg) msg.textContent = '✗ ' + (err && err.message ? err.message : String(err));
+  }
+};
+
+/* ── 数据目录：扫描盘符 / 切换 / 迁移 / 恢复默认 ── */
+let dataRootInfo = null;
+
+async function refreshDataRoot() {
+  try {
+    const [info, scan] = await Promise.all([api.dataRoot.info(), api.dataRoot.drives()]);
+    dataRootInfo = info;
+    const dirLine = $('sDataDir');
+    if (dirLine) {
+      dirLine.textContent = info.pending
+        ? `${info.root}  →  ${info.pending}（重启后生效）`
+        : `${info.root}（${fmtSize(info.freeBytes || 0)} 可用 / 共 ${fmtSize(info.totalBytes || 0)}）`;
+    }
+    const restart = $('sDataRestart');
+    if (restart) restart.hidden = !info.pending;
+    renderDataDrives(scan);
+  } catch (err) {
+    const msg = $('sDataMsg');
+    if (msg) msg.textContent = '读取数据目录信息失败：' + (err && err.message ? err.message : String(err));
+  }
+}
+
+function renderDataDrives(scan) {
+  const list = $('sDataDrives');
+  if (!list) return;
+  const rows = (scan && scan.drives) || [];
+  const recommended = scan && scan.recommended;
+  const suggestion = $('sDataSuggestion');
+  if (suggestion) suggestion.textContent = (scan && scan.suggestion) || '未检测到可用磁盘';
+  list.textContent = '';
+  const currentRoot = dataRootInfo ? String(dataRootInfo.root).slice(0, 3).toLowerCase() : '';
+  for (const drive of rows) {
+    const row = document.createElement('div');
+    row.className = 'settings-drive';
+    if (recommended && drive.root === recommended.root) row.classList.add('is-recommended');
+    if (drive.root.toLowerCase() === currentRoot) row.classList.add('current');
+    const root = document.createElement('span');
+    root.className = 'drive-root';
+    root.textContent = drive.root;
+    const space = document.createElement('span');
+    space.className = 'drive-space';
+    space.textContent = `${fmtSize(drive.freeBytes)} 可用 / 共 ${fmtSize(drive.totalBytes)}`;
+    const use = document.createElement('button');
+    use.className = 'btn';
+    use.textContent = '使用';
+    use.dataset.target = drive.target;
+    row.append(root, space, use);
+    list.appendChild(row);
+  }
+  if (!rows.length) {
+    const empty = document.createElement('div');
+    empty.className = 'settings-drive';
+    empty.textContent = '未检测到可用磁盘';
+    list.appendChild(empty);
+  }
+}
+
+async function applyDataRoot(dir) {
+  const input = String(dir || '').trim();
+  if (!input) return;
+  const migrate = $('sDataMigrate') ? $('sDataMigrate').checked : true;
+  const msg = $('sDataMsg');
+  if (msg) msg.textContent = migrate ? '正在复制数据到新目录…' : '正在切换数据目录…';
+  const progress = $('sDataProgress');
+  if (progress) progress.textContent = '';
+  const off = api.dataRoot.onProgress((p) => {
+    if (!progress || !p) return;
+    progress.textContent = `已复制 ${fmtSize(p.copiedBytes || 0)} / ${fmtSize(p.totalBytes || 0)} · ${p.files || 0} 个文件`;
+  });
+  try {
+    const res = await api.dataRoot.apply(input, migrate);
+    if (!res || res.ok === false) {
+      if (msg) msg.textContent = '✗ ' + ((res && res.error) || '切换失败');
+      return;
+    }
+    if (msg) {
+      msg.textContent = `✓ 已切换到 ${res.root}，重启后生效` +
+        (res.files ? `（复制 ${res.files} 个文件 / ${fmtSize(res.bytes || 0)}，改写 ${res.rewritten || 0} 处引用）` : '');
+    }
+    toast('数据目录已切换，重启后生效');
+    await refreshDataRoot();
+  } catch (err) {
+    if (msg) msg.textContent = '✗ ' + (err && err.message ? err.message : String(err));
+  } finally {
+    if (typeof off === 'function') off();
+  }
+}
+
+async function resetDataRoot() {
+  const migrate = $('sDataMigrate') ? $('sDataMigrate').checked : true;
+  const msg = $('sDataMsg');
+  if (msg) msg.textContent = '正在恢复默认目录…';
+  const progress = $('sDataProgress');
+  if (progress) progress.textContent = '';
+  const off = api.dataRoot.onProgress((p) => {
+    if (!progress || !p) return;
+    progress.textContent = `已复制 ${fmtSize(p.copiedBytes || 0)} / ${fmtSize(p.totalBytes || 0)} · ${p.files || 0} 个文件`;
+  });
+  try {
+    const res = await api.dataRoot.reset(migrate);
+    if (!res || res.ok === false) {
+      if (msg) msg.textContent = '✗ 恢复默认失败';
+      return;
+    }
+    if (msg) {
+      msg.textContent = res.reused
+        ? `✓ 已指回默认目录 ${res.root}（原数据仍在），重启后生效`
+        : `✓ 已恢复到默认目录 ${res.root}，重启后生效`;
+    }
+    toast('已恢复默认数据目录，重启后生效');
+    await refreshDataRoot();
+  } catch (err) {
+    if (msg) msg.textContent = '✗ ' + (err && err.message ? err.message : String(err));
+  } finally {
+    if (typeof off === 'function') off();
+  }
+}
+
+if ($('sDataChange')) {
+  $('sDataChange').onclick = async () => {
+    try {
+      const picked = await api.dataRoot.pick();
+      if (!picked || picked.canceled || !picked.dir) return;
+      await applyDataRoot(picked.dir);
+    } catch (err) {
+      const msg = $('sDataMsg');
+      if (msg) msg.textContent = '✗ ' + (err && err.message ? err.message : String(err));
+    }
+  };
+}
+if ($('sDataDefault')) $('sDataDefault').onclick = () => resetDataRoot();
+if ($('sDataScan')) $('sDataScan').onclick = () => refreshDataRoot();
+if ($('sDataRestart')) $('sDataRestart').onclick = () => api.dataRoot.restart();
+if ($('sDataDrives')) {
+  $('sDataDrives').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-target]');
+    if (button) applyDataRoot(button.dataset.target);
+  });
+}
+
+/* ── 自定义接口配置 ── */
+let apiConfigSlots = [];
+let apiConfigMap = {};
+let apiSlotCurrent = 'image';
+
+async function renderApiConfig() {
+  try {
+    const data = await api.apiConfigList();
+    apiConfigSlots = data.slots || [];
+    apiConfigMap = data.configs || {};
+  } catch (err) {
+    return;
+  }
+  const sel = $('sApiSlot');
+  if (sel && !sel.options.length) {
+    apiConfigSlots.forEach((item) => {
+      const opt = document.createElement('option');
+      opt.value = item.slot;
+      opt.textContent = item.title;
+      sel.appendChild(opt);
+    });
+    sel.value = 'image';
+    sel.onchange = () => {
+      apiSlotCurrent = sel.value;
+      fillApiForm();
+    };
+  }
+  if (sel) apiSlotCurrent = sel.value || 'image';
+  fillApiForm();
+  fillLlmForm();
+}
+
+function fillApiForm() {
+  const config = apiConfigMap[apiSlotCurrent] || {};
+  const def = apiConfigSlots.find((item) => item.slot === apiSlotCurrent);
+  $('sApiDesc').textContent = def ? def.desc : '';
+  $('sApiBase').value = config.baseUrl || '';
+  $('sApiPath').value = config.path || '';
+  $('sApiModel').value = config.model || '';
+  $('sApiKey').value = config.apiKey || '';
+  $('sApiMethod').value = config.method || 'POST';
+  $('sApiHeaders').value = config.headers || '';
+  $('sApiExtra').value = config.extra || '';
+  $('sApiEnabled').checked = Boolean(config.enabled);
+  const isStorage = apiSlotCurrent === 'mediaStorage';
+  const fieldLabel = (inputId, text) => {
+    const label = $(inputId).closest('.field').querySelector('label');
+    if (label) label.textContent = text;
+  };
+  fieldLabel('sApiBase', isStorage ? 'TOS Endpoint' : '接口地址（Base URL）');
+  fieldLabel('sApiModel', isStorage ? 'Bucket' : '模型名');
+  fieldLabel('sApiKey', isStorage ? 'AccessKeyId:AccessKeySecret' : '认证密钥');
+  fieldLabel('sApiExtra', isStorage ? '存储参数（JSON：region / prefix）' : '附加请求参数（JSON，可选）');
+  ['sApiPath', 'sApiMethod', 'sApiHeaders'].forEach((id) => {
+    $(id).closest('.field').style.display = isStorage ? 'none' : '';
+  });
+  $('sApiTest').disabled = isStorage;
+  $('sApiTest').title = isStorage ? '素材存储在首次上传参考视频时验证' : '';
+  $('sApiMsg').textContent = config.updatedAt
+    ? '上次保存：' + config.updatedAt.replace('T', ' ').slice(0, 19)
+    : '尚未保存过配置';
+}
+
+function fillLlmForm() {
+  const config = apiConfigMap.llm || {};
+  $('sLlmBase').value = config.baseUrl || '';
+  $('sLlmPath').value = config.path || '/chat/completions';
+  $('sLlmModel').value = config.model || '';
+  $('sLlmKey').value = config.apiKey || '';
+  $('sLlmMethod').value = config.method || 'POST';
+  $('sLlmHeaders').value = config.headers || '';
+  $('sLlmExtra').value = config.extra || '';
+  $('sLlmEnabled').checked = Boolean(config.enabled);
+  $('sLlmMsg').textContent = config.updatedAt
+    ? '上次保存：' + config.updatedAt.replace('T', ' ').slice(0, 19)
+    : '尚未保存过配置';
+}
+
+function readApiForm(prefix) {
+  return {
+    baseUrl: $(prefix + 'Base').value.trim(),
+    path: $(prefix + 'Path').value.trim(),
+    model: $(prefix + 'Model').value.trim(),
+    apiKey: $(prefix + 'Key').value.trim(),
+    method: $(prefix + 'Method').value,
+    headers: $(prefix + 'Headers').value.trim(),
+    extra: $(prefix + 'Extra').value.trim(),
+    enabled: $(prefix + 'Enabled').checked,
+  };
+}
+
+async function saveApiConfig(slot, prefix, msgId) {
+  const res = await api.apiConfigSave(slot, readApiForm(prefix));
+  const box = $(msgId);
+  if (!res || !res.ok) {
+    box.textContent = '✗ ' + ((res && res.error) || '保存失败');
+    toast('接口配置保存失败');
+    return false;
+  }
+  apiConfigMap[slot] = res.config;
+  state.info = await api.info();
+  applyAppPreferences();
+  refreshUsage();
+  renderHome();
+  box.textContent = '✓ 已保存到本地 settings.json，重启后仍生效' + (res.endpoint ? ' · ' + res.endpoint : '');
+  toast('接口配置已保存');
+  return true;
+}
+
+async function testApiConfig(slot, msgId) {
+  const box = $(msgId);
+  box.textContent = '测试中…';
+  const res = await api.apiConfigTest(slot);
+  box.textContent = (res && res.ok ? '✓ ' : '✗ ') + ((res && res.msg) || '测试失败');
+}
+
+$('sLlmSave').onclick = () => saveApiConfig('llm', 'sLlm', 'sLlmMsg');
+$('sLlmTest').onclick = async () => {
+  if (await saveApiConfig('llm', 'sLlm', 'sLlmMsg')) await testApiConfig('llm', 'sLlmMsg');
+};
+$('sLlmReset').onclick = async () => {
+  await api.apiConfigReset('llm');
+  const data = await api.apiConfigList();
+  apiConfigMap = data.configs || {};
+  fillLlmForm();
+  toast('LLM 配置已恢复默认');
+};
+$('sApiSave').onclick = () => saveApiConfig(apiSlotCurrent, 'sApi', 'sApiMsg');
+$('sApiTest').onclick = async () => {
+  if (await saveApiConfig(apiSlotCurrent, 'sApi', 'sApiMsg')) await testApiConfig(apiSlotCurrent, 'sApiMsg');
+};
+$('sApiReset').onclick = async () => {
+  await api.apiConfigReset(apiSlotCurrent);
+  const data = await api.apiConfigList();
+  apiConfigMap = data.configs || {};
+  fillApiForm();
+  toast('该功能接口已恢复默认');
+};
+/* ── 模型接入：服务商模板与卡片 ── */
+const modelPresets = { llm: [], image: [], video: [], tts: [], asr: [] };
+let modelPresetsLoaded = false;
+let modelPresetsError = '';
+
+const MODEL_CARD_FIELDS = {
+  chat: { kind: 'llm', preset: 'sChatPreset', datalist: 'dlChatModels', model: 'sChatModel', key: 'sChatKey', keyLink: 'sChatKeyLink', status: 'sChatStatus', save: 'sChatSaveTest' },
+  image: { kind: 'image', preset: 'sImagePreset', datalist: 'dlImageModels', model: 'sImageModel', key: 'sImageKey', keyLink: 'sImageKeyLink', status: 'sImageStatus', save: 'sImageSaveTest' },
+  video: { kind: 'video', preset: 'sVideoPreset', datalist: 'dlVideoModels', model: 'sVideoModel', key: 'sVideoKey', keyLink: '', status: 'sVideoStatus', save: 'sVideoSaveTest' },
+  tts: { kind: 'tts', preset: 'sTtsPreset', datalist: '', model: 'sTtsModel', key: 'sTtsKey', keyLink: '', status: 'sTtsStatus', save: 'sTtsSave' },
+};
+
+function errText(err) {
+  return err && err.message ? err.message : String(err);
+}
+
+function setStatus(id, ok, text) {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = text;
+  el.classList.toggle('settings-ok', ok === true);
+  el.classList.toggle('settings-err', ok === false);
+}
+
+async function loadModelPresets() {
+  if (modelPresetsLoaded) return modelPresets;
+  Object.keys(modelPresets).forEach((kind) => { modelPresets[kind] = []; });
+  try {
+    if (typeof api.modelProviders !== 'function') throw new Error('当前版本不支持读取内置服务商模板');
+    const res = await api.modelProviders();
+    const list = res && Array.isArray(res.presets) ? res.presets : [];
+    list.forEach((preset) => {
+      const kind = preset && preset.kind;
+      if (modelPresets[kind]) modelPresets[kind].push(preset);
+    });
+    modelPresetsLoaded = true;
+    modelPresetsError = '';
+  } catch (err) {
+    modelPresetsError = errText(err);
+    setStatus('sModelsSummary', false, '读取服务商模板失败：' + modelPresetsError);
+  }
+  return modelPresets;
+}
+
+function matchPresetByBase(kind, baseUrl) {
+  const target = String(baseUrl || '').trim().replace(/\/+$/, '').toLowerCase();
+  if (!target) return null;
+  const list = modelPresets[kind] || [];
+  for (let i = 0; i < list.length; i++) {
+    const base = String(list[i].baseUrl || '').trim().replace(/\/+$/, '').toLowerCase();
+    if (!base) continue;
+    if (target === base || target.indexOf(base + '/') === 0) return list[i];
+  }
+  return null;
+}
+
+function pickPreset(kind, baseUrl) {
+  const matched = matchPresetByBase(kind, baseUrl);
+  if (matched) return matched;
+  if (!String(baseUrl || '').trim()) {
+    const local = (modelPresets[kind] || []).find((preset) => !String(preset.baseUrl || '').trim());
+    if (local) return local;
+  }
+  return null;
+}
+
+function currentPreset(kind, selectId) {
+  const select = $(selectId);
+  const value = select ? select.value : '';
+  if (!value || value === 'custom') return null;
+  return (modelPresets[kind] || []).find((preset) => preset.id === value) || null;
+}
+
+function fillPresetSelect(selectId, kind, preset) {
+  const select = $(selectId);
+  if (!select) return;
+  select.innerHTML = '';
+  (modelPresets[kind] || []).forEach((item) => {
+    const opt = document.createElement('option');
+    opt.value = item.id;
+    opt.textContent = item.name;
+    select.appendChild(opt);
+  });
+  const custom = document.createElement('option');
+  custom.value = 'custom';
+  custom.textContent = '自定义';
+  select.appendChild(custom);
+  select.value = preset ? preset.id : 'custom';
+}
+
+function fillModelDatalist(datalistId, models) {
+  const list = datalistId ? $(datalistId) : null;
+  if (!list) return;
+  list.innerHTML = '';
+  (models || []).forEach((model) => {
+    const opt = document.createElement('option');
+    opt.value = model;
+    list.appendChild(opt);
+  });
+}
+
+const MODEL_HINT_TEXT = '当前模型不在推荐列表，可继续使用';
+
+function noteModelHint(statusId, preset, model) {
+  const el = $(statusId);
+  if (!el) return;
+  const value = String(model || '').trim();
+  const models = preset ? (preset.models || []) : [];
+  if (preset && value && models.length && models.indexOf(value) === -1) {
+    setStatus(statusId, null, MODEL_HINT_TEXT);
+  } else if (el.textContent === MODEL_HINT_TEXT) {
+    setStatus(statusId, null, '');
+  }
+}
+
+function syncKeyLink(btnId, preset) {
+  const btn = btnId ? $(btnId) : null;
+  if (!btn) return;
+  const url = preset && preset.keyUrl ? String(preset.keyUrl) : '';
+  const usable = /^https?:\/\//i.test(url);
+  btn.disabled = !usable;
+  btn.dataset.url = usable ? url : '';
+  btn.title = usable ? '在浏览器打开：' + url : '该服务商未提供跳转地址';
+}
+
+function openKeyLink(btnId) {
+  const btn = btnId ? $(btnId) : null;
+  const url = btn ? btn.dataset.url || '' : '';
+  if (!url) return toast('该服务商未提供跳转地址');
+  if (typeof api.openExternal !== 'function') return toast('当前版本不支持打开外部链接');
+  api.openExternal(url);
+}
+
+function onPresetChanged(name) {
+  const ids = MODEL_CARD_FIELDS[name];
+  const preset = currentPreset(ids.kind, ids.preset);
+  fillModelDatalist(ids.datalist, preset ? preset.models : []);
+  const modelInput = $(ids.model);
+  if (modelInput) {
+    const models = preset ? (preset.models || []) : [];
+    modelInput.value = models.length ? models[0] : '';
+    modelInput.placeholder = models.length ? '选择推荐值或直接输入' : ((preset && preset.modelHint) || '直接输入模型名');
+  }
+  if (ids.keyLink) syncKeyLink(ids.keyLink, preset);
+  if (name === 'chat' && preset) {
+    $('sLlmBase').value = preset.baseUrl || '';
+    $('sLlmPath').value = preset.path || '';
+  }
+  if (name === 'tts' && preset) {
+    $('sTtsBase').value = preset.baseUrl || '';
+  }
+  if (name === 'image') {
+    const row = $('sImageBaseRow');
+    if (row) row.style.display = preset ? 'none' : '';
+    if (!preset && !$('sImageBase').value.trim() && state.info) $('sImageBase').value = state.info.imageBaseUrl || '';
+  }
+  noteModelHint(ids.status, preset, modelInput ? modelInput.value : '');
+}
+
+function joinEndpoint(baseUrl, path) {
+  const base = String(baseUrl || '').trim().replace(/\/+$/, '');
+  const suffix = String(path || '').trim();
+  if (!suffix) return base;
+  return base + (suffix.charAt(0) === '/' ? suffix : '/' + suffix);
+}
+
+async function refreshAfterModelSave() {
+  try {
+    state.info = await api.info();
+  } catch (err) {
+    return;
+  }
+  applyAppPreferences();
+  refreshUsage();
+  renderHome();
+  renderModelsSummary();
+}
+
+function renderModelsSummary() {
+  const el = $('sModelsSummary');
+  if (!el) return;
+  const info = state.info || {};
+  const llm = apiConfigMap.llm || {};
+  const chatBase = llm.baseUrl || info.baseUrl || '';
+  const chatModel = llm.model || info.model || '';
+  const chatPreset = matchPresetByBase('llm', chatBase);
+  const chatName = chatPreset ? chatPreset.name : (chatBase ? '自定义' : '未配置');
+  const imagePreset = matchPresetByBase('image', info.imageBaseUrl || '');
+  const imageName = imagePreset ? imagePreset.name : (info.imageBaseUrl ? '自定义' : '未配置');
+  let text;
+  if (!chatBase && !info.imageBaseUrl) {
+    text = '尚未配置，选择下方模板即可';
+  } else {
+    text = [
+      `对话：${chatName}${chatModel ? ' · ' + chatModel : ''}`,
+      `图片：${imageName}${info.imageModel ? ' · ' + info.imageModel : ''}`,
+      '语音：本地 Edge-TTS',
+    ].join(' · ');
+  }
+  if (modelPresetsError) text = `服务商模板不可用：${modelPresetsError}；${text}`;
+  setStatus('sModelsSummary', modelPresetsError ? false : null, text);
+}
+
+function renderSpeechLangs(langs) {
+  const box = $('sSpeechLangs');
+  if (!box) return;
+  const defs = [
+    { locale: 'kk-KZ', label: '哈萨克语' },
+    { locale: 'mn-MN', label: '蒙古语' },
+    { locale: 'ko-KR', label: '朝鲜语' },
+    { locale: 'zh-HK', label: '粤语' },
+    { locale: 'ug-CN', label: '维吾尔语', cloud: true },
+    { locale: 'bo-CN', label: '藏语', subtitle: true },
+  ];
+  box.innerHTML = '';
+  defs.forEach((def) => {
+    const found = (langs || []).find((item) => item && (item.locale === def.locale || item.label === def.label));
+    const count = found && found.count ? found.count : 0;
+    const chip = document.createElement('span');
+    chip.className = 'speech-lang' + (count ? ' ok' : (def.cloud || def.subtitle ? ' cloud' : ''));
+    chip.textContent = def.label;
+    const mark = document.createElement('em');
+    mark.textContent = count ? `可用 ${count}` : (def.subtitle ? '字幕可用 · 配音需云端' : '需云端');
+    chip.appendChild(mark);
+    box.appendChild(chip);
+  });
+}
+
+const MINORITY_VOICE_LANGS = ['哈萨克语', '蒙古语', '朝鲜语', '粤语'];
+const MINORITY_SAMPLES = {
+  'kk-KZ': 'Сәлеметсіз бе! Бұл дауыс сынағы.',
+  'mn-MN': 'Сайн байна уу! Энэ бол дууны туршилт.',
+  'ko-KR': '안녕하세요. 음성 테스트입니다.',
+  'zh-HK': '你好，呢個係粵語配音測試。',
+};
+
+/** 模型接入页的小语种音色下拉：只列哈萨克语 / 蒙古语 / 朝鲜语 / 粤语 */
+function renderSpeechVoices() {
+  const select = $('sSpeechVoice');
+  if (!select) return;
+  const voices = (audioState.voices || []).filter((voice) => MINORITY_VOICE_LANGS.includes(ttsLangLabel(voice)));
+  const previous = select.value;
+  select.innerHTML = '';
+  if (!voices.length) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = '暂无小语种音色（点刷新音色）';
+    select.appendChild(opt);
+    return;
+  }
+  MINORITY_VOICE_LANGS.forEach((label) => {
+    const group = document.createElement('optgroup');
+    group.label = label;
+    voices.filter((voice) => ttsLangLabel(voice) === label).forEach((voice) => {
+      const opt = document.createElement('option');
+      opt.value = voice.id;
+      opt.textContent = voice.name;
+      group.appendChild(opt);
+    });
+    if (group.children.length) select.appendChild(group);
+  });
+  if (previous && voices.some((voice) => voice.id === previous)) select.value = previous;
+}
+
+async function trySpeechVoice() {
+  const select = $('sSpeechVoice');
+  const voice = select ? select.value : '';
+  if (!voice) return setStatus('sSpeechMsg', false, '✗ 请先选择一个小语种音色');
+  const locale = voice.split('-').slice(0, 2).join('-');
+  setStatus('sSpeechMsg', true, '正在合成试听…');
+  try {
+    const res = await api.ttsSpeak({ text: MINORITY_SAMPLES[locale] || '这是一段配音试听。', voice });
+    if (!res || !res.ok) throw new Error((res && res.error) || '合成失败');
+    setStatus('sSpeechMsg', true, `✓ 已生成 ${res.name}（保存在数据目录 audio）`);
+    toast('试听音频已生成：' + res.name);
+  } catch (err) {
+    setStatus('sSpeechMsg', false, '✗ ' + errText(err));
+  }
+}
+
+async function renderSpeechState(refresh) {
+  const stateEl = $('sSpeechState');
+  let data = null;
+  try {
+    data = await fetchTtsVoices(Boolean(refresh));
+  } catch (err) {
+    if (stateEl) setStatus('sSpeechState', false, '本地音色读取失败：' + errText(err));
+    const box = $('sSpeechLangs');
+    if (box) box.innerHTML = '';
+    return;
+  }
+  audioState.voices = data.voices;
+  audioState.langs = data.langs;
+  const mappedLabels = new Set((data.voices || []).map((voice) => ttsLangLabel(voice)));
+  const langs = data.langs.length ? data.langs : countVoiceLangs(data.voices);
+  if (stateEl) {
+    if (!data.voices.length) {
+      setStatus('sSpeechState', false, '本地音色表为空：请检查本机 Python 与 edge-tts 依赖');
+    } else {
+      setStatus('sSpeechState', true,
+        `本地 Edge-TTS 可用音色 ${data.voices.length} 个 / 覆盖 ${mappedLabels.size} 类语言（含哈萨克语、蒙古语、朝鲜语、粤语）；`
+        + `字幕识别：本地 whisper（中 / 哈 / 蒙 / 藏 / 朝）；音色表来源：${data.source === 'edge' ? '在线目录' : '内置兜底'}`);
+    }
+  }
+  renderSpeechLangs(langs);
+  renderSpeechVoices();
+}
+
+async function renderToolsState() {
+  const el = $('sToolsState');
+  if (!el) return;
+  try {
+    const items = await api.integrationsList();
+    const list = Array.isArray(items) ? items : [];
+    const cli = list.filter((item) => item.type === 'cli').length;
+    const mcp = list.filter((item) => item.type === 'mcp').length;
+    el.textContent = `已接入 ${list.length} 个（CLI ${cli} / MCP ${mcp}）`;
+  } catch (err) {
+    el.textContent = '读取扩展接入失败：' + errText(err);
+  }
+}
+
+async function initModelCards() {
+  await loadModelPresets();
+  const info = state.info || {};
+  try {
+    const data = await api.apiConfigList();
+    apiConfigSlots = data.slots || apiConfigSlots;
+    apiConfigMap = data.configs || {};
+  } catch (err) {
+    // 读取失败时沿用上次缓存的配置，控件仍可编辑
+  }
+
+  const llm = apiConfigMap.llm || {};
+  // 未单独配置自定义 LLM 时，用当前实际生效的接口（来自 .env / 默认值）回填，避免卡片显示“自定义 + 空”
+  const llmBase = String(llm.baseUrl || '').trim() || String(info.baseUrl || '');
+  const llmModel = String(llm.model || '').trim() || String(info.model || '');
+  const llmPath = String(llm.path || '').trim() || '/chat/completions';
+  const chatPreset = pickPreset('llm', llmBase);
+  fillPresetSelect('sChatPreset', 'llm', chatPreset);
+  fillModelDatalist('dlChatModels', chatPreset ? chatPreset.models : []);
+  $('sChatModel').value = llmModel;
+  $('sChatKey').value = '';
+  $('sChatKey').placeholder = (llm.apiKey || info.hasKey) ? '已保存（留空则不修改）' : ((chatPreset && chatPreset.keyHint) || 'sk-...');
+  syncKeyLink('sChatKeyLink', chatPreset);
+  if ($('sLlmBase') && !$('sLlmBase').value.trim()) {
+    $('sLlmBase').value = llmBase;
+    $('sLlmPath').value = llmPath;
+  }
+
+  const imagePreset = pickPreset('image', info.imageBaseUrl || '');
+  fillPresetSelect('sImagePreset', 'image', imagePreset);
+  fillModelDatalist('dlImageModels', imagePreset ? imagePreset.models : []);
+  $('sImageModel').value = info.imageModel || '';
+  $('sImageKey').value = '';
+  $('sImageKey').placeholder = info.hasImageKey ? '已保存（留空则不修改）' : ((imagePreset && imagePreset.keyHint) || 'sk-...');
+  syncKeyLink('sImageKeyLink', imagePreset);
+  if ($('sImageBase')) {
+    $('sImageBase').value = info.imageBaseUrl || '';
+    $('sImageBaseRow').style.display = imagePreset ? 'none' : '';
+  }
+
+  const videoSlot = ['video', 'videoKling', 'videoHappywan'].find((slot) => {
+    const cfg = apiConfigMap[slot];
+    return cfg && String(cfg.baseUrl || '').trim();
+  }) || 'video';
+  const video = apiConfigMap[videoSlot] || {};
+  const videoPreset = pickPreset('video', video.baseUrl || '');
+  fillPresetSelect('sVideoPreset', 'video', videoPreset);
+  fillModelDatalist('dlVideoModels', videoPreset ? videoPreset.models : []);
+  $('sVideoModel').value = video.model || '';
+  $('sVideoKey').value = '';
+  $('sVideoKey').placeholder = video.apiKey ? '已保存（留空则不修改）' : ((videoPreset && videoPreset.keyHint) || 'sk-...');
+
+  const tts = apiConfigMap.tts || {};
+  const ttsPreset = pickPreset('tts', tts.baseUrl || '');
+  fillPresetSelect('sTtsPreset', 'tts', ttsPreset);
+  $('sTtsModel').value = tts.model || '';
+  $('sTtsBase').value = tts.baseUrl || '';
+  $('sTtsKey').value = '';
+  $('sTtsKey').placeholder = tts.apiKey ? '已保存（留空则不修改）' : 'sk-...';
+
+  setStatus('sChatStatus', null, '');
+  setStatus('sImageStatus', null, '');
+  setStatus('sVideoStatus', null, '');
+  setStatus('sTtsStatus', null, '');
+  noteModelHint('sChatStatus', chatPreset, llmModel);
+  noteModelHint('sImageStatus', imagePreset, info.imageModel);
+  noteModelHint('sVideoStatus', videoPreset, video.model);
+
+  renderModelsSummary();
+  renderSpeechState(false);
+  renderToolsState();
+}
+
+async function saveChatCard() {
+  const ids = MODEL_CARD_FIELDS.chat;
+  const preset = currentPreset('llm', ids.preset);
+  const baseUrl = preset ? (preset.baseUrl || '') : $('sLlmBase').value.trim();
+  const path = preset ? (preset.path || '') : $('sLlmPath').value.trim();
+  const model = $('sChatModel').value.trim();
+  const savedKey = (apiConfigMap.llm && apiConfigMap.llm.apiKey) || '';
+  const key = $('sChatKey').value.trim() || savedKey;
+  if (!baseUrl) return setStatus(ids.status, false, '✗ 请先选择服务商模板，或在高级区填写接口地址');
+  const btn = $(ids.save);
+  if (btn) btn.disabled = true;
+  setStatus(ids.status, null, '保存中…');
+  try {
+    const res = await api.apiConfigSave('llm', { baseUrl, path, model, apiKey: key, enabled: true });
+    if (!res || !res.ok) throw new Error((res && res.error) || '保存失败');
+    apiConfigMap.llm = res.config || { ...(apiConfigMap.llm || {}), baseUrl, path, model, apiKey: key, enabled: true };
+    $('sLlmBase').value = baseUrl;
+    $('sLlmPath').value = path;
+    $('sChatKey').value = '';
+    $('sChatKey').placeholder = '已保存（留空则不修改）';
+    await refreshAfterModelSave();
+    setStatus(ids.status, null, '已保存，正在测试连通…');
+    const test = await api.apiConfigTest('llm');
+    if (test && test.ok) setStatus(ids.status, true, '✓ 已保存并连通 · ' + joinEndpoint(baseUrl, path));
+    else setStatus(ids.status, false, '✗ ' + ((test && test.msg) || '连通测试失败'));
+  } catch (err) {
+    setStatus(ids.status, false, '✗ ' + errText(err));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function saveImageCard() {
+  const ids = MODEL_CARD_FIELDS.image;
+  const preset = currentPreset('image', ids.preset);
+  const customBase = $('sImageBase') ? $('sImageBase').value.trim() : '';
+  const baseUrl = preset ? (preset.baseUrl || '') : (customBase || String((state.info && state.info.imageBaseUrl) || ''));
+  const model = $('sImageModel').value.trim();
+  const key = $('sImageKey').value.trim();
+  if (!baseUrl) return setStatus(ids.status, false, '✗ 请先选择服务商模板，或填写接口地址');
+  if (!model) return setStatus(ids.status, false, '✗ 请填写图片模型名');
+  const btn = $(ids.save);
+  if (btn) btn.disabled = true;
+  setStatus(ids.status, null, '保存中…');
+  try {
+    const payload = { imageBaseUrl: baseUrl, imageModel: model };
+    if (key) payload.imageKey = key;
+    await persistSettings(payload);
+    $('sImageKey').value = '';
+    $('sImageKey').placeholder = state.info.hasImageKey ? '已保存（留空则不修改）' : 'sk-...';
+    renderModelsSummary();
+    setStatus(ids.status, null, '已保存，正在测试…');
+    const test = await api.settingsTest('image');
+    const ok = Boolean(test && test.ok);
+    setStatus(ids.status, ok, (ok ? '✓ ' : '✗ ') + ((test && test.msg) || '测试失败'));
+  } catch (err) {
+    setStatus(ids.status, false, '✗ ' + errText(err));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function saveSlotCard(name) {
+  const ids = MODEL_CARD_FIELDS[name];
+  const preset = currentPreset(ids.kind, ids.preset);
+  // 视频按服务商落在不同槽位（方舟 / 可灵 / HappyWan），其余功能仍按 kind 存
+  const slot = (preset && preset.slot) || ids.kind;
+  const saved = apiConfigMap[slot] || {};
+  const baseUrl = preset ? (preset.baseUrl || '') : (name === 'tts' ? $('sTtsBase').value.trim() : String(saved.baseUrl || ''));
+  const path = preset ? (preset.path || '') : String(saved.path || '');
+  const model = $(ids.model).value.trim();
+  const key = $(ids.key).value.trim() || String(saved.apiKey || '');
+  if (!baseUrl) return setStatus(ids.status, false, '✗ 请先选择服务商模板，或填写接口地址');
+  const btn = ids.save ? $(ids.save) : null;
+  if (btn) btn.disabled = true;
+  setStatus(ids.status, null, '保存中…');
+  try {
+    const res = await api.apiConfigSave(slot, { baseUrl, path, model, apiKey: key, enabled: true });
+    if (!res || !res.ok) throw new Error((res && res.error) || '保存失败');
+    apiConfigMap[slot] = res.config || { ...saved, baseUrl, path, model, apiKey: key, enabled: true };
+    $(ids.key).value = '';
+    $(ids.key).placeholder = '已保存（留空则不修改）';
+    await refreshAfterModelSave();
+    setStatus(ids.status, true, '✓ 已保存；' + (name === 'video'
+      ? `当前服务商写入「${apiConfigMap[slot].label || slot}」槽位，画布视频节点可按模型直连`
+      : '当前版本仍使用本地 Edge-TTS，接入后生效'));
+  } catch (err) {
+    setStatus(ids.status, false, '✗ ' + errText(err));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+[['chat', 'sChatPreset'], ['image', 'sImagePreset'], ['video', 'sVideoPreset'], ['tts', 'sTtsPreset']].forEach((pair) => {
+  const select = $(pair[1]);
+  if (select) select.onchange = () => onPresetChanged(pair[0]);
+});
+$('sChatKeyLink').onclick = () => openKeyLink('sChatKeyLink');
+$('sImageKeyLink').onclick = () => openKeyLink('sImageKeyLink');
+$('sChatSaveTest').onclick = saveChatCard;
+$('sImageSaveTest').onclick = saveImageCard;
+$('sVideoSaveTest').onclick = () => saveSlotCard('video');
+$('sTtsSave').onclick = () => saveSlotCard('tts');
+$('sSpeechGo').onclick = () => { closeSettings(); go('audio'); };
+$('sSpeechTry').onclick = () => trySpeechVoice();
+$('sToolsGo').onclick = () => { closeSettings(); go('integrations'); };
+$('sSpeechRefresh').onclick = async () => {
+  $('sSpeechRefresh').disabled = true;
+  setStatus('sSpeechState', null, '正在刷新音色…');
+  try {
+    await renderSpeechState(true);
+    renderTtsLangFilter();
+    renderTtsVoices();
+  } finally {
+    $('sSpeechRefresh').disabled = false;
+  }
+};
+let modelsAdvancedLoaded = false;
+$('sModelsAdvanced').addEventListener('toggle', () => {
+  if (modelsAdvancedLoaded || !$('sModelsAdvanced').open) return;
+  modelsAdvancedLoaded = true;
+  renderApiConfig();
+});
+
+$('sTestOllama').onclick = async () => {
+  $('sTestMsg').textContent = '测试中…';
+  const res = await api.settingsTest('ollama');
+  $('sTestMsg').textContent = (res.ok ? '✓ ' : '✗ ') + res.msg;
+};
+$('sTestComfy').onclick = async () => {
+  $('sComfyState').textContent = '正在保存并测试…';
+  try {
+    await saveCoreSettings();
+    const res = await api.settingsTest('comfy');
+    $('sComfyState').textContent = (res.ok ? '✓ ' : '✗ ') + res.msg;
+  } catch (err) { $('sComfyState').textContent = '✗ ' + (err.message || String(err)); }
+};
+$('sComfyStart').onclick = async () => {
+  $('sComfyState').textContent = '正在保存并启动…';
+  try { await saveCoreSettings(); }
+  catch (err) { $('sComfyState').textContent = '✗ ' + (err.message || String(err)); return; }
+  const res = await api.comfyStart();
+  $('sComfyState').textContent = (res.ok ? '✓ ' : '✗ ') + (res.msg || res.error);
+  if (res.ok) {
+    for (let i = 0; i < 30; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      const st = await api.comfyStatus();
+      if (st.running) {
+        $('sComfyState').textContent = '✓ ComfyUI 已就绪';
+        return;
+      }
+    }
+    $('sComfyState').textContent = '已启动，但 60 秒内未就绪，请看 ComfyUI 控制台';
+  }
+};
+$('sComfyStop').onclick = async () => {
+  await api.comfyStop();
+  $('sComfyState').textContent = '已停止';
+};
+$('modal').addEventListener('click', (e) => {
+  if (e.target === $('modal')) closeSettings();
+});
+
+/* ── 审批 ── */
+api.onAsk((payload) => {
+  $('askQ').textContent = payload.question.trim();
+  $('ask-bar').classList.add('show');
+  const answer = (value) => {
+    api.answer(payload.id, value);
+    $('ask-bar').classList.remove('show');
+  };
+  $('askYes').onclick = () => answer('y');
+  $('askAll').onclick = () => answer('a');
+  $('askNo').onclick = () => answer('');
+});
+
+api.onLog((text) => {
+  appendChat(text);
+  if (!$('page-editor').classList.contains('active')) {
+    // 非编辑器页面时也给个提示，避免以为卡住
+    toast('Agent 有新输出');
+  }
+});
+
+/* ── 启动 ── */
+renderIgTemplates();
+(async () => {
+  state.info = await api.info();
+  applyAppPreferences();
+  state.roles = await api.roles();
+  if (!state.info.hasKey) {
+    toast('未检测到 API Key，请在 .env 配置');
+  }
+  const accountName = state.info.accountName || '本机创作者';
+  $('userLabel').textContent = accountName + (state.info.hasKey ? ' · 就绪' : ' · 缺 Key');
+  await loadProjects();
+  renderTools();
+  renderAcademy();
+  renderRoles();
+  refreshUsage();
+  updateAgentCtx();
+})();
+
+/* ── 预设与模板（对齐 LibTV） ── */
+const presetState = { data: null, loading: null, error: '', search: '', kind: 'all', bindId: '' };
+
+const PRESET_BIND_SLOTS = [
+  { value: 'llm', label: 'llm 对话' },
+  { value: 'image', label: 'image 图片' },
+  { value: 'video', label: 'video 视频' },
+  { value: 'tts', label: 'tts 配音' },
+  { value: 'asr', label: 'asr 识别' },
+  { value: 'comfy', label: 'comfy 本地工作流' },
+];
+
+const PRESET_KIND_LABELS = { image: '图片', video: '视频', audio: '音频', template: '模板', llm: 'LLM 服务商' };
+
+function presetBindings() {
+  const raw = state.info && state.info.presetBindings;
+  return raw && typeof raw === 'object' ? raw : {};
+}
+
+function presetDefaultsValue() {
+  const base = {
+    imagePresetId: '', imageRatio: '1:1', imageCount: 1, videoPresetId: '',
+    videoDuration: 5, audioPresetId: '', musicPresetId: '', templateId: '',
+  };
+  const raw = state.info && state.info.presetDefaults;
+  return raw && typeof raw === 'object' ? Object.assign(base, raw) : base;
+}
+
+function presetBindLabel(binding) {
+  if (!binding) return '未绑定';
+  if (binding.kind === 'provider') {
+    const slot = PRESET_BIND_SLOTS.find((item) => item.value === binding.ref);
+    return '已绑定 → ' + (slot ? slot.label : binding.ref);
+  }
+  if (binding.kind === 'comfy') return '已绑定 → 工作流 ' + binding.ref;
+  return '已绑定 → ' + (binding.note || '自定义');
+}
+
+function loadPresets() {
+  if (presetState.data) return Promise.resolve(presetState.data);
+  if (presetState.loading) return presetState.loading;
+  presetState.loading = (async () => {
+    try {
+      if (typeof api.presets !== 'function') throw new Error('当前版本不支持读取预设目录');
+      presetState.data = (await api.presets()) || {};
+      presetState.error = '';
+    } catch (err) {
+      presetState.data = presetState.data || {};
+      presetState.error = errText(err);
+    } finally {
+      presetState.loading = null;
+    }
+    return presetState.data;
+  })();
+  return presetState.loading;
+}
+
+function renderPresetStats() {
+  const el = $('psStats');
+  if (!el) return;
+  const data = presetState.data || {};
+  if (presetState.error) {
+    el.textContent = '读取预设目录失败：' + presetState.error;
+    return;
+  }
+  const images = (data.image || []).length;
+  const videos = (data.video || []).length;
+  const audios = (data.audio || []).length;
+  const templates = (data.promptTemplates || []).length;
+  el.textContent = `图片 ${images} · 视频 ${videos} · 音频 ${audios} · 模板 ${templates}`;
+}
+
+function fillPresetDefaultControls() {
+  const data = presetState.data || {};
+  const current = presetDefaultsValue();
+  const fill = (id, emptyLabel, items, value) => {
+    const select = $(id);
+    if (!select) return;
+    select.innerHTML = '';
+    select.appendChild(new Option(emptyLabel, ''));
+    items.forEach((item) => select.appendChild(new Option(item.label, item.value)));
+    select.value = Array.from(select.options).some((opt) => opt.value === value) ? value : '';
+  };
+  fill('psDefImage', '跟随当前图片服务商',
+    (data.image || []).map((p) => ({ value: p.id, label: p.displayName || p.id })), current.imagePresetId);
+  fill('psDefVideo', '跟随 ComfyUI 当前工作流',
+    (data.video || []).map((p) => ({ value: p.id, label: p.displayName || p.id })), current.videoPresetId);
+  fill('psDefAudio', '跟随本地 Edge-TTS',
+    (data.audio || []).map((p) => ({ value: p.id, label: `${p.displayName || p.id}（${(p.kinds || []).join('/')}）` })), current.audioPresetId);
+  fill('psDefMusic', '不指定',
+    (data.audio || []).filter((p) => (p.kinds || []).includes('music')).map((p) => ({ value: p.id, label: p.displayName || p.id })), current.musicPresetId);
+  fill('psDefTemplate', '不指定',
+    (data.promptTemplates || []).map((t) => ({ value: t.id, label: t.name || t.id })), current.templateId);
+  const ratio = $('psDefRatio');
+  if (ratio) ratio.value = Array.from(ratio.options).some((opt) => opt.value === String(current.imageRatio)) ? String(current.imageRatio) : '1:1';
+  const count = $('psDefCount');
+  if (count) count.value = String(current.imageCount || 1);
+  const duration = $('psDefDuration');
+  if (duration) duration.value = String(current.videoDuration || 5);
+  setStatus('psDefaultsMsg', null, '');
+}
+
+async function savePresetDefault(key, control) {
+  const previous = presetDefaultsValue();
+  const raw = control.value;
+  const value = key === 'imageCount' || key === 'videoDuration' ? (Number(raw) || previous[key]) : raw;
+  control.disabled = true;
+  try {
+    const next = Object.assign({}, previous, { [key]: value });
+    const res = await api.saveSettings({ presetDefaults: next });
+    if (!res || res.ok === false) throw new Error((res && res.error) || '保存失败');
+    if (state.info) state.info.presetDefaults = next;
+    setStatus('psDefaultsMsg', true, '已保存');
+  } catch (err) {
+    setStatus('psDefaultsMsg', false, '保存失败：' + errText(err));
+    control.value = String(previous[key]);
+  } finally {
+    control.disabled = false;
+  }
+}
+
+function allPresetRows() {
+  const data = presetState.data || {};
+  const rows = [];
+  const aliasText = (aliases) => (Array.isArray(aliases) && aliases.length ? '别名：' + aliases.join(' / ') : '');
+  const searchOf = (parts) => parts.filter(Boolean).join(' ').toLowerCase();
+
+  (data.image || []).forEach((p) => {
+    const aliases = Array.isArray(p.aliases) ? p.aliases : [];
+    rows.push({
+      id: p.id, kind: 'image', name: p.displayName || p.id, provider: p.provider || '', aliases,
+      params: [
+        (p.ratios || []).length ? '比例 ' + p.ratios.join(' / ') : '',
+        (p.sizes || []).length ? '尺寸 ' + p.sizes.join(' / ') : '',
+        p.paramsSource === 'generic' ? '通用参数' : '',
+      ].filter(Boolean).join(' · '),
+      search: searchOf([p.id, p.displayName, p.provider, aliases.join(' ')]),
+    });
+  });
+  (data.video || []).forEach((p) => {
+    const aliases = Array.isArray(p.aliases) ? p.aliases : [];
+    rows.push({
+      id: p.id, kind: 'video', name: p.displayName || p.id, provider: p.provider || '', aliases,
+      params: [
+        (p.durations || []).length ? '时长 ' + p.durations.map((d) => `${d}s`).join(' / ') : '',
+        (p.ratios || []).length ? '比例 ' + p.ratios.join(' / ') : '',
+      ].filter(Boolean).join(' · '),
+      search: searchOf([p.id, p.displayName, p.provider, aliases.join(' ')]),
+    });
+  });
+  (data.audio || []).forEach((p) => {
+    rows.push({
+      id: p.id, kind: 'audio', name: p.displayName || p.id, provider: p.provider || '', aliases: [],
+      params: [
+        (p.kinds || []).length ? '类型 ' + p.kinds.join(' / ') : '',
+        (p.durations || []).length ? '时长 ' + p.durations.map((d) => `${d}s`).join(' / ') : '',
+      ].filter(Boolean).join(' · '),
+      search: searchOf([p.id, p.displayName, p.provider, (p.kinds || []).join(' ')]),
+    });
+  });
+  (data.promptTemplates || []).forEach((t) => {
+    rows.push({
+      id: t.id, kind: 'template', name: t.name || t.id, provider: t.group || '', aliases: [],
+      params: [
+        t.suggestRatio ? '建议比例 ' + t.suggestRatio : '',
+        (t.placeholders || []).length ? '占位 ' + t.placeholders.length + ' 个' : '',
+      ].filter(Boolean).join(' · '),
+      search: searchOf([t.id, t.name, t.group, t.desc]),
+    });
+  });
+  (data.llmProviders || []).forEach((p) => {
+    const modes = Array.isArray(p.modes) ? p.modes : [];
+    rows.push({
+      id: p.id, kind: 'llm', name: p.name || p.id, provider: 'LLM 服务商', aliases: modes.map((m) => m.id),
+      params: modes.length ? '接入模式 ' + modes.map((m) => m.title || m.id).join(' / ') : '',
+      search: searchOf([p.id, p.name, modes.map((m) => [m.id, m.title, m.baseUrl].filter(Boolean).join(' ')).join(' ')]),
+    });
+  });
+  return rows;
+}
+
+function renderPresetList(rows) {
+  const list = $('psList');
+  if (!list) return;
+  const source = rows || allPresetRows();
+  const keyword = presetState.search.trim().toLowerCase();
+  const kind = presetState.kind;
+  const visible = source.filter((row) => {
+    if (kind !== 'all' && row.kind !== kind) return false;
+    if (!keyword) return true;
+    return row.search.includes(keyword);
+  });
+  list.innerHTML = '';
+  if (!visible.length) {
+    const empty = document.createElement('div');
+    empty.className = 'ps-empty';
+    empty.textContent = '没有匹配的预设';
+    list.appendChild(empty);
+    return;
+  }
+  const bindings = presetBindings();
+  visible.forEach((row) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'ps-row';
+    const main = document.createElement('div');
+    main.className = 'ps-row-main';
+    const nameEl = document.createElement('div');
+    nameEl.className = 'ps-row-name';
+    nameEl.textContent = row.name;
+    const tag = document.createElement('span');
+    tag.className = 'ps-row-tag';
+    tag.textContent = PRESET_KIND_LABELS[row.kind] || row.kind;
+    nameEl.appendChild(tag);
+    const meta = document.createElement('div');
+    meta.className = 'ps-row-meta';
+    meta.textContent = [
+      row.provider,
+      row.aliases && row.aliases.length ? '别名：' + row.aliases.join(' / ') : '',
+      row.params,
+    ].filter(Boolean).join(' · ');
+    main.append(nameEl, meta);
+    const binding = bindings[row.id];
+    const badge = document.createElement('span');
+    badge.className = 'ps-badge' + (binding ? ' bound' : '');
+    badge.textContent = presetBindLabel(binding);
+    badge.title = binding && binding.note ? binding.note : badge.textContent;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn';
+    btn.textContent = '绑定';
+    btn.onclick = () => openPresetBind(row.id);
+    wrap.append(main, badge, btn);
+    list.appendChild(wrap);
+  });
+}
+
+function renderPresetTemplates() {
+  const grid = $('psTemplates');
+  if (!grid) return;
+  const templates = (presetState.data && presetState.data.promptTemplates) || [];
+  grid.innerHTML = '';
+  if (!templates.length) {
+    const empty = document.createElement('div');
+    empty.className = 'ps-empty';
+    empty.textContent = presetState.error ? '读取模板失败：' + presetState.error : '没有读取到提示词模板';
+    grid.appendChild(empty);
+    return;
+  }
+  templates.forEach((tpl) => {
+    const card = document.createElement('div');
+    card.className = 'ps-tpl-card';
+    const name = document.createElement('div');
+    name.className = 'ps-tpl-name';
+    name.textContent = tpl.name || tpl.id;
+    const group = document.createElement('span');
+    group.className = 'ps-tpl-group';
+    group.textContent = tpl.group || '模板';
+    name.appendChild(group);
+    const desc = document.createElement('div');
+    desc.className = 'ps-tpl-desc';
+    desc.textContent = tpl.desc || '';
+    const body = document.createElement('pre');
+    body.className = 'ps-tpl-body';
+    body.textContent = tpl.prompt || '';
+    const acts = document.createElement('div');
+    acts.className = 'ps-tpl-acts';
+    const peek = document.createElement('button');
+    peek.type = 'button';
+    peek.className = 'btn';
+    peek.textContent = '预览';
+    peek.onclick = () => {
+      const open = body.classList.toggle('show');
+      peek.textContent = open ? '收起' : '预览';
+    };
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'btn';
+    copy.textContent = '复制';
+    copy.onclick = () => copyPresetText(tpl.prompt || '');
+    const use = document.createElement('button');
+    use.type = 'button';
+    use.className = 'btn primary';
+    use.textContent = '去画布使用';
+    use.onclick = () => useTemplateInCanvas(tpl);
+    acts.append(peek, copy, use);
+    card.append(name, desc, body, acts);
+    grid.appendChild(card);
+  });
+}
+
+function copyPresetText(text) {
+  const value = String(text || '');
+  if (!value.trim()) return toast('这个模板没有正文');
+  const fallback = () => {
+    const area = document.createElement('textarea');
+    area.value = value;
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch (err) {
+      ok = false;
+    }
+    area.remove();
+    toast(ok ? '已复制模板正文' : '复制失败，请点「预览」后手动选择正文');
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(value).then(() => toast('已复制模板正文')).catch(fallback);
+    return;
+  }
+  fallback();
+}
+
+function useTemplateInCanvas(tpl) {
+  const text = String((tpl && tpl.prompt) || '').trim();
+  if (!text) return toast('这个模板没有正文');
+  window.__pendingTemplate = text;
+  closeSettings();
+  go('canvas');
+  setTimeout(() => window.mcodexCanvas && window.mcodexCanvas.enter(), 40);
+  toast('模板已填入画布提示词');
+}
+
+function syncPresetBindKind() {
+  const kind = $('psBindKind').value;
+  $('psBindRefRow').style.display = kind === 'provider' ? '' : 'none';
+  $('psBindRefTextRow').style.display = kind === 'comfy' ? '' : 'none';
+}
+
+function openPresetBind(presetId) {
+  const row = allPresetRows().find((item) => item.id === presetId);
+  presetState.bindId = presetId;
+  $('psBindTarget').textContent = row
+    ? `${row.name}（${PRESET_KIND_LABELS[row.kind] || row.kind}${row.provider ? ' · ' + row.provider : ''}）`
+    : presetId;
+  const binding = presetBindings()[presetId];
+  $('psBindKind').value = binding && binding.kind ? binding.kind : 'provider';
+  $('psBindNote').value = binding && binding.note ? binding.note : '';
+  const ref = $('psBindRef');
+  ref.innerHTML = '';
+  PRESET_BIND_SLOTS.forEach((slot) => ref.appendChild(new Option(slot.label, slot.value)));
+  const slotValue = binding && binding.kind === 'provider' ? binding.ref : 'image';
+  ref.value = PRESET_BIND_SLOTS.some((slot) => slot.value === slotValue) ? slotValue : 'image';
+  $('psBindRefText').value = binding && binding.kind === 'comfy' ? binding.ref : '';
+  syncPresetBindKind();
+  setStatus('psBindMsg', null, '');
+  $('psBindModal').classList.add('show');
+}
+
+async function savePresetBind() {
+  const id = presetState.bindId;
+  if (!id) return;
+  const kind = $('psBindKind').value;
+  const ref = kind === 'provider'
+    ? $('psBindRef').value
+    : (kind === 'comfy' ? $('psBindRefText').value.trim() : '');
+  if (kind === 'comfy' && !ref) {
+    setStatus('psBindMsg', false, '请填写 ComfyUI 工作流文件名（不含路径）');
+    return;
+  }
+  $('psBindSave').disabled = true;
+  setStatus('psBindMsg', null, '保存中…');
+  try {
+    const res = await api.presetBind(id, kind, ref, $('psBindNote').value.trim());
+    if (!res || res.ok === false) throw new Error((res && res.error) || '绑定失败');
+    if (state.info) state.info.presetBindings = res.bindings || {};
+    $('psBindModal').classList.remove('show');
+    renderPresetList();
+    renderMusicSection();
+    toast('绑定已保存');
+  } catch (err) {
+    setStatus('psBindMsg', false, '✗ ' + errText(err));
+  } finally {
+    $('psBindSave').disabled = false;
+  }
+}
+
+async function renderPresetsPage() {
+  await loadPresets();
+  renderPresetStats();
+  fillPresetDefaultControls();
+  renderPresetList();
+  renderPresetTemplates();
+}
+
+/* ── 音频页：配乐 ── */
+const musicState = { workflowName: '', workflowText: '', outputPath: '', outputName: '' };
+let musicPresetsLoading = false;
+
+async function ensureMusicPresets() {
+  if (presetState.data || musicPresetsLoading) return;
+  musicPresetsLoading = true;
+  try {
+    await loadPresets();
+  } finally {
+    musicPresetsLoading = false;
+  }
+  renderMusicSection();
+}
+
+function musicPresetList() {
+  const data = presetState.data || {};
+  return (data.audio || []).filter((item) => Array.isArray(item.kinds) && item.kinds.includes('music'));
+}
+
+function renderMusicSection() {
+  const select = $('muPreset');
+  if (!select) return;
+  const list = musicPresetList();
+  const previous = select.value;
+  select.innerHTML = '';
+  if (!list.length) {
+    select.appendChild(new Option(presetState.data ? '未读取到音乐预设' : '正在读取音乐预设…', ''));
+  } else {
+    list.forEach((item) => select.appendChild(new Option(item.displayName || item.id, item.id)));
+    const preferred = previous || presetDefaultsValue().musicPresetId;
+    if (preferred && Array.from(select.options).some((opt) => opt.value === preferred)) select.value = preferred;
+  }
+  renderMusicBind();
+}
+
+function renderMusicBind() {
+  const select = $('muPreset');
+  if (!select) return;
+  const make = $('muMake');
+  const use = $('muUse');
+  if (use && !musicState.outputPath) {
+    use.style.display = 'none';
+    use.disabled = true;
+  }
+  const id = select.value;
+  const binding = id ? presetBindings()[id] : null;
+  if (!binding) {
+    $('muBind').textContent = '未绑定：配乐需 ComfyUI 音乐工作流或自备接口';
+    make.disabled = true;
+    return;
+  }
+  if (binding.kind === 'comfy') {
+    $('muBind').textContent = '已绑定 ComfyUI 工作流：' + binding.ref;
+    make.disabled = false;
+    return;
+  }
+  make.disabled = true;
+  if (binding.kind === 'provider') {
+    $('muBind').textContent = `已绑定接入槽位（${binding.ref}）：云端配乐接口待接入，可用 ComfyUI 工作流`;
+  } else {
+    $('muBind').textContent = '已绑定自定义备注：' + (binding.note || '—') + '（暂无调用入口）';
+  }
+}
+
+async function runMusicMake() {
+  const projectId = state.current ? state.current.id : null;
+  if (!projectId) return toast('先打开一个项目');
+  const presetId = $('muPreset').value;
+  if (!presetId) return toast('先选择音乐预设');
+  const binding = presetBindings()[presetId];
+  if (!binding) return;
+  if (binding.kind !== 'comfy') return;
+  const style = $('muStyle').value;
+  const duration = $('muDuration').value;
+  const lyrics = $('muLyrics').checked;
+  const prompt = `${style} · ${duration} 秒${lyrics ? ' · 带歌词' : ''}`;
+  let text = musicState.workflowName === binding.ref ? musicState.workflowText : '';
+  if (!text) {
+    const picked = await api.pickComfyWorkflow();
+    if (!picked) {
+      $('muStatus').textContent = `已取消：需要选择工作流文件 ${binding.ref}`;
+      return;
+    }
+    if (picked.name !== binding.ref) {
+      $('muStatus').textContent = `选择的工作流与绑定不一致（绑定 ${binding.ref}，选择 ${picked.name}）`;
+      return;
+    }
+    text = picked.text || '';
+    musicState.workflowName = picked.name;
+    musicState.workflowText = text;
+    if (!text) {
+      $('muStatus').textContent = '工作流文件为空：' + picked.name;
+      return;
+    }
+  }
+  $('muMake').disabled = true;
+  $('muStatus').textContent = '已提交 ComfyUI 工作流，等待产出…';
+  try {
+    const res = await api.comfyRun({ projectId, workflow: text, prompt });
+    if (res && res.ok) {
+      const item = (res.items || []).find((entry) => entry && entry.path);
+      musicState.outputPath = item ? item.path : '';
+      musicState.outputName = item ? (item.name || item.path) : '';
+      $('muStatus').textContent = item
+        ? '已生成：' + musicState.outputName
+        : '已提交任务，ComfyUI 未返回文件路径';
+      if (item) {
+        $('muUse').style.display = '';
+        $('muUse').disabled = false;
+      }
+    } else {
+      $('muStatus').textContent = '生成失败：' + ((res && res.error) || '未知错误');
+    }
+  } catch (err) {
+    $('muStatus').textContent = '生成失败：' + errText(err);
+  } finally {
+    $('muMake').disabled = false;
+    renderMusicBind();
+  }
+}
+
+if ($('psSearch')) {
+  $('psSearch').addEventListener('input', (e) => {
+    presetState.search = e.target.value || '';
+    renderPresetList();
+  });
+}
+if ($('psKind')) {
+  $('psKind').onchange = () => {
+    presetState.kind = $('psKind').value;
+    renderPresetList();
+  };
+}
+[
+  ['psDefImage', 'imagePresetId'], ['psDefRatio', 'imageRatio'], ['psDefCount', 'imageCount'],
+  ['psDefVideo', 'videoPresetId'], ['psDefDuration', 'videoDuration'],
+  ['psDefAudio', 'audioPresetId'], ['psDefMusic', 'musicPresetId'], ['psDefTemplate', 'templateId'],
+].forEach(([id, key]) => {
+  const control = $(id);
+  if (control) control.onchange = () => savePresetDefault(key, control);
+});
+if ($('psBindKind')) $('psBindKind').onchange = syncPresetBindKind;
+if ($('psBindSave')) $('psBindSave').onclick = savePresetBind;
+if ($('psBindCancel')) $('psBindCancel').onclick = () => $('psBindModal').classList.remove('show');
+if ($('psBindModal')) {
+  $('psBindModal').addEventListener('click', (e) => {
+    if (e.target === $('psBindModal')) $('psBindModal').classList.remove('show');
+  });
+  $('psBindModal').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      $('psBindModal').classList.remove('show');
+    }
+  });
+}
+if ($('muPreset')) {
+  $('muPreset').onchange = () => {
+    musicState.outputPath = '';
+    musicState.outputName = '';
+    const use = $('muUse');
+    if (use) {
+      use.style.display = 'none';
+      use.disabled = true;
+    }
+    $('muStatus').textContent = '';
+    renderMusicBind();
+  };
+}
+if ($('muMake')) $('muMake').onclick = runMusicMake;
+if ($('muUse')) {
+  $('muUse').onclick = () => {
+    if (!musicState.outputPath) return;
+    go('timeline');
+    toast('配乐已就绪：' + musicState.outputName + '，请在时间线音频轨手动加入');
+  };
+}
+if ($('muBindGo')) {
+  $('muBindGo').onclick = async () => {
+    await openSettings();
+    switchSettingsPage('presets');
+  };
+}
+
+/* ── 命令审批 ──
+   提案 → 批准 → 执行 → 撤销，全部走主进程 commandPolicy，前端不持有授权状态 */
+
+const CMD_STATUS_TEXT = {
+  pending: '待审批',
+  approved: '已批准',
+  rejected: '已拒绝',
+  consumed: '已执行',
+  expired: '已超时',
+};
+const CMD_SCOPE_TEXT = { exact: '该命令', kind: '同类' };
+let cmdBound = false;
+
+function cmdEsc(text) {
+  return String(text ?? '').replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[ch]));
+}
+
+function cmdTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function cmdProposalNode(item) {
+  const danger = item.risk === 'danger';
+  let ops = '';
+  if (item.status === 'pending') {
+    ops = [
+      `<button class="btn" data-cmd="approve" data-id="${item.id}" data-scope="once">批准一次</button>`,
+      `<button class="btn" data-cmd="approve" data-id="${item.id}" data-scope="exact">总是允许该命令</button>`,
+      `<button class="btn" data-cmd="approve" data-id="${item.id}" data-scope="kind">总是允许 ${cmdEsc(item.kind)} 类</button>`,
+      `<button class="btn danger" data-cmd="reject" data-id="${item.id}">拒绝</button>`,
+    ].join('');
+  } else if (item.status === 'approved') {
+    ops = `<button class="btn" data-cmd="run" data-id="${item.id}">执行</button>`;
+  }
+  return `<div class="cmd-item${item.status === 'pending' ? ' pending' : ''}${danger ? ' danger' : ''}">
+    <div class="cmd-item-top">
+      <span class="cmd-badge${danger ? ' danger' : ''}">${CMD_STATUS_TEXT[item.status] || item.status}</span>
+      <span class="cmd-meta">${cmdTime(item.createdAt)} · ${item.source === 'agent' ? 'Agent' : '手动'}</span>
+    </div>
+    <div class="cmd-code" title="${cmdEsc(item.command)}">${cmdEsc(item.command)}</div>
+    ${item.reason ? `<div class="cmd-meta">${cmdEsc(item.reason)}</div>` : ''}
+    ${ops ? `<div class="cmd-ops">${ops}</div>` : ''}
+  </div>`;
+}
+
+function cmdApprovalNode(item) {
+  const label = item.scope === 'exact' ? item.command : `${item.kind} 类命令`;
+  return `<div class="cmd-item">
+    <div class="cmd-item-top">
+      <span class="cmd-badge ok">${CMD_SCOPE_TEXT[item.scope] || item.scope}</span>
+      <span class="cmd-meta">命中 ${item.hits} 次 · ${cmdTime(item.createdAt)}</span>
+    </div>
+    <div class="cmd-code" title="${cmdEsc(label)}">${cmdEsc(label)}</div>
+    <div class="cmd-ops"><button class="btn danger" data-cmd="revoke" data-id="${item.id}">撤销</button></div>
+  </div>`;
+}
+
+async function renderCommands() {
+  if (!api.command) return;
+  const state = await api.command.list();
+  const proposals = state.proposals || [];
+  const approvals = state.approvals || [];
+  const pending = proposals.filter((item) => item.status === 'pending');
+  const history = proposals.filter((item) => item.status !== 'pending').slice(0, 20);
+
+  $('cmdPendingCount').textContent = String(pending.length);
+  $('cmdApprovalCount').textContent = String(approvals.length);
+  $('cmdPending').innerHTML = pending.length
+    ? pending.map(cmdProposalNode).join('')
+    : '<div class="cmd-empty">没有待审批命令</div>';
+  $('cmdHistory').innerHTML = history.length
+    ? history.map(cmdProposalNode).join('')
+    : '<div class="cmd-empty">暂无记录</div>';
+  $('cmdApprovals').innerHTML = approvals.length
+    ? approvals.map(cmdApprovalNode).join('')
+    : '<div class="cmd-empty">没有持久授权</div>';
+  $('cmdAutomation').checked = Boolean(state.automation);
+  cmdBind();
+}
+
+function cmdBind() {
+  if (cmdBound || !api.command) return;
+  cmdBound = true;
+
+  ['cmdPending', 'cmdHistory', 'cmdApprovals'].forEach((containerId) => {
+    $(containerId).addEventListener('click', async (event) => {
+      const btn = event.target.closest('button[data-cmd]');
+      if (!btn) return;
+      const { cmd, id: targetId, scope } = btn.dataset;
+      btn.disabled = true;
+      try {
+        if (cmd === 'approve') await api.command.approve(targetId, scope);
+        else if (cmd === 'reject') await api.command.reject(targetId);
+        else if (cmd === 'revoke') await api.command.revoke(targetId);
+        else if (cmd === 'run') {
+          const res = await api.command.run(targetId);
+          toast(res.ok ? `命令执行成功（来源：${res.via}）` : `命令未通过：${res.output}`);
+        }
+      } catch (err) {
+        toast('操作失败：' + (err?.message || err));
+      } finally {
+        await renderCommands();
+      }
+    });
+  });
+
+  $('cmdAutomation').addEventListener('change', async (event) => {
+    await api.command.automation(event.target.checked);
+    await renderCommands();
+  });
+
+  $('cmdRevokeAll').addEventListener('click', async () => {
+    const state = await api.command.list();
+    for (const item of state.approvals || []) await api.command.revoke(item.id);
+    toast('白名单已清空');
+    await renderCommands();
+  });
+
+  $('cmdPropose').addEventListener('click', async () => {
+    const value = $('cmdInput').value.trim();
+    if (!value) return;
+    await api.command.propose(value);
+    $('cmdInput').value = '';
+    await renderCommands();
+  });
+
+  $('cmdInput').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') $('cmdPropose').click();
+  });
+
+  api.command.onChange(() => {
+    const page = $('page-commands');
+    if (page && page.classList.contains('active')) renderCommands();
+  });
+}
+
+/* ── 常驻 MCP ── */
+
+const MCP_STATUS_TEXT = { stopped: '已停止', starting: '启动中', ready: '就绪', error: '错误' };
+const MCP_STATUS_CLASS = { ready: ' ok', error: ' danger' };
+let mcpBound = false;
+
+function mcpNode(item) {
+  const badge = MCP_STATUS_CLASS[item.status] || '';
+  const tools = item.tools || [];
+  const chips = tools.slice(0, 12).map(
+    (tool) => `<span class="mcp-tool" title="${cmdEsc(tool.description || '')}">${cmdEsc(tool.name)}</span>`,
+  );
+  if (tools.length > 12) chips.push(`<span class="mcp-tool">+${tools.length - 12}</span>`);
+  const meta = [
+    item.pid ? `pid ${item.pid}` : '',
+    tools.length ? `${tools.length} 个工具` : '',
+    item.restarts ? `重连 ${item.restarts} 次` : '',
+  ].filter(Boolean).join(' · ');
+  return `<div class="cmd-item${item.status === 'error' ? ' danger' : ''}">
+    <div class="cmd-item-top">
+      <span class="cmd-badge${badge}">${MCP_STATUS_TEXT[item.status] || item.status}</span>
+      <span class="cmd-meta">${cmdEsc(item.name)}</span>
+      <span class="cmd-meta" style="margin-top:0;margin-left:auto">${meta}</span>
+    </div>
+    <div class="cmd-code" title="${cmdEsc(item.command)}">${cmdEsc(item.command)}</div>
+    ${item.error ? `<div class="cmd-meta">${cmdEsc(item.error)}</div>` : ''}
+    ${tools.length ? `<div class="mcp-tools">${chips.join('')}</div>` : ''}
+    <div class="cmd-ops">
+      ${item.enabled
+        ? `<button class="btn" data-mcp="toggle" data-id="${item.id}" data-enabled="0">停用</button>`
+        : `<button class="btn" data-mcp="toggle" data-id="${item.id}" data-enabled="1">启用</button>`}
+      <button class="btn" data-mcp="restart" data-id="${item.id}">重启</button>
+      <button class="btn danger" data-mcp="remove" data-id="${item.id}">删除</button>
+    </div>
+  </div>`;
+}
+
+async function renderMcp() {
+  if (!api.mcp) return;
+  const list = await api.mcp.list();
+  $('mcpCount').textContent = String(list.length);
+  $('mcpList').innerHTML = list.length
+    ? list.map(mcpNode).join('')
+    : '<div class="cmd-empty">还没有常驻服务，右侧填一条命令即可拉起</div>';
+  mcpBind();
+}
+
+function mcpBind() {
+  if (mcpBound || !api.mcp) return;
+  mcpBound = true;
+
+  $('mcpList').addEventListener('click', async (event) => {
+    const btn = event.target.closest('button[data-mcp]');
+    if (!btn) return;
+    const { mcp: action, id: targetId, enabled } = btn.dataset;
+    btn.disabled = true;
+    try {
+      if (action === 'toggle') await api.mcp.toggle(targetId, enabled === '1');
+      else if (action === 'restart') await api.mcp.restart(targetId);
+      else if (action === 'remove') await api.mcp.remove(targetId);
+    } catch (err) {
+      toast('操作失败：' + (err?.message || err));
+    } finally {
+      await renderMcp();
+    }
+  });
+
+  $('mcpSave').addEventListener('click', async () => {
+    const name = $('mcpName').value.trim();
+    const command = $('mcpCommand').value.trim();
+    const args = $('mcpArgs').value.trim();
+    const token = $('mcpToken').value.trim();
+    if (!name || !command) {
+      toast('名称与启动命令必填');
+      return;
+    }
+    try {
+      const saved = await api.mcp.upsert({ name, command, args, token, enabled: true });
+      // upsert 只落配置，显式 toggle(true) 才真正拉起会话
+      await api.mcp.toggle(saved.id, true);
+      $('mcpName').value = '';
+      $('mcpCommand').value = '';
+      $('mcpArgs').value = '';
+      $('mcpToken').value = '';
+      toast('已保存并启动 ' + saved.name);
+    } catch (err) {
+      toast('保存失败：' + (err?.message || err));
+    }
+    await renderMcp();
+  });
+
+  $('mcpOpenDir').addEventListener('click', () => api.mcp.openDir());
+
+  api.mcp.onChange(() => {
+    const page = $('page-mcp');
+    if (page && page.classList.contains('active')) renderMcp();
+  });
+}
+
+/* ── 目录授权 ── */
+
+const GRANT_MODE_TEXT = { ro: '只读', rw: '读写' };
+let grantBound = false;
+
+function grantNode(item) {
+  const expires = item.expiresAt ? `至 ${cmdTime(item.expiresAt)}` : '永久';
+  return `<div class="cmd-item">
+    <div class="cmd-item-top">
+      <span class="cmd-badge${item.mode === 'rw' ? ' ok' : ''}">${GRANT_MODE_TEXT[item.mode] || item.mode}</span>
+      <span class="cmd-meta">命中 ${item.hits || 0} 次 · ${expires}</span>
+    </div>
+    <div class="cmd-code" title="${cmdEsc(item.path)}">${cmdEsc(item.path)}</div>
+    <div class="cmd-ops"><button class="btn danger" data-grant="revoke" data-id="${item.id}">撤销</button></div>
+  </div>`;
+}
+
+async function renderGrants() {
+  if (!api.files) return;
+  const policy = await api.files.policy();
+  const grants = policy.grants || [];
+  $('grantCount').textContent = String(grants.length);
+  $('grantList').innerHTML = grants.length
+    ? grants.map(grantNode).join('')
+    : '<div class="cmd-empty">没有额外授权的目录</div>';
+  $('grantMode').value = policy.mode || 'granted';
+  grantBind();
+}
+
+function grantBind() {
+  if (grantBound || !api.files) return;
+  grantBound = true;
+
+  $('grantList').addEventListener('click', async (event) => {
+    const btn = event.target.closest('button[data-grant]');
+    if (!btn) return;
+    btn.disabled = true;
+    try {
+      await api.files.revoke(btn.dataset.id);
+    } catch (err) {
+      toast('撤销失败：' + (err?.message || err));
+    } finally {
+      await renderGrants();
+    }
+  });
+
+  $('grantMode').addEventListener('change', async (event) => {
+    try {
+      await api.files.mode(event.target.value);
+      toast('访问档位已切换');
+    } catch (err) {
+      toast('切换失败：' + (err?.message || err));
+    }
+    await renderGrants();
+  });
+
+  $('grantPick').addEventListener('click', async () => {
+    const picked = await api.files.pick();
+    if (picked) $('grantPath').value = picked;
+  });
+
+  $('grantAdd').addEventListener('click', async () => {
+    const target = $('grantPath').value.trim();
+    if (!target) {
+      toast('请填写目录路径');
+      return;
+    }
+    try {
+      await api.files.grant(target, $('grantAccess').value, Number($('grantTtl').value) || 0);
+      $('grantPath').value = '';
+      toast('已授权');
+    } catch (err) {
+      toast('授权失败：' + (err?.message || err));
+    }
+    await renderGrants();
+  });
+
+  $('grantClear').addEventListener('click', async () => {
+    await api.files.revokeAll();
+    toast('授权已清空');
+    await renderGrants();
+  });
+
+  api.files.onChange(() => {
+    const page = $('page-grants');
+    if (page && page.classList.contains('active')) renderGrants();
+  });
+}
+
+/* ── 下载与诊断 ── */
+
+const DL_STATUS_TEXT = {
+  queued: '排队中',
+  running: '下载中',
+  paused: '已暂停',
+  done: '已完成',
+  error: '失败',
+  cancelled: '已取消',
+};
+const DL_FILL_CLASS = { done: ' done', error: ' error', cancelled: ' error' };
+let dlBound = false;
+let dlTimer = 0;
+
+function dlSize(bytes) {
+  const n = Number(bytes) || 0;
+  if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + 'MB';
+  if (n >= 1024) return Math.round(n / 1024) + 'KB';
+  return n + 'B';
+}
+
+function dlNode(item) {
+  const percent = Number(item.percent) || 0;
+  const ops = [];
+  if (item.status === 'running' || item.status === 'queued') {
+    ops.push(`<button class="btn" data-dl="pause" data-id="${item.id}">暂停</button>`);
+  }
+  if (item.status === 'paused') {
+    ops.push(`<button class="btn" data-dl="resume" data-id="${item.id}">继续</button>`);
+  }
+  if (item.status === 'error') {
+    ops.push(`<button class="btn" data-dl="resume" data-id="${item.id}">重试</button>`);
+  }
+  if (item.status === 'done') {
+    ops.push(`<button class="btn" data-dl="reveal" data-id="${item.id}">定位文件</button>`);
+  }
+  if (item.status !== 'done' && item.status !== 'cancelled') {
+    ops.push(`<button class="btn danger" data-dl="cancel" data-id="${item.id}">取消</button>`);
+  }
+  const badge = item.status === 'done' ? ' ok' : item.status === 'error' ? ' danger' : '';
+  return `<div class="cmd-item">
+    <div class="cmd-item-top">
+      <span class="cmd-badge${badge}">${DL_STATUS_TEXT[item.status] || item.status}</span>
+      <span class="cmd-code" title="${cmdEsc(item.url)}">${cmdEsc(item.name)}</span>
+    </div>
+    <div class="cmd-meta">${dlSize(item.bytes)}${item.total ? ' / ' + dlSize(item.total) : ''} · ${percent}%</div>
+    ${item.error ? `<div class="cmd-meta cmd-error">失败原因：${cmdEsc(item.error)}</div>` : ''}
+    <div class="dl-bar"><div class="dl-fill${DL_FILL_CLASS[item.status] || ''}" style="width:${Math.min(100, Math.max(0, percent))}%"></div></div>
+    ${ops.length ? `<div class="cmd-ops">${ops.join('')}</div>` : ''}
+  </div>`;
+}
+
+function diagPerfNode(perf) {
+  if (!perf) return '<div class="cmd-empty">状态不可用</div>';
+  const rows = [
+    ['应用版本', `${perf.runtime.app} · Electron ${perf.runtime.electron}`],
+    ['运行时长', `${perf.uptimeSec} 秒`],
+    ['内存', `RSS ${perf.memory.rss}MB / Heap ${perf.memory.heapUsed}MB`],
+    ['系统', `${perf.system.platform} · ${perf.system.cpus} 核 · 可用 ${perf.system.freeMem}MB`],
+    ['轨迹条数', String(perf.traceLines)],
+  ];
+  return `<div class="cmd-item">${rows
+    .map(([key, value]) => `<div class="diag-kv"><span>${key}</span><b>${cmdEsc(value)}</b></div>`)
+    .join('')}</div>`;
+}
+
+function diagTraceNode(entry) {
+  const time = cmdTime(entry.at);
+  if (entry.kind === 'note') {
+    return `<div class="diag-line">${time} · 标记 · ${cmdEsc(entry.note || '')}</div>`;
+  }
+  const calls = (entry.toolCalls || []).join(' ');
+  const text = entry.text ? ' · ' + cmdEsc(String(entry.text).slice(0, 80)) : '';
+  return `<div class="diag-line">${time} · 第 ${entry.turn ?? '?'} 回合${calls ? ' · ' + cmdEsc(calls) : ''}${text}</div>`;
+}
+
+async function renderDownloads() {
+  if (!api.downloads) return;
+  const [items, perf, trace, caps, storage] = await Promise.all([
+    api.downloads.list(),
+    api.diag.perf(),
+    api.diag.trace(20),
+    api.local ? api.local.capabilities() : Promise.resolve(null),
+    api.local ? api.local.storage() : Promise.resolve(null),
+  ]);
+  $('dlCount').textContent = String(items.length);
+  $('dlList').innerHTML = items.length ? items.map(dlNode).join('') : '<div class="cmd-empty">队列为空</div>';
+  $('diagPerf').innerHTML = diagPerfNode(perf);
+  $('localCaps').innerHTML = localCapsNode(caps, storage);
+  $('diagCount').textContent = String(trace.length);
+  $('diagTrace').innerHTML = trace.length
+    ? trace.slice().reverse().map(diagTraceNode).join('')
+    : '<div class="cmd-empty">还没有轨迹</div>';
+  dlBind();
+}
+
+function localCapsNode(caps, storage) {
+  if (!caps) return '<div class="cmd-empty">能力信息不可用</div>';
+  const enabled = Object.entries(caps.features || {})
+    .filter(([, value]) => value === true)
+    .map(([key]) => key);
+  const rows = [
+    ['版本', `${caps.version} · Electron ${caps.runtime.electron}`],
+    ['平台', caps.runtime.platform],
+    ['已启用', enabled.join(' / ') || '—'],
+    ['计数', `MCP ${caps.counts.mcpServers} 服务 / ${caps.counts.mcpTools} 工具 · 授权 ${caps.counts.grants} · 待审批 ${caps.counts.pendingCommands}`],
+    ['存储', storage ? `${dlSize(storage.totalBytes)}（${(storage.buckets || []).map((b) => b.name + ' ' + dlSize(b.bytes)).join(' · ')}）` : '—'],
+  ];
+  return `<div class="cmd-item">${rows
+    .map(([key, value]) => `<div class="diag-kv"><span>${key}</span><b>${cmdEsc(value)}</b></div>`)
+    .join('')}</div>`;
+}
+
+function dlSchedule() {
+  const page = $('page-downloads');
+  if (!page || !page.classList.contains('active')) return;
+  if (dlTimer) return;
+  dlTimer = setTimeout(() => {
+    dlTimer = 0;
+    renderDownloads();
+  }, 250);
+}
+
+function dlBind() {
+  if (dlBound || !api.downloads) return;
+  dlBound = true;
+
+  $('dlList').addEventListener('click', async (event) => {
+    const btn = event.target.closest('button[data-dl]');
+    if (!btn) return;
+    btn.disabled = true;
+    try {
+      const { dl: action, id } = btn.dataset;
+      if (action === 'pause') await api.downloads.pause(id);
+      else if (action === 'resume') await api.downloads.resume(id);
+      else if (action === 'cancel') await api.downloads.cancel(id);
+      else if (action === 'reveal') await api.downloads.reveal(id);
+    } catch (err) {
+      toast('操作失败：' + (err?.message || err));
+    } finally {
+      await renderDownloads();
+    }
+  });
+
+  $('dlAdd').addEventListener('click', async () => {
+    const url = $('dlUrl').value.trim();
+    if (!url) {
+      toast('请填写下载地址');
+      return;
+    }
+    try {
+      await api.downloads.enqueue(url);
+      $('dlUrl').value = '';
+    } catch (err) {
+      toast('添加失败：' + (err?.message || err));
+    }
+    await renderDownloads();
+  });
+
+  $('dlUrl').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') $('dlAdd').click();
+  });
+
+  $('dlOpenDir').addEventListener('click', () => api.downloads.openDir());
+  $('diagOpenDir').addEventListener('click', () => api.diag.openDir());
+
+  $('diagMark').addEventListener('click', async () => {
+    await api.diag.mark('手动标记 · ' + new Date().toLocaleString());
+    toast('已记录标记');
+    await renderDownloads();
+  });
+
+  $('diagExport').addEventListener('click', async () => {
+    try {
+      const res = await api.diag.export();
+      toast('报告已导出：' + String(res.file || '').split(/[\\/]/).pop());
+    } catch (err) {
+      toast('导出失败：' + (err?.message || err));
+    }
+    await renderDownloads();
+  });
+
+  api.downloads.onChange(() => dlSchedule());
+
+  const localBtn = (id, run) => {
+    const el = $(id);
+    if (!el || !api.local) return;
+    el.addEventListener('click', async () => {
+      try {
+        const res = await run();
+        if (res && res.ok === false) toast(`失败：${res.error || '未知错误'}`);
+      } catch (err) {
+        toast('操作失败：' + (err?.message || err));
+      }
+      await renderDownloads();
+    });
+  };
+
+  localBtn('localClearCache', async () => {
+    const res = await api.local.clearCache();
+    toast(`缓存已清理（${res.entries} 项）`);
+    return res;
+  });
+  localBtn('localClearLogs', async () => {
+    const res = await api.local.clearLogs();
+    toast(`日志已清理（${res.removed} 个文件）`);
+    return res;
+  });
+  localBtn('localClearTemp', async () => {
+    const res = await api.local.clearTemp();
+    toast(`临时文件已清理（${res.removed} 个）`);
+    return res;
+  });
+  localBtn('localNotify', async () => {
+    const res = await api.local.notify('mCodex Studio', '通知通道工作正常');
+    toast(res.ok ? '已发送系统通知' : `通知不可用：${res.error || ''}`);
+    return res;
+  });
+}
+
+/* ── 一键成片：协同作业与学习进化 ── */
+const PD_STAGES = [['script', '剧本'], ['board', '分镜'], ['images', '生图'], ['quality', '质检'], ['retry', '重拍'], ['timeline', '时间线'], ['export', '导出'], ['learn', '学习']];
+let pdBound = false;
+let pdVideoPath = '';
+let pdLogCount = 0;
+
+function pdEnsureStages() {
+  const box = $('pdStages');
+  if (!box || box.childElementCount) return;
+  for (const [id, label] of PD_STAGES) {
+    const el = document.createElement('span');
+    el.className = 'pd-stage';
+    el.dataset.stage = id;
+    el.textContent = label;
+    box.appendChild(el);
+  }
+}
+
+function pdMarkStage(stage) {
+  const idx = PD_STAGES.findIndex(([id]) => id === stage);
+  document.querySelectorAll('#pdStages .pd-stage').forEach((el) => {
+    const i = PD_STAGES.findIndex(([id]) => id === el.dataset.stage);
+    el.classList.toggle('done', idx > -1 && i < idx);
+    el.classList.toggle('active', i === idx);
+  });
+}
+
+function pdLog(message) {
+  const box = $('pdLog');
+  if (!box) return;
+  const line = document.createElement('div');
+  line.className = 'pd-item';
+  line.textContent = String(message || '');
+  box.appendChild(line);
+  pdLogCount += 1;
+  if (pdLogCount > 200) box.removeChild(box.firstChild);
+  box.scrollTop = box.scrollHeight;
+}
+
+async function renderProduce() {
+  pdEnsureStages();
+  if (!pdBound) {
+    pdBound = true;
+    api.produce.onProgress((p) => {
+      if (!p) return;
+      if (p.stage !== 'log') pdMarkStage(p.stage);
+      if (p.message) pdLog((p.role ? `[${p.role}] ` : '') + p.message);
+      if (p.stage === 'done' || p.stage === 'error' || p.stage === 'cancelled') setTimeout(renderProduce, 300);
+    });
+  }
+  const status = await api.produce.status();
+  if (status && status.stage) pdMarkStage(status.stage);
+  const result = status && status.result;
+  const roles = (result && result.state && result.state.roles) || [];
+  $('pdRoleCount').textContent = String(roles.length);
+  const roleBox = $('pdRoles');
+  roleBox.innerHTML = '';
+  if (!roles.length) {
+    const empty = document.createElement('div');
+    empty.className = 'pd-item pd-dim';
+    empty.textContent = '开始制片后，这里会显示编剧 / 分镜 / 评审角色的协同记录与经验召回';
+    roleBox.appendChild(empty);
+  }
+  for (const role of roles) {
+    const item = document.createElement('div');
+    item.className = 'pd-item';
+    const title = document.createElement('b');
+    title.textContent = `${role.stage} · ${role.roleName || '通用 Agent'}（${role.mode}）`;
+    const meta = document.createElement('div');
+    meta.className = 'pd-dim';
+    meta.textContent = `召回经验 ${role.recalled || 0} 条 · ${role.summary || ''}`;
+    item.append(title, meta);
+    roleBox.appendChild(item);
+  }
+  const shots = (result && result.shots) || [];
+  $('pdShotCount').textContent = String(shots.length);
+  const shotBox = $('pdShots');
+  shotBox.innerHTML = '';
+  for (const shot of shots) {
+    const item = document.createElement('div');
+    item.className = 'pd-item';
+    item.textContent = `镜 ${shot.no} · `;
+    const st = document.createElement('span');
+    st.className = shot.failed ? 'pd-bad' : 'pd-good';
+    st.textContent = shot.failed ? '未通过（已跳过）' : '通过';
+    item.appendChild(st);
+    shotBox.appendChild(item);
+  }
+  pdVideoPath = (result && result.video) || '';
+  $('pdOpenVideo').hidden = !pdVideoPath;
+  $('pdOpenReport').hidden = !(result && result.projectId);
+  await refreshLearnPanel(result && result.learn);
+}
+
+async function refreshLearnPanel(latest) {
+  try {
+    const stats = await api.learn.stats();
+    const box = $('pdLearn');
+    box.innerHTML = '';
+    const rows = [
+      `累计作业 ${stats.runs} 次 · 平均一次通过率 ${Math.round((stats.avgFirstPassRate || 0) * 100)}% · 平均重拍 ${stats.avgRetries || 0} 次`,
+      `进化候选 ${stats.candidates} 个待采纳 · 已常驻 ${stats.adopted} 个`,
+    ];
+    if (latest) rows.push(`本次：新增候选 ${latest.candidates || 0} 个 · 黄金样本 ${latest.golden || 0} 条`);
+    for (const text of rows) {
+      const item = document.createElement('div');
+      item.className = 'pd-item';
+      item.textContent = text;
+      box.appendChild(item);
+    }
+  } catch {
+    /* 统计不可用不阻塞 */
+  }
+}
+
+async function pdEnsureProject() {
+  if (state.current && state.current.id) return state.current.id;
+  const created = await createProject();
+  return created ? created.id : null;
+}
+
+if ($('pdStart')) {
+  $('pdStart').onclick = async () => {
+    const projectId = await pdEnsureProject();
+    if (!projectId) return;
+    const res = await api.produce.start({
+      projectId,
+      script: $('pdScript').value.trim(),
+      instruction: $('pdInstruction').value.trim(),
+    });
+    if (!res || res.ok === false) return toast((res && res.error) || '无法开始制片');
+    $('pdLog').innerHTML = '';
+    pdLogCount = 0;
+    pdMarkStage('script');
+    toast('制片已开始');
+  };
+}
+if ($('pdCancel')) $('pdCancel').onclick = () => api.produce.cancel();
+if ($('pdCheck')) {
+  $('pdCheck').onclick = async () => {
+    const projectId = await pdEnsureProject();
+    if (!projectId) return;
+    const res = await api.produce.check(projectId);
+    if (!res || res.ok === false) return toast((res && res.error) || '质检失败');
+    const report = res.report;
+    $('pdOpenReport').hidden = false;
+    const box = $('pdShots');
+    box.innerHTML = '';
+    $('pdShotCount').textContent = String(report.total);
+    const issuesByNo = {};
+    for (const issue of report.issues) (issuesByNo[issue.no] = issuesByNo[issue.no] || []).push(issue.detail);
+    for (let no = 1; no <= report.total; no += 1) {
+      const item = document.createElement('div');
+      item.className = 'pd-item';
+      item.textContent = `镜 ${no} · ${issuesByNo[no] ? issuesByNo[no].join('；') : '通过'}`;
+      box.appendChild(item);
+    }
+    toast(`质检完成：${report.total} 镜，${report.issues.length} 项问题`);
+  };
+}
+if ($('pdOpenVideo')) $('pdOpenVideo').onclick = () => { if (pdVideoPath) api.open('path', pdVideoPath); };
+if ($('pdOpenReport')) {
+  $('pdOpenReport').onclick = () => {
+    if (state.current) api.open('path', `${state.info.projectRoot}/${state.current.id}/quality.md`);
+  };
+}
+if ($('sComfyDirPick')) {
+  $('sComfyDirPick').onclick = async () => {
+    try {
+      const picked = await api.files.pick($('sComfyDir').value.trim());
+      if (!picked) return;
+      $('sComfyDir').value = picked;
+      await saveCoreSettings();
+      toast(`ComfyUI 目录已设为 ${picked}`);
+    } catch (err) {
+      toast(`选择目录失败：${(err && err.message) || err}`);
+    }
+  };
+}
+if ($('homeProduce')) {
+  $('homeProduce').onclick = () => {
+    const prompt = $('homePrompt').value.trim();
+    go('produce');
+    if (prompt) $('pdScript').value = prompt;
+  };
+}
+
+/* ── 学习进化候选 ── */
+async function renderLearnCandidates() {
+  const box = $('learnCandList');
+  if (!box) return;
+  try {
+    const [list, stats] = await Promise.all([api.learn.candidates(), api.learn.stats()]);
+    $('learnStatsLine').textContent = `作业 ${stats.runs} 次 · 一次通过率 ${Math.round((stats.avgFirstPassRate || 0) * 100)}% · 候选 ${stats.candidates} · 已常驻 ${stats.adopted}`;
+    box.innerHTML = '';
+    if (!list.length) {
+      const empty = document.createElement('div');
+      empty.className = 'pd-item pd-dim';
+      empty.textContent = '暂无候选；同类修正成功 3 次后会自动生成，采纳才会常驻';
+      box.appendChild(empty);
+      return;
+    }
+    for (const item of list) {
+      const row = document.createElement('div');
+      row.className = 'pd-item';
+      const title = document.createElement('b');
+      title.textContent = `${item.name}（${item.desc}）`;
+      const body = document.createElement('div');
+      body.className = 'pd-dim';
+      body.textContent = item.body || '';
+      const ops = document.createElement('div');
+      ops.className = 'cmd-ops';
+      const adopt = document.createElement('button');
+      adopt.className = 'btn primary';
+      adopt.textContent = '采纳';
+      adopt.onclick = async () => {
+        await api.learn.adopt(item.id);
+        renderLearnCandidates();
+        renderSkillLib();
+        toast('已采纳为常驻技能');
+      };
+      const dismiss = document.createElement('button');
+      dismiss.className = 'btn';
+      dismiss.textContent = '忽略';
+      dismiss.onclick = async () => {
+        await api.learn.dismiss(item.id);
+        renderLearnCandidates();
+      };
+      ops.append(adopt, dismiss);
+      row.append(title, body, ops);
+      box.appendChild(row);
+    }
+  } catch {
+    /* 读取失败不阻塞技能页 */
+  }
+}
+

@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'" />
+<title>mCodex</title>
+<style>
+  :root {
+    --bg: #0f1116;
+    --panel: #161922;
+    --panel-2: #1c2029;
+    --border: #262b36;
+    --text: #d7dbe3;
+    --muted: #7c8494;
+    --brand: #35c46a;
+    --warn: #e0b341;
+    --danger: #e2544a;
+    --mono: ui-monospace, SFMono-Regular, Consolas, 'Cascadia Mono', 'Microsoft YaHei', monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.6 'Microsoft YaHei', -apple-system, 'Segoe UI', sans-serif;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+    -webkit-app-region: drag;
+  }
+  header .logo { font-weight: 600; letter-spacing: .5px; }
+  header .logo span { color: var(--brand); }
+  .pill {
+    font: 12px/1.8 var(--mono);
+    color: var(--muted);
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 2px 10px;
+  }
+  #status { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+  #dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .running #dot { background: var(--brand); }
+  #toolbar {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto auto;
+    gap: 10px;
+    align-items: center;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+  }
+  #toolbar label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 4px; }
+  input[type="text"] {
+    width: 100%;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    padding: 6px 9px;
+    font: 12px var(--mono);
+    outline: none;
+  }
+  input[type="text"]:focus { border-color: var(--brand); }
+  .checks { display: flex; gap: 14px; padding-top: 16px; font-size: 12px; color: var(--muted); }
+  .checks label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+  #log {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px 16px 8px;
+    font: 13px/1.7 var(--mono);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .line { margin: 1px 0; }
+  .line.tool { color: #6fd3a0; margin-top: 8px; }
+  .line.result { color: var(--muted); padding-left: 16px; }
+  .line.verify { color: var(--warn); margin-top: 6px; }
+  .line.ok { color: var(--brand); }
+  .line.err { color: var(--danger); }
+  .line.head { color: #7aa2f7; font-weight: 600; margin-top: 14px; }
+  .line.dim { color: var(--muted); }
+  .line.user {
+    color: #cdd6e4;
+    border-left: 2px solid #3d4657;
+    padding-left: 10px;
+    margin: 12px 0;
+  }
+  #approval {
+    display: none;
+    margin: 0 16px 8px;
+    padding: 12px 14px;
+    border: 1px solid var(--warn);
+    border-radius: 8px;
+    background: #221d10;
+    font-size: 13px;
+  }
+  #approval.show { display: block; }
+  #approval .q { color: #f0d9a0; margin-bottom: 10px; font-family: var(--mono); font-size: 12px; }
+  .btns { display: flex; gap: 8px; }
+  button {
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 6px 14px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--muted); }
+  button.primary { background: var(--brand); border-color: var(--brand); color: #06210f; font-weight: 600; }
+  button.ghost { background: transparent; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  #composer {
+    display: flex;
+    gap: 10px;
+    padding: 12px 16px 16px;
+    border-top: 1px solid var(--border);
+    background: var(--panel);
+  }
+  #task {
+    flex: 1;
+    resize: none;
+    height: 60px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    padding: 9px 11px;
+    font: 13px/1.6 'Microsoft YaHei', sans-serif;
+    outline: none;
+  }
+  #task:focus { border-color: var(--brand); }
+  #send { align-self: stretch; padding: 0 22px; }
+  .hint { font-size: 11px; color: var(--muted); padding: 0 16px 10px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="logo">m<span>Codex</span></div>
+    <div class="pill" id="model">…</div>
+    <div id="status"><span id="dot"></span><span id="statusText">就绪</span></div>
+  </header>
+
+  <div id="toolbar">
+    <div>
+      <label>工作区</label>
+      <input type="text" id="workspace" placeholder="留空则用当前目录" />
+    </div>
+    <div>
+      <label>专家包（可选）</label>
+      <input type="text" id="pack" placeholder="含 .codebuddy-plugin/plugin.json 的目录" />
+    </div>
+    <div class="checks">
+      <label><input type="checkbox" id="verify" checked /> 自动验证</label>
+    </div>
+    <div class="checks">
+      <label><input type="checkbox" id="single" /> 单 Agent</label>
+    </div>
+  </div>
+
+  <div id="log"></div>
+
+  <div id="approval">
+    <div class="q" id="approvalQ"></div>
+    <div class="btns">
+      <button id="btnYes" class="primary">允许</button>
+      <button id="btnAll">总是允许这类</button>
+      <button id="btnNo" class="ghost">拒绝</button>
+    </div>
+  </div>
+
+  <div id="composer">
+    <textarea id="task" placeholder="描述任务，Ctrl+Enter 发送"></textarea>
+    <button id="send" class="primary">发送</button>
+  </div>
+  <div class="hint">Enter 换行 · Ctrl+Enter 发送 · 所有写操作都会先征求你同意</div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const log = $('log');
+  let busy = false;
+
+  function classify(line) {
+    if (/^\s*⏺/.test(line)) return 'tool';
+    if (/^\s*↳/.test(line)) return 'result';
+    if (/^\s*⚙/.test(line)) return 'verify';
+    if (/^\s*[✓]/.test(line)) return 'ok';
+    if (/^\s*[✗✕]/.test(line)) return 'err';
+    if (/^\s*▌/.test(line)) return 'head';
+    return 'dim';
+  }
+
+  function append(text) {
+    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    for (const line of String(text).split('\n')) {
+      const div = document.createElement('div');
+      div.className = 'line ' + classify(line);
+      div.textContent = line.length ? line : ' ';
+      log.appendChild(div);
+    }
+    if (atBottom) log.scrollTop = log.scrollHeight;
+  }
+
+  function setStatus(text, running) {
+    $('statusText').textContent = text;
+    document.body.classList.toggle('running', Boolean(running));
+  }
+
+  function showApproval(payload) {
+    $('approvalQ').textContent = payload.question.trim();
+    $('approval').classList.add('show');
+    const answer = (value) => {
+      window.mcodex.answer(payload.id, value);
+      $('approval').classList.remove('show');
+    };
+    $('btnYes').onclick = () => answer('y');
+    $('btnAll').onclick = () => answer('a');
+    $('btnNo').onclick = () => answer('');
+  }
+
+  async function run() {
+    const task = $('task').value.trim();
+    if (!task || busy) return;
+    busy = true;
+    $('send').disabled = true;
+    setStatus('运行中…', true);
+    append('› ' + task);
+    $('task').value = '';
+
+    try {
+      const res = await window.mcodex.run({
+        task,
+        workspace: $('workspace').value.trim(),
+        packDir: $('pack').value.trim(),
+        useVerify: $('verify').checked,
+        single: $('single').checked,
+      });
+      append(res.ok ? '✓ 完成（' + res.toolCount + ' 次工具调用）' : '✗ ' + res.text);
+    } catch (err) {
+      append('✗ ' + (err && err.message ? err.message : String(err)));
+    } finally {
+      busy = false;
+      $('send').disabled = false;
+      setStatus('就绪', false);
+    }
+  }
+
+  $('send').onclick = run;
+  $('task').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      run();
+    }
+  });
+
+  window.mcodex.onLog(append);
+  window.mcodex.onApproval(showApproval);
+
+  window.mcodex.info().then((info) => {
+    $('model').textContent = info.model;
+    if (!info.hasKey) {
+      append('✗ 未检测到 API Key：请在 .env 或 %USERPROFILE%\\.mcodex\\.env 里配置 AGENT_API_KEY');
+    } else {
+      append('已就绪 · 模型 ' + info.model + ' · ' + info.baseUrl);
+    }
+  });
+</script>
+</body>
+</html>

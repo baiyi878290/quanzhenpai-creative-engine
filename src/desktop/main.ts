@@ -1,0 +1,4518 @@
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, Notification, powerSaveBlocker, session, shell, Tray } from 'electron';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import process from 'node:process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { loadConfig } from '../config.js';
+import { runAgent } from '../agent/agent.js';
+import { runOrchestrated } from '../agent/orchestrator.js';
+import { chat, setLlmFetch } from '../llm.js';
+import { detectVerifyCommand } from '../agent/verify.js';
+import { buildRepoMap } from '../context/repoMap.js';
+import { loadPack, type Pack } from '../pack/loader.js';
+import { Approval } from '../safety.js';
+import { toolsFor } from '../tools/index.js';
+import { c, type IO } from '../tui.js';
+import type { AgentTool, ToolContext } from '../tools/types.js';
+import { ProjectStore } from './store.js';
+import {
+  API_SLOTS,
+  defaultApiConfigs,
+  normalizeApiConfigs,
+  resolveEndpoint,
+  validateApiConfig,
+  PROVIDER_PRESETS,
+  type ApiEndpointConfig,
+} from './apiConfig.js';
+import { runVideoProvider, type VideoProviderId } from './videoProviders.js';
+import { uploadHappywanVideo, uploadTosVideo } from './mediaUpload.js';
+import { ActionBus, type ActionHost, type Shot, type VideoExportRequest } from './actions.js';
+import { HermesRuntime } from './hermes.js';
+import { SkillLibrary } from './skills.js';
+import { CommandPolicy, type ApprovalScope } from './commandPolicy.js';
+import { McpSessionManager } from './mcpSession.js';
+import { FileGrants, type AccessMode, type GrantMode } from './fileGrants.js';
+import { CaptureService } from './capture.js';
+import { DownloadQueue } from './downloads.js';
+import { Diagnostics } from './diagnostics.js';
+import { CH_CAPTURE, CH_COMMAND, CH_DATA, CH_DIAG, CH_DOWNLOAD, CH_EVENT, CH_FILES, CH_IPC, CH_LEARN, CH_LOCAL, CH_MCP, CH_PRODUCE } from './bridge/channels.js';
+import { runProduction, type RoleAgentRequest } from './production.js';
+import { emptyReport, machineCheck, writeQualityFiles } from './quality.js';
+import { learnStats, mineCandidates, recall, recallText } from './experience.js';
+import {
+  copyTree,
+  defaultDataRoot,
+  listDrives,
+  normalizeDir,
+  readPointer,
+  recommendedTarget,
+  resolveDataRoot,
+  rewriteRootPaths,
+  scanTree,
+  validateTarget,
+  volumeSpace,
+  writePointer,
+  ROOT_NAME,
+} from './dataRoot.js';
+import { register, requireFields } from './bridge/router.js';
+import { execCommand } from '../tools/shell.js';
+import { resolveInRoot, setAccessGuard } from '../safety.js';
+import { LIBTV_CATALOG, getVideoModelCapabilities, type VideoGenerationMode } from './presets/libtvCatalog.js';
+import { PROMPT_TEMPLATES } from './presets/promptTemplates.js';
+import { AssistantStore } from './assistant/store.js';
+import { AssistantRuntime } from './assistant/runtime.js';
+import { AssistantWindows } from './assistant/windows.js';
+import { registerAssistantIpc } from './assistant/ipc.js';
+import { pluginStatuses as assistantPluginStates } from './assistant/plugins.js';
+import type { AssistantPermission, AssistantSettings } from './assistant/types.js';
+import { DesktopPet } from './pet.js';
+
+let win: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let isQuitting = false;
+let closePromptOpen = false;
+const pending = new Map<string, (answer: string) => void>();
+let comfyProc: ReturnType<typeof spawn> | null = null;
+/** 进行中的视频生成任务：节点 id → 取消标记（供 video:cancel 使用） */
+const videoJobs = new Map<string, { aborted: boolean }>();
+/** 当前 ffmpeg 子进程，供导出取消使用 */
+let activeFfmpeg: ReturnType<typeof spawn> | null = null;
+/** 导出任务状态：供 export-progress / export-cancel 使用 */
+const exportJob = {
+  running: false,
+  cancelled: false,
+  startedAt: 0,
+  index: 0,
+  total: 0,
+  percent: 0,
+  lastLog: '',
+  error: '',
+};
+
+function videoProgress(payload: {
+  id: string;
+  nodeId?: string;
+  taskId?: string;
+  stage: 'uploading' | 'queued' | 'running' | 'downloading' | 'done';
+  percent: number;
+  elapsed: number;
+  message?: string;
+}) {
+  win?.webContents.send(CH_IPC.videoProgress, payload);
+}
+
+interface MemoryItem {
+  id: string;
+  text: string;
+  updatedAt: string;
+}
+
+interface PresetBinding {
+  kind: 'provider' | 'comfy' | 'custom';
+  ref: string;
+  note?: string;
+}
+
+interface PresetDefaults {
+  imagePresetId: string;
+  imageRatio: string;
+  imageCount: number;
+  videoPresetId: string;
+  videoDuration: number;
+  audioPresetId: string;
+  musicPresetId: string;
+  templateId: string;
+}
+
+interface CanvasPrefs {
+  snap: boolean;
+  showGrid: boolean;
+  showEdges: boolean;
+  autosaveMs: number;
+  nodeLimit: number;
+  defaultGenMode: 'cloud' | 'local';
+  exportDefaults: { ratio: string; fps: number; duration: number; quality: string; format: string };
+}
+
+interface Settings {
+  packDir: string;
+  imageBaseUrl: string;
+  imageModel: string;
+  imageKey: string;
+  imageSize: string;
+  ollamaUrl: string;
+  ollamaModel: string;
+  chatProvider: 'cloud' | 'ollama';
+  comfyUrl: string;
+  comfyDir: string;
+  language: 'zh-CN';
+  theme: 'system' | 'dark' | 'light';
+  floatingLayout: boolean;
+  aiSuggestions: boolean;
+  removeWatermark: boolean;
+  closeBehavior: 'ask' | 'tray' | 'quit';
+  openAtLogin: boolean;
+  trayEnabled: boolean;
+  accountName: string;
+  networkMode: 'system' | 'direct' | 'proxy';
+  proxyUrl: string;
+  memoryEnabled: boolean;
+  memories: MemoryItem[];
+  hardwareAcceleration: boolean;
+  presetBindings: Record<string, PresetBinding>;
+  presetDefaults: PresetDefaults;
+  canvasPrefs: CanvasPrefs;
+  recentVisualPresets: { kind: string; id: string; at: number }[];
+  customVisualPresets: { id: string; name: string; affix: string }[];
+  /** 各功能槽位的自定义接口配置，持久化在 settings.json */
+  apiConfigs: Record<string, ApiEndpointConfig>;
+}
+
+/** 数据根目录在启动时解析一次：环境变量 > 用户选择 > 默认；切换目录需重启生效 */
+const dataRootInfo = resolveDataRoot();
+
+function dataDir(): string {
+  return dataRootInfo.root;
+}
+
+/** 指针已指向新目录、但当前进程仍用旧根时返回新路径，否则返回 null */
+function pendingDataRoot(): string | null {
+  const pointer = readPointer();
+  if (!pointer) return null;
+  return pointer.toLowerCase() === path.resolve(dataDir()).toLowerCase() ? null : pointer;
+}
+
+function settingsFile(): string {
+  return path.join(dataDir(), 'settings.json');
+}
+
+function defaultSettings(): Settings {
+  return {
+    packDir: process.env.AGENT_PACK ?? 'C:\\Users\\Administrator\\Desktop\\quanzhenpai-studio',
+    imageBaseUrl: 'https://api.siliconflow.cn/v1',
+    imageModel: 'Kwai-Kolors/Kolors',
+    imageKey: '',
+    imageSize: '1024x1024',
+    ollamaUrl: 'http://127.0.0.1:11434',
+    ollamaModel: 'qwen2.5:7b',
+    chatProvider: 'cloud',
+    comfyUrl: 'http://127.0.0.1:8188',
+    comfyDir: '',
+    language: 'zh-CN',
+    theme: 'system',
+    floatingLayout: true,
+    aiSuggestions: true,
+    removeWatermark: true,
+    closeBehavior: 'ask',
+    openAtLogin: false,
+    trayEnabled: true,
+    accountName: '本机创作者',
+    networkMode: 'system',
+    proxyUrl: '',
+    memoryEnabled: true,
+    memories: [],
+    hardwareAcceleration: true,
+    presetBindings: {},
+    recentVisualPresets: [],
+    customVisualPresets: [],
+    presetDefaults: {
+      imagePresetId: '',
+      imageRatio: '1:1',
+      imageCount: 1,
+      videoPresetId: '',
+      videoDuration: 5,
+      audioPresetId: '',
+      musicPresetId: '',
+      templateId: '',
+    },
+    canvasPrefs: {
+      snap: true,
+      showGrid: true,
+      showEdges: true,
+      autosaveMs: 1500,
+      nodeLimit: 30,
+      defaultGenMode: 'cloud',
+      exportDefaults: { ratio: '16:9', fps: 30, duration: 10, quality: 'high', format: 'mp4' },
+    },
+    apiConfigs: defaultApiConfigs(),
+  };
+}
+
+const IMAGE_RATIOS = ['1:1', '3:4', '4:3', '16:9', '9:16', '2:3', '3:2'] as const;
+const BIND_REFS = ['llm', 'image', 'video', 'tts', 'asr', 'comfy'] as const;
+
+function normalizePresetBindings(raw: unknown): Record<string, PresetBinding> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, PresetBinding> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^[A-Za-z0-9._:-]{1,80}$/.test(key)) continue;
+    if (!value || typeof value !== 'object') continue;
+    const item = value as Record<string, unknown>;
+    const kind = item.kind === 'provider' || item.kind === 'comfy' || item.kind === 'custom' ? item.kind : null;
+    if (!kind) continue;
+    const ref = typeof item.ref === 'string' ? item.ref.slice(0, 200) : '';
+    if (kind === 'provider' && !(BIND_REFS as readonly string[]).includes(ref)) continue;
+    if (kind === 'comfy' && (!ref || /[\\/]/.test(ref))) continue;
+    out[key] = { kind, ref, note: typeof item.note === 'string' ? item.note.slice(0, 200) : undefined };
+  }
+  return out;
+}
+
+function normalizePresetDefaults(raw: unknown, fallback: PresetDefaults): PresetDefaults {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...fallback };
+  const item = raw as Record<string, unknown>;
+  const text = (key: keyof PresetDefaults, max = 80) =>
+    typeof item[key] === 'string' ? String(item[key]).slice(0, max) : String(fallback[key]);
+  return {
+    imagePresetId: text('imagePresetId'),
+    imageRatio: (IMAGE_RATIOS as readonly string[]).includes(String(item.imageRatio))
+      ? String(item.imageRatio)
+      : fallback.imageRatio,
+    imageCount: item.imageCount === 2 || item.imageCount === 4 ? Number(item.imageCount) : 1,
+    videoPresetId: text('videoPresetId'),
+    videoDuration: item.videoDuration === 10 ? 10 : 5,
+    audioPresetId: text('audioPresetId'),
+    musicPresetId: text('musicPresetId'),
+    templateId: text('templateId'),
+  };
+}
+
+function normalizeCanvasPrefs(raw: unknown, fallback: CanvasPrefs): CanvasPrefs {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...fallback, exportDefaults: { ...fallback.exportDefaults } };
+  const item = raw as Record<string, unknown>;
+  const bool = (key: 'snap' | 'showGrid' | 'showEdges') =>
+    typeof item[key] === 'boolean' ? Boolean(item[key]) : fallback[key];
+  const num = (value: unknown, min: number, max: number, def: number) => {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) return def;
+    return Math.min(max, Math.max(min, Math.round(parsed)));
+  };
+  const exp = (item.exportDefaults && typeof item.exportDefaults === 'object')
+    ? item.exportDefaults as Record<string, unknown>
+    : {};
+  return {
+    snap: bool('snap'),
+    showGrid: bool('showGrid'),
+    showEdges: bool('showEdges'),
+    autosaveMs: num(item.autosaveMs, 500, 10000, fallback.autosaveMs),
+    nodeLimit: num(item.nodeLimit, 10, 60, fallback.nodeLimit),
+    defaultGenMode: item.defaultGenMode === 'local' ? 'local' : 'cloud',
+    exportDefaults: {
+      ratio: ['16:9', '9:16', '1:1'].includes(String(exp.ratio)) ? String(exp.ratio) : fallback.exportDefaults.ratio,
+      fps: [24, 25, 30, 60].includes(Number(exp.fps)) ? Number(exp.fps) : fallback.exportDefaults.fps,
+      duration: num(exp.duration, 1, 600, fallback.exportDefaults.duration),
+      quality: ['standard', 'high', 'original'].includes(String(exp.quality)) ? String(exp.quality) : fallback.exportDefaults.quality,
+      format: ['mp4', 'gif'].includes(String(exp.format)) ? String(exp.format) : fallback.exportDefaults.format,
+    },
+  };
+}
+
+function normalizeMemories(raw: unknown): MemoryItem[] {
+  if (!Array.isArray(raw)) return [];
+  const memories: MemoryItem[] = [];
+  for (const value of raw) {
+    if (!value || typeof value !== 'object') continue;
+    const item = value as Record<string, unknown>;
+    if (typeof item.id !== 'string' || !item.id || typeof item.text !== 'string' || !item.text.trim()) continue;
+    memories.push({
+      id: item.id,
+      text: item.text.trim(),
+      updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : '',
+    });
+  }
+  return memories;
+}
+
+function normalizeVisualPresetLists(source: Record<string, unknown>, patch: Partial<Settings>): void {
+  if (source.recentVisualPresets !== undefined) {
+    const list = Array.isArray(source.recentVisualPresets) ? source.recentVisualPresets : [];
+    patch.recentVisualPresets = list.slice(0, 30).map((item) => ({
+      kind: String((item as { kind?: unknown }).kind || ''),
+      id: String((item as { id?: unknown }).id || ''),
+      at: Number((item as { at?: unknown }).at) || Date.now(),
+    })).filter((item) => item.kind && item.id);
+  }
+  if (source.customVisualPresets !== undefined) {
+    const list = Array.isArray(source.customVisualPresets) ? source.customVisualPresets : [];
+    patch.customVisualPresets = list.slice(0, 50).map((item) => {
+      const entry = item as { id?: unknown; name?: unknown; affix?: unknown };
+      return {
+        id: String(entry.id || '').replace(/[^\w\-]/g, '').slice(0, 40),
+        name: String(entry.name || '').slice(0, 30),
+        affix: String(entry.affix || '').slice(0, 400),
+      };
+    }).filter((item) => item.id && item.name && item.affix);
+  }
+}
+
+function normalizeSettingsPatch(next: Partial<Settings>): Partial<Settings> {
+  const source = next as Record<string, unknown>;
+  const patch: Partial<Settings> = {};
+  normalizeVisualPresetLists(source, patch);
+  const stringKeys = [
+    'packDir', 'imageBaseUrl', 'imageModel', 'imageKey', 'imageSize',
+    'ollamaUrl', 'ollamaModel', 'comfyUrl', 'comfyDir', 'accountName', 'proxyUrl',
+  ] as const;
+  for (const key of stringKeys) {
+    const value = source[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'string') throw new Error(`设置字段类型无效：${key}`);
+    Object.assign(patch, { [key]: value });
+  }
+  const booleanKeys = [
+    'floatingLayout', 'aiSuggestions', 'removeWatermark', 'openAtLogin', 'trayEnabled',
+    'memoryEnabled', 'hardwareAcceleration',
+  ] as const;
+  for (const key of booleanKeys) {
+    const value = source[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'boolean') throw new Error(`设置字段类型无效：${key}`);
+    Object.assign(patch, { [key]: value });
+  }
+  if (source.chatProvider !== undefined) {
+    if (source.chatProvider !== 'cloud' && source.chatProvider !== 'ollama') throw new Error('对话来源无效');
+    patch.chatProvider = source.chatProvider;
+  }
+  if (source.language !== undefined) {
+    if (source.language !== 'zh-CN') throw new Error('当前仅支持简体中文');
+    patch.language = source.language;
+  }
+  if (source.theme !== undefined) {
+    if (source.theme !== 'system' && source.theme !== 'dark' && source.theme !== 'light') throw new Error('主题设置无效');
+    patch.theme = source.theme;
+  }
+  if (source.closeBehavior !== undefined) {
+    if (source.closeBehavior !== 'ask' && source.closeBehavior !== 'tray' && source.closeBehavior !== 'quit') {
+      throw new Error('关闭行为设置无效');
+    }
+    patch.closeBehavior = source.closeBehavior;
+  }
+  if (source.networkMode !== undefined) {
+    if (source.networkMode !== 'system' && source.networkMode !== 'direct' && source.networkMode !== 'proxy') {
+      throw new Error('网络模式无效');
+    }
+    patch.networkMode = source.networkMode;
+  }
+  if (source.memories !== undefined) {
+    if (!Array.isArray(source.memories)) throw new Error('记忆数据无效');
+    patch.memories = normalizeMemories(source.memories);
+  }
+  if (source.apiConfigs !== undefined) patch.apiConfigs = normalizeApiConfigs(source.apiConfigs);
+  if (source.presetBindings !== undefined) patch.presetBindings = normalizePresetBindings(source.presetBindings);
+  if (source.presetDefaults !== undefined) {
+    patch.presetDefaults = normalizePresetDefaults(source.presetDefaults, defaultSettings().presetDefaults);
+  }
+  if (source.canvasPrefs !== undefined) {
+    patch.canvasPrefs = normalizeCanvasPrefs(source.canvasPrefs, defaultSettings().canvasPrefs);
+  }
+  return patch;
+}
+
+function readSettings(): Settings {
+  const fallback = defaultSettings();
+  try {
+    const json = JSON.parse(fs.readFileSync(settingsFile(), 'utf8').replace(/^\uFEFF/, '')) as unknown;
+    const parsed = json && typeof json === 'object' && !Array.isArray(json) ? json as Record<string, unknown> : {};
+    const merged = { ...fallback, ...parsed } as Settings;
+    merged.language = 'zh-CN';
+    merged.theme = parsed.theme === 'dark' || parsed.theme === 'light' || parsed.theme === 'system'
+      ? parsed.theme
+      : fallback.theme;
+    merged.closeBehavior = parsed.closeBehavior === 'tray' || parsed.closeBehavior === 'quit' || parsed.closeBehavior === 'ask'
+      ? parsed.closeBehavior
+      : fallback.closeBehavior;
+    merged.networkMode = parsed.networkMode === 'direct' || parsed.networkMode === 'proxy' || parsed.networkMode === 'system'
+      ? parsed.networkMode
+      : fallback.networkMode;
+    for (const key of [
+      'floatingLayout', 'aiSuggestions', 'removeWatermark', 'openAtLogin', 'trayEnabled',
+      'memoryEnabled', 'hardwareAcceleration',
+    ] as const) {
+      merged[key] = typeof parsed[key] === 'boolean' ? parsed[key] : fallback[key];
+    }
+    merged.accountName = typeof parsed.accountName === 'string' ? parsed.accountName : fallback.accountName;
+    merged.proxyUrl = typeof parsed.proxyUrl === 'string' ? parsed.proxyUrl : fallback.proxyUrl;
+    merged.memories = normalizeMemories(parsed.memories);
+    merged.presetBindings = normalizePresetBindings(parsed.presetBindings);
+    merged.presetDefaults = normalizePresetDefaults(parsed.presetDefaults, fallback.presetDefaults);
+    merged.canvasPrefs = normalizeCanvasPrefs(parsed.canvasPrefs, fallback.canvasPrefs);
+    const visualPatch: Partial<Settings> = {};
+    normalizeVisualPresetLists(parsed, visualPatch);
+    merged.recentVisualPresets = visualPatch.recentVisualPresets || [];
+    merged.customVisualPresets = visualPatch.customVisualPresets || [];
+    merged.apiConfigs = normalizeApiConfigs(merged.apiConfigs);
+    return merged;
+  } catch {
+    return fallback;
+  }
+}
+
+function validateNetworkSettings(settings: Settings): void {
+  if (settings.networkMode !== 'proxy') return;
+  try {
+    const url = new URL(settings.proxyUrl.trim());
+    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname) throw new Error();
+  } catch {
+    throw new Error('代理模式需要合法的 HTTP/HTTPS 代理地址');
+  }
+}
+
+function writeSettings(next: Partial<Settings>): Settings {
+  const patch = normalizeSettingsPatch(next);
+  const merged = { ...readSettings(), ...patch };
+  fs.mkdirSync(dataDir(), { recursive: true });
+  fs.writeFileSync(settingsFile(), JSON.stringify(merged, null, 2), 'utf8');
+  return merged;
+}
+
+function desktopFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+  return net.fetch(input instanceof URL ? input.toString() : input, init);
+}
+
+setLlmFetch(desktopFetch);
+
+async function applyNetworkSettings(settings: Settings): Promise<void> {
+  validateNetworkSettings(settings);
+  if (settings.networkMode === 'system') {
+    await session.defaultSession.setProxy({ mode: 'system' });
+  } else if (settings.networkMode === 'direct') {
+    await session.defaultSession.setProxy({ mode: 'direct' });
+  } else {
+    await session.defaultSession.setProxy({ mode: 'fixed_servers', proxyRules: settings.proxyUrl.trim() });
+  }
+}
+
+function store(): ProjectStore {
+  return new ProjectStore(path.join(dataDir(), 'projects'));
+}
+
+function skillLib(): SkillLibrary {
+  const lib = new SkillLibrary(path.join(dataDir(), 'skills'));
+  lib.seed();
+  return lib;
+}
+
+/** 指令总线：全局一份，撤销栈跨调用保留 */
+const bus = new ActionBus();
+/** Hermes 运行时：自然语言指令解析 + 动作分发 + 事件记录 */
+const hermes = new HermesRuntime(bus);
+/** 命令安全链：提案与授权落盘到 dataDir()/command-policy，跨会话保留 */
+const commandPolicy = new CommandPolicy(path.join(dataDir(), 'command-policy'));
+/** 常驻 MCP 会话：服务配置与 stderr 轨迹落盘到 dataDir()/mcp */
+const mcpManager = new McpSessionManager(path.join(dataDir(), 'mcp'));
+/** 目录授权：工作区之外的读写必须先授权，配置落盘到 dataDir()/file-grants */
+const fileGrants = new FileGrants(path.join(dataDir(), 'file-grants'));
+setAccessGuard((abs, need) => fileGrants.assert(abs, need));
+/** 录屏：分片临时文件与成品分别落 capture-temp / projects/<id>/assets */
+const captureService = new CaptureService(dataDir());
+/** 下载队列：分片与成品落 dataDir()/downloads */
+const downloadQueue = new DownloadQueue(dataDir());
+/** 本地诊断：轨迹与报告只写 dataDir()/diagnostics，不外发 */
+const diagnostics = new Diagnostics(dataDir());
+/** LibTV 对等助手：会话与运行状态均在当前数据目录内，窗口能力复用同一 preload。 */
+const assistantStore = new AssistantStore(dataDir());
+const assistantWindows = new AssistantWindows(
+  path.join(__dirname, 'preload.cjs'),
+  path.join(app.getAppPath(), 'src/desktop/renderer/studio.html'),
+);
+let assistantPowerBlocker: number | null = null;
+/** 桌面精灵：透明置顶小窗，状态存 dataDir()/pet.json */
+const desktopPet = new DesktopPet(path.join(dataDir(), 'pet.json'), () => restoreWindow());
+
+function applyAssistantPermission(permission: AssistantPermission): void {
+  fileGrants.setAccessMode(permission === 'full' ? 'all' : 'granted');
+}
+
+function applyAssistantSettings(settings: AssistantSettings): void {
+  applyAssistantPermission(settings.permission);
+  if (settings.keepAwake && assistantPowerBlocker === null) {
+    assistantPowerBlocker = powerSaveBlocker.start('prevent-display-sleep');
+  } else if (!settings.keepAwake && assistantPowerBlocker !== null) {
+    powerSaveBlocker.stop(assistantPowerBlocker);
+    assistantPowerBlocker = null;
+  }
+}
+
+function assistantBroadcast(channel: string, payload: unknown): void {
+  for (const target of BrowserWindow.getAllWindows()) {
+    if (!target.isDestroyed()) target.webContents.send(channel, payload);
+  }
+}
+
+function assistantPlugins() {
+  const settings = readSettings();
+  return assistantPluginStates({
+    integrations: readIntegrations(),
+    mcpServers: mcpManager.listStates(),
+    comfyUrl: settings.comfyUrl,
+  });
+}
+
+const assistantRuntime = new AssistantRuntime({
+  store: assistantStore,
+  bus,
+  hermes,
+  projectsRoot: path.join(dataDir(), 'projects'),
+  config: chatConfig,
+  pack: currentPack,
+  skills: skillLib,
+  mcpTools: mcpAgentTools,
+  actionHost,
+  commandPolicy,
+  applyPermission: applyAssistantPermission,
+  integrations: readIntegrations,
+  mcpServers: () => mcpManager.listStates(),
+  pluginStatuses: assistantPlugins,
+  runIntegration: executeIntegration,
+  ask: (question: string, context) => new Promise<string>((resolve) => {
+    const id = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    pending.set(id, resolve);
+    assistantBroadcast(CH_EVENT.assistantAsk, { id, question, ...(context || {}) });
+  }),
+  onRun: (payload) => assistantBroadcast(CH_EVENT.assistantRun, payload),
+  onChanged: (payload) => assistantBroadcast(CH_EVENT.assistantChanged, payload),
+  onTrace: (record) => diagnostics.appendAgentTrace({ kind: 'turn', ...record }),
+  onNotice: (settings, text) => {
+    if (settings.notifications.system && Notification.isSupported()) new Notification({ title: 'mCodex AI 助手', body: text }).show();
+    assistantBroadcast(CH_EVENT.assistantRun, { type: 'assistant.notice', text, sound: settings.notifications.sound });
+  },
+});
+
+registerAssistantIpc({
+  store: assistantStore,
+  runtime: assistantRuntime,
+  windows: assistantWindows,
+  projectsRoot: path.join(dataDir(), 'projects'),
+  models: assistantModels,
+  plugins: assistantPlugins,
+  applyPermission: applyAssistantPermission,
+  applySettings: applyAssistantSettings,
+  authorizeUpload: (dir) => fileGrants.grant({ path: dir, mode: 'ro' }),
+  onChanged: (payload) => assistantBroadcast(CH_EVENT.assistantChanged, payload),
+  answer: (id, value) => {
+    const resolve = pending.get(id);
+    if (!resolve) return false;
+    pending.delete(id);
+    resolve(value);
+    return true;
+  },
+});
+
+function currentPack(): Pack | null {
+  const { packDir } = readSettings();
+  return packDir && fs.existsSync(packDir) ? loadPack(packDir) : null;
+}
+
+/** 对话配置：按设置切换云端 OpenAI 兼容接口或本地 Ollama（/v1 兼容层） */
+function chatConfig(workspace: string): ReturnType<typeof loadConfig> {
+  const cfg = loadConfig({ workspace });
+  const settings = readSettings();
+  if (settings.chatProvider === 'ollama') {
+    cfg.baseUrl = (settings.ollamaUrl || 'http://127.0.0.1:11434').replace(/\/+$/, '') + '/v1';
+    cfg.apiKey = 'ollama';
+    cfg.model = settings.ollamaModel || 'qwen2.5:7b';
+  }
+  // 自定义大语言模型接口优先（设置 → 大语言模型专属配置）
+  const llm = settings.apiConfigs ? settings.apiConfigs.llm : undefined;
+  if (llm && llm.enabled && llm.baseUrl.trim()) {
+    cfg.baseUrl = llm.baseUrl.trim().replace(/\/+$/, '');
+    cfg.apiKey = llm.apiKey || cfg.apiKey;
+    cfg.model = llm.model || cfg.model;
+  }
+  return cfg;
+}
+
+async function assistantModels() {
+  const cfg = chatConfig(path.join(dataDir(), 'projects'));
+  const current = { id: cfg.model, name: cfg.model, provider: cfg.baseUrl.includes('11434') ? 'ollama' : 'openai-compatible' };
+  const automatic = { id: 'auto', name: '自动智能匹配', description: '使用当前已配置模型' };
+  if (!cfg.baseUrl) return { ok: true, offline: true, models: [automatic, current] };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await desktopFetch(`${cfg.baseUrl.replace(/\/+$/, '')}/models`, {
+      headers: cfg.apiKey ? { authorization: `Bearer ${cfg.apiKey}` } : {},
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const json = await response.json() as { data?: Array<{ id?: string }>; models?: Array<{ name?: string }> };
+    const remote = (json.data || json.models || []).map((item) => {
+      const id = 'id' in item ? item.id : 'name' in item ? item.name : undefined;
+      return id ? { id, name: id, provider: 'openai-compatible' } : null;
+    }).filter((item): item is { id: string; name: string; provider: string } => Boolean(item));
+    const models = [automatic, ...remote];
+    if (!models.some((item) => item.id === cfg.model)) models.push(current);
+    return { ok: true, offline: false, models };
+  } catch (error) {
+    return { ok: true, offline: true, error: (error as Error).message, models: [automatic, current] };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function send(channel: string, payload: unknown): void {
+  win?.webContents.send(channel, payload);
+}
+
+function hasTray(): boolean {
+  return Boolean(tray && !tray.isDestroyed());
+}
+
+function restoreWindow(): void {
+  if (!win || win.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  const target = win;
+  if (target.isMinimized()) target.restore();
+  if (!target.isVisible()) target.show();
+  target.setSkipTaskbar(false);
+  // Windows 上从托盘恢复时 show() 未必抢到前台，先置顶再取消可稳定前置
+  target.setAlwaysOnTop(true);
+  target.focus();
+  target.setAlwaysOnTop(false);
+  app.focus({ steal: true });
+}
+
+function trayMenu(): Menu {
+  return Menu.buildFromTemplate([
+    { label: '显示 mCodex Studio', click: () => restoreWindow() },
+    {
+      label: desktopPet.isVisible() ? '隐藏桌面精灵' : '显示桌面精灵',
+      click: () => desktopPet.toggle(),
+    },
+    { type: 'separator' },
+    { label: '退出', click: () => { isQuitting = true; app.quit(); } },
+  ]);
+}
+
+/** 按存在性选择图标：原生 Tray 传入不存在的路径会阻塞主线程，必须先校验。 */
+function appIconPath(): string | null {
+  const candidates = [
+    path.join(process.resourcesPath || '', 'icon.ico'),
+    path.join(app.getAppPath(), 'build', 'icon.ico'),
+    path.join(__dirname, '..', 'build', 'icon.ico'),
+  ];
+  for (const candidate of candidates) {
+    if (candidate && fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+function ensureTray(): void {
+  if (hasTray()) return;
+  const icon = appIconPath();
+  // 图标缺失时放弃托盘，绝不能因此卡住启动
+  if (!icon) return;
+  const created = new Tray(icon);
+  created.setToolTip('mCodex Studio');
+  // 不调用 setContextMenu：Windows 上托盘菜单会吞掉左键单击，导致单击无法恢复窗口
+  created.on('click', () => restoreWindow());
+  created.on('double-click', () => restoreWindow());
+  created.on('right-click', () => created.popUpContextMenu(trayMenu()));
+  tray = created;
+}
+
+function removeTray(): void {
+  if (tray && !tray.isDestroyed()) tray.destroy();
+  tray = null;
+}
+
+async function applyMainProcessSettings(settings: Settings): Promise<void> {
+  nativeTheme.themeSource = settings.theme;
+  app.setLoginItemSettings({ openAtLogin: settings.openAtLogin });
+  if (settings.trayEnabled || settings.closeBehavior === 'tray') {
+    ensureTray();
+  } else {
+    if (win && !win.isDestroyed() && !win.isVisible()) win.show();
+    removeTray();
+  }
+  await applyNetworkSettings(settings);
+}
+
+function createWindow(): void {
+  if (win && !win.isDestroyed()) {
+    restoreWindow();
+    return;
+  }
+  const windowIcon = appIconPath();
+  const next = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 1000,
+    minHeight: 620,
+    backgroundColor: '#121212',
+    title: 'mCodex Studio',
+    ...(windowIcon ? { icon: windowIcon } : {}),
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  win = next;
+  next.loadFile(path.join(app.getAppPath(), 'src/desktop/renderer/studio.html'));
+  next.on('close', (event) => {
+    if (isQuitting) return;
+    const settings = readSettings();
+    event.preventDefault();
+    if (settings.closeBehavior === 'quit') {
+      isQuitting = true;
+      app.quit();
+      return;
+    }
+    if (settings.closeBehavior === 'tray') {
+      try {
+        ensureTray();
+        next.hide();
+      } catch (err) {
+        dialog.showErrorBox('无法最小化到托盘', (err as Error).message);
+      }
+      return;
+    }
+    if (closePromptOpen) return;
+    closePromptOpen = true;
+    void dialog.showMessageBox(next, {
+      type: 'question',
+      title: '关闭 mCodex Studio',
+      message: '要最小化到系统托盘，还是退出应用？',
+      buttons: ['最小化到托盘', '退出', '取消'],
+      defaultId: 0,
+      cancelId: 2,
+      noLink: true,
+    }).then(({ response }) => {
+      if (response === 0) {
+        ensureTray();
+        if (!next.isDestroyed()) next.hide();
+      } else if (response === 1) {
+        isQuitting = true;
+        app.quit();
+      }
+    }).catch((err) => {
+      dialog.showErrorBox('关闭窗口失败', (err as Error).message);
+    }).finally(() => {
+      closePromptOpen = false;
+    });
+  });
+  next.on('closed', () => {
+    if (win === next) win = null;
+  });
+}
+
+ipcMain.handle(CH_IPC.studioInfo, () => {
+  const cfg = chatConfig(dataDir());
+  const cloud = loadConfig({});
+  const settings = readSettings();
+  let openAtLoginActual = settings.openAtLogin;
+  try {
+    openAtLoginActual = app.getLoginItemSettings().openAtLogin;
+  } catch {
+    // 某些系统不允许读取登录项时仍返回已保存的原值
+  }
+  return {
+    version: app.getVersion(),
+    model: cfg.model,
+    baseUrl: cfg.baseUrl,
+    hasKey: Boolean(cfg.apiKey),
+    chatProvider: settings.chatProvider,
+    ollamaModel: settings.ollamaModel,
+    dataDir: dataDir(),
+    projectRoot: path.join(dataDir(), 'projects'),
+    dataRootDefault: defaultDataRoot(),
+    dataRootSource: dataRootInfo.source,
+    dataRootPending: pendingDataRoot(),
+    packDir: settings.packDir,
+    imageBaseUrl: settings.imageBaseUrl,
+    imageModel: settings.imageModel,
+    ollamaUrl: settings.ollamaUrl,
+    comfyUrl: settings.comfyUrl,
+    comfyDir: settings.comfyDir,
+    hasImageKey: Boolean(settings.imageKey || cloud.apiKey),
+    packName: currentPack()?.displayName ?? '',
+    packRoles: currentPack()?.roles.length ?? 0,
+    language: settings.language,
+    theme: settings.theme,
+    floatingLayout: settings.floatingLayout,
+    aiSuggestions: settings.aiSuggestions,
+    removeWatermark: settings.removeWatermark,
+    closeBehavior: settings.closeBehavior,
+    openAtLogin: settings.openAtLogin,
+    openAtLoginActual,
+    trayEnabled: settings.trayEnabled,
+    trayActive: hasTray(),
+    accountName: settings.accountName,
+    networkMode: settings.networkMode,
+    proxyUrl: settings.proxyUrl,
+    memoryEnabled: settings.memoryEnabled,
+    memories: settings.memories,
+    hardwareAcceleration: settings.hardwareAcceleration,
+    presetBindings: settings.presetBindings,
+    recentVisualPresets: settings.recentVisualPresets,
+    customVisualPresets: settings.customVisualPresets,
+    presetDefaults: settings.presetDefaults,
+    canvasPrefs: settings.canvasPrefs,
+  };
+});
+
+ipcMain.handle(CH_IPC.studioProjects, () => store().list());
+
+ipcMain.handle(CH_IPC.studioProjectCreate, (_event, payload: { name: string }) => {
+  const meta = store().create(payload.name);
+  return meta;
+});
+
+ipcMain.handle(CH_IPC.studioProjectGet, (_event, payload: { id: string }) => {
+  const s = store();
+  return { meta: s.get(payload.id), assets: s.assets(payload.id), dir: s.dir(payload.id) };
+});
+
+ipcMain.handle(CH_IPC.studioProjectUpdate, (_event, payload: { id: string; patch: Record<string, string> }) => {
+  return store().update(payload.id, payload.patch);
+});
+
+ipcMain.handle(CH_IPC.studioProjectDelete, (_event, payload: { id: string }) => {
+  return store().remove(payload.id);
+});
+
+ipcMain.handle(CH_IPC.studioProjectDuplicate, (_event, payload: { id: string }) => {
+  return store().duplicate(payload.id);
+});
+
+ipcMain.handle(CH_IPC.studioProjectImport, async (_event, payload: { id: string }) => {
+  const result = await dialog.showOpenDialog({
+    title: '选择要导入项目的素材',
+    properties: ['openFile', 'multiSelections'],
+    filters: [
+      { name: '媒体与文档', extensions: ['png', 'jpg', 'jpeg', 'webp', 'mp4', 'mov', 'mp3', 'wav', 'md', 'txt', 'json'] },
+      { name: '全部文件', extensions: ['*'] },
+    ],
+  });
+  if (result.canceled || result.filePaths.length === 0) return { added: 0, failed: [] as string[] };
+  return store().importFiles(payload.id, result.filePaths);
+});
+
+ipcMain.handle(CH_IPC.studioOpen, (_event, payload: { which: 'data' | 'config' | 'pack' | 'path' | 'release'; target?: string }) => {
+  if (payload.which === 'data') return shell.openPath(dataDir());
+  if (payload.which === 'pack') return shell.openPath(readSettings().packDir);
+  if (payload.which === 'path' && payload.target) return shell.openPath(payload.target);
+  if (payload.which === 'release') return shell.openPath(findLocalUpdates().releaseDir);
+  const envFile = path.join(app.getPath('home'), '.mcodex', '.env');
+  return shell.openPath(envFile);
+});
+
+/** 统计目录下的 Markdown 文件数（角色正文与知识库共用） */
+function countMarkdown(dir: string): number {
+  try {
+    return fs.readdirSync(dir).filter((name) => name.toLowerCase().endsWith('.md')).length;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * 专家包目录切换：AI 全自动制片与质检依赖 agents 角色正文与 references 知识库，
+ * 因此只允许切到 plugin.json + agents + references 三者齐全的包；
+ * 空目录必须显式 copy=true 才会把当前包整包复制过去，源目录保留。
+ */
+ipcMain.handle(CH_IPC.studioPackApply, async (_event, payload: { dir?: string; copy?: boolean }) => {
+  const target = normalizeDir(payload?.dir);
+  if (!target) return { ok: false, error: '请选择绝对路径目录' };
+  const packInfo = (dir: string) => {
+    const pack = loadPack(dir);
+    if (!pack) return null;
+    return {
+      pack,
+      roles: pack.roles.length,
+      agents: countMarkdown(path.join(dir, 'agents')),
+      knowledge: countMarkdown(path.join(dir, 'references')),
+    };
+  };
+  const exists = fs.existsSync(target);
+  let nonEmpty = false;
+  if (exists) {
+    try {
+      nonEmpty = fs.readdirSync(target).length > 0;
+    } catch {
+      nonEmpty = true;
+    }
+  }
+  const info = exists ? packInfo(target) : null;
+  if (info) {
+    if (!info.roles || !info.agents || !info.knowledge) {
+      return { ok: false, error: '该目录缺少角色或知识库（agents/references），切换会让 AI 制片与质检失效' };
+    }
+    writeSettings({ packDir: target });
+    return { ok: true, dir: target, copied: false, roles: info.roles, knowledge: info.knowledge, packName: info.pack.displayName };
+  }
+  if (nonEmpty) return { ok: false, error: '该目录不是合规专家包：缺 .codebuddy-plugin/plugin.json' };
+  if (payload?.copy !== true) return { ok: false, code: 'empty', error: '目录为空' };
+  const source = readSettings().packDir;
+  if (!source || !fs.existsSync(source)) return { ok: false, error: '当前专家包目录不可用，无法复制' };
+  const src = path.resolve(source).toLowerCase();
+  const dst = target.toLowerCase();
+  const withSep = (value: string) => (value.endsWith(path.sep) ? value : value + path.sep);
+  if (dst === src || dst.startsWith(withSep(src)) || src.startsWith(withSep(dst))) {
+    return { ok: false, error: '新目录不能与当前专家包互相包含' };
+  }
+  const files = copyTree(source, target);
+  const copied = packInfo(target);
+  if (!copied) return { ok: false, error: '复制后校验失败，未切换专家包目录' };
+  writeSettings({ packDir: target });
+  return { ok: true, dir: target, copied: true, files, roles: copied.roles, knowledge: copied.knowledge, packName: copied.pack.displayName };
+});
+
+ipcMain.handle(CH_IPC.studioRoles, () => {
+  const pack = currentPack();
+  return pack ? pack.roles : [];
+});
+
+/* ── 自定义接口配置：分槽位保存 / 读取 / 重置 / 连通测试 ── */
+ipcMain.handle(CH_IPC.settingsApiList, () => {
+  const settings = readSettings();
+  return {
+    slots: API_SLOTS.map((item) => ({ slot: item.slot, title: item.title, desc: item.desc })),
+    configs: settings.apiConfigs,
+  };
+});
+
+ipcMain.handle(CH_IPC.settingsApiSave, (_event, payload: { slot: string; config: Partial<ApiEndpointConfig> }) => {
+  const slotDef = API_SLOTS.find((item) => item.slot === payload.slot);
+  if (!slotDef) return { ok: false, error: '未知接口槽位' };
+  const settings = readSettings();
+  const current = settings.apiConfigs[slotDef.slot] || defaultApiConfigs()[slotDef.slot];
+  const next: ApiEndpointConfig = {
+    ...current,
+    ...payload.config,
+    method: payload.config.method === 'GET' ? 'GET' : 'POST',
+    enabled: Boolean(payload.config.enabled),
+    updatedAt: new Date().toISOString(),
+  };
+  const issues = validateApiConfig(next);
+  const errors = issues.filter((issue) => issue.level === 'error');
+  if (errors.length) return { ok: false, error: errors.map((issue) => issue.message).join('；'), issues };
+  const configs = { ...settings.apiConfigs, [slotDef.slot]: next };
+  writeSettings({ apiConfigs: configs });
+  return { ok: true, config: next, issues, endpoint: resolveEndpoint(next) };
+});
+
+ipcMain.handle(CH_IPC.settingsApiReset, (_event, payload: { slot: string }) => {
+  const slotDef = API_SLOTS.find((item) => item.slot === payload.slot);
+  if (!slotDef) return { ok: false, error: '未知接口槽位' };
+  const settings = readSettings();
+  const configs = { ...settings.apiConfigs, [slotDef.slot]: defaultApiConfigs()[slotDef.slot] };
+  writeSettings({ apiConfigs: configs });
+  return { ok: true, config: configs[slotDef.slot] };
+});
+
+/* ── 服务商模板（纯读）与外链（仅 http/https） ── */
+ipcMain.handle(CH_IPC.settingsProviders, () => ({ presets: PROVIDER_PRESETS }));
+
+let presetsCache: Record<string, unknown> | null = null;
+
+/** 预设目录：LibTV 模型预设 + 提示词模板（纯读，进程内缓存） */
+ipcMain.handle(CH_IPC.studioPresets, () => {
+  if (!presetsCache) {
+    presetsCache = { ...LIBTV_CATALOG, promptTemplates: PROMPT_TEMPLATES };
+  }
+  return presetsCache;
+});
+
+/* ── 风格缩略图：AI 生成并缓存到应用数据目录，可离线使用 ── */
+function thumbnailsDir(): string {
+  const dir = path.join(app.getPath('documents'), 'mCodex Studio', 'thumbnails');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+ipcMain.handle(CH_IPC.presetsThumbnailsDir, () => `file:///${thumbnailsDir().replace(/\\/g, '/')}/`);
+
+ipcMain.handle(
+  'presets:thumbnails:generate',
+  async (_event, payload: { styles: { id: string; thumbPrompt: string }[]; force?: boolean }) => {
+    const list = Array.isArray(payload.styles) ? payload.styles.slice(0, 40) : [];
+    const results: { id: string; ok: boolean; path?: string; error?: string; skipped?: boolean }[] = [];
+    for (const style of list) {
+      const id = String(style.id || '').replace(/[^\w\-]/g, '').slice(0, 40);
+      if (!id || !style.thumbPrompt) {
+        results.push({ id, ok: false, error: '缺少风格 ID 或生成提示词' });
+        continue;
+      }
+      const target = path.join(thumbnailsDir(), `${id}.png`);
+      if (fs.existsSync(target) && !payload.force) {
+        results.push({ id, ok: true, skipped: true, path: `file:///${target.replace(/\\/g, '/')}` });
+        continue;
+      }
+      const res = await generateImageToAssets({
+        id: 'thumbnails',
+        prompt: style.thumbPrompt,
+        size: '1024x1024',
+        targetDir: thumbnailsDir(),
+        fileName: `${id}.png`,
+      });
+      results.push({ id, ok: res.ok, path: res.path, error: res.error });
+    }
+    return { ok: results.every((item) => item.ok), results };
+  },
+);
+
+ipcMain.handle(CH_IPC.studioPresetBind, (_event, payload: { presetId: string; kind: string; ref?: string; note?: string }) => {
+  const id = String(payload?.presetId || '').trim();
+  if (!/^[A-Za-z0-9._:-]{1,80}$/.test(id)) return { ok: false, error: '预设标识无效' };
+  if (payload.kind !== 'provider' && payload.kind !== 'comfy' && payload.kind !== 'custom') {
+    return { ok: false, error: '绑定类型无效' };
+  }
+  const next = normalizePresetBindings({
+    [id]: { kind: payload.kind, ref: String(payload.ref || '').trim(), note: payload.note },
+  });
+  if (!next[id]) {
+    return { ok: false, error: payload.kind === 'provider' ? '接入槽位无效' : '请填写工作流文件名（不含路径）' };
+  }
+  const bindings = { ...readSettings().presetBindings, [id]: next[id] };
+  writeSettings({ presetBindings: bindings });
+  return { ok: true, bindings };
+});
+
+/** 画布本地变换/拼接结果落盘：仅接受 PNG dataURL，最大 30MB */
+ipcMain.handle(CH_IPC.canvasSaveDataUrl, (_event, payload: { id: string; name: string; dataUrl: string }) => {
+  const match = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(payload?.dataUrl || ''));
+  if (!match) return { ok: false, error: '仅支持 PNG 数据' };
+  const buffer = Buffer.from(match[1], 'base64');
+  if (!buffer.length) return { ok: false, error: '图片数据为空' };
+  if (buffer.length > 30 * 1024 * 1024) return { ok: false, error: '图片超过 30MB 限制' };
+  const name = String(payload.name || 'canvas').replace(/[^\w\-.\u4e00-\u9fa5]/g, '_').slice(0, 60) || 'canvas';
+  const dir = path.join(store().dir(payload.id), 'assets');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = `${name}-${Date.now()}.png`;
+  fs.writeFileSync(path.join(dir, file), buffer);
+  store().touch(payload.id);
+  return { ok: true, path: path.join('assets', file), name: file, bytes: buffer.length };
+});
+
+ipcMain.handle(CH_IPC.openExternal, (_event, payload: { url: string }) => {
+  try {
+    const url = new URL(payload.url || '');
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return { ok: false, error: '只允许打开 http/https 链接' };
+    void shell.openExternal(url.toString());
+    return { ok: true };
+  } catch {
+    return { ok: false, error: '链接格式不正确' };
+  }
+});
+
+ipcMain.handle(CH_IPC.settingsApiTest, async (_event, payload: { slot: string }) => {
+  const settings = readSettings();
+  const config = settings.apiConfigs[payload.slot];
+  if (!config) return { ok: false, msg: '未找到该接口配置' };
+  const endpoint = resolveEndpoint(config);
+  if (!endpoint) return { ok: false, msg: '还没有填写接口地址' };
+  const errors = validateApiConfig(config).filter((issue) => issue.level === 'error');
+  if (errors.length) return { ok: false, msg: errors.map((issue) => issue.message).join('；') };
+  try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
+    if (config.headers.trim()) Object.assign(headers, JSON.parse(config.headers) as Record<string, string>);
+    const body =
+      config.method === 'GET'
+        ? undefined
+        : JSON.stringify({
+            ...(config.extra.trim() ? (JSON.parse(config.extra) as Record<string, unknown>) : {}),
+            ...(config.model ? { model: config.model } : {}),
+          });
+    const res = await desktopFetch(endpoint, {
+      method: config.method,
+      headers,
+      body,
+      signal: AbortSignal.timeout(6000),
+    });
+    return { ok: true, msg: `HTTP ${res.status} · ${endpoint}（配置可保存并连通，业务对接留给你实现）` };
+  } catch (err) {
+    return { ok: false, msg: '连不上：' + (err as Error).message };
+  }
+});
+
+ipcMain.handle(CH_IPC.studioSettingsSave, async (_event, payload: Partial<Settings>) => {
+  const previous = readSettings();
+  try {
+    const patch = normalizeSettingsPatch(payload);
+    const candidate = { ...previous, ...patch };
+    validateNetworkSettings(candidate);
+    await applyMainProcessSettings(candidate);
+    writeSettings(patch);
+    return { ok: true };
+  } catch (err) {
+    try { await applyMainProcessSettings(previous); } catch { /* 保留原始错误 */ }
+    return { ok: false, error: (err as Error).message };
+  }
+});
+
+ipcMain.handle(CH_IPC.canvasLoad, (_event, payload: { id: string }) => {
+  const file = path.join(store().dir(payload.id), 'canvas.json');
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) as unknown;
+  } catch {
+    return null;
+  }
+});
+
+ipcMain.handle(CH_IPC.canvasSave, (_event, payload: { id: string; data: unknown }) => {
+  const file = path.join(store().dir(payload.id), 'canvas.json');
+  try {
+    fs.writeFileSync(file, JSON.stringify(payload.data, null, 2), 'utf8');
+    store().touch(payload.id);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+});
+
+/* ── 分享：复制到剪贴板 / 导出画布预览图 ── */
+ipcMain.handle(CH_IPC.clipboardWrite, (_event, payload: { text: string }) => {
+  clipboard.writeText(String(payload.text || ''));
+  return { ok: true };
+});
+
+ipcMain.handle(
+  'canvas:snapshot',
+  async (_event, payload: { id: string; rect: { x: number; y: number; width: number; height: number } }) => {
+    if (!win) return { ok: false, error: '窗口还没准备好' };
+    const rect = {
+      x: Math.max(0, Math.round(payload.rect.x)),
+      y: Math.max(0, Math.round(payload.rect.y)),
+      width: Math.max(1, Math.round(payload.rect.width)),
+      height: Math.max(1, Math.round(payload.rect.height)),
+    };
+    const image = await win.webContents.capturePage(rect);
+    const dir = path.join(store().dir(payload.id), 'exports');
+    fs.mkdirSync(dir, { recursive: true });
+    const name = `画布预览-${Date.now()}.png`;
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, image.toPNG());
+    store().touch(payload.id);
+    return { ok: true, name, path: `file:///${file.replace(/\\/g, '/')}` };
+  },
+);
+
+function collectStorageStats(projectId?: string) {
+  const root = path.join(dataDir(), 'projects');
+  let assets = 0;
+  let bytes = 0;
+  let proxyFiles = 0;
+  let proxyBytes = 0;
+  let currentAssets = 0;
+  let projectDirs: string[] = [];
+
+  const walk = (dir: string, onFile?: (full: string, size: number) => void): void => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full, onFile);
+      } else if (entry.isFile()) {
+        let size = 0;
+        try {
+          size = fs.statSync(full).size;
+        } catch {
+          // 忽略读不到的文件
+        }
+        if (onFile) onFile(full, size);
+        else {
+          bytes += size;
+          if (/\.(png|jpe?g|webp|gif|mp4|mov|webm|mp3|wav)$/i.test(entry.name)) assets++;
+        }
+      }
+    }
+  };
+
+  try {
+    projectDirs = fs.readdirSync(root, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => path.join(root, entry.name));
+  } catch {
+    projectDirs = [];
+  }
+  walk(root);
+  for (const projectDir of projectDirs) {
+    walk(path.join(projectDir, 'proxies'), (_full, size) => {
+      proxyFiles++;
+      proxyBytes += size;
+    });
+  }
+  if (projectId) {
+    try {
+      currentAssets = store().assets(projectId).length;
+    } catch {
+      currentAssets = 0;
+    }
+  }
+
+  return {
+    projects: projectDirs.length,
+    assets,
+    bytes,
+    sizeMB: Math.round((bytes / 1024 / 1024) * 10) / 10,
+    proxyFiles,
+    proxyBytes,
+    currentAssets,
+    dataDir: dataDir(),
+  };
+}
+
+ipcMain.handle(CH_IPC.settingsStats, () => {
+  const stats = collectStorageStats();
+  const pack = currentPack();
+  let knowledgeFiles = 0;
+  const settings = readSettings();
+  if (settings.packDir && fs.existsSync(settings.packDir)) {
+    const ref = path.join(settings.packDir, 'references');
+    try {
+      knowledgeFiles = fs.readdirSync(ref).filter((f) => f.endsWith('.md')).length;
+    } catch {
+      knowledgeFiles = 0;
+    }
+  }
+
+  return {
+    projects: stats.projects,
+    assets: stats.assets,
+    sizeMB: stats.sizeMB,
+    packRoles: pack ? pack.roles.length : 0,
+    knowledgeFiles,
+  };
+});
+
+ipcMain.handle(CH_IPC.settingsStorage, (_event, payload: { projectId?: string } = {}) => {
+  return collectStorageStats(payload.projectId);
+});
+
+ipcMain.handle(CH_IPC.settingsClearProxies, () => {
+  const root = path.join(dataDir(), 'projects');
+  let removed = 0;
+  let releasedBytes = 0;
+  let failed = 0;
+  let projectDirs: string[] = [];
+  try {
+    projectDirs = fs.readdirSync(root, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => path.join(root, entry.name));
+  } catch {
+    projectDirs = [];
+  }
+
+  const clearFiles = (dir: string): void => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        clearFiles(full);
+      } else if (entry.isFile()) {
+        try {
+          const size = fs.statSync(full).size;
+          fs.rmSync(full, { force: true });
+          removed++;
+          releasedBytes += size;
+        } catch {
+          failed++;
+        }
+      }
+    }
+  };
+  for (const projectDir of projectDirs) clearFiles(path.join(projectDir, 'proxies'));
+  return {
+    ok: failed === 0,
+    removed,
+    releasedBytes,
+    ...(failed ? { error: `${failed} 个代理文件清理失败` } : {}),
+  };
+});
+
+function memoryText(): string {
+  const settings = readSettings();
+  if (!settings.memoryEnabled || !settings.memories.length) return '';
+  return `用户长期偏好与约定：\n${settings.memories.map((item) => `- ${item.text}`).join('\n')}`;
+}
+
+ipcMain.handle(CH_IPC.memoryAdd, (_event, payload: { text: string }) => {
+  const settings = readSettings();
+  const text = String(payload.text ?? '').trim();
+  if (!text) return { ok: false, memories: settings.memories, error: '记忆内容不能为空' };
+  try {
+    const saved = writeSettings({
+      memories: [...settings.memories, { id: crypto.randomUUID(), text, updatedAt: new Date().toISOString() }],
+    });
+    return { ok: true, memories: saved.memories };
+  } catch (err) {
+    return { ok: false, memories: settings.memories, error: (err as Error).message };
+  }
+});
+
+ipcMain.handle(CH_IPC.memoryDelete, (_event, payload: { id: string }) => {
+  const settings = readSettings();
+  try {
+    const saved = writeSettings({ memories: settings.memories.filter((item) => item.id !== payload.id) });
+    return { ok: true, memories: saved.memories };
+  } catch (err) {
+    return { ok: false, memories: settings.memories, error: (err as Error).message };
+  }
+});
+
+ipcMain.handle(CH_IPC.memoryClear, () => {
+  const settings = readSettings();
+  try {
+    const saved = writeSettings({ memories: [] });
+    return { ok: true, memories: saved.memories };
+  } catch (err) {
+    return { ok: false, memories: settings.memories, error: (err as Error).message };
+  }
+});
+
+interface ParsedVersion {
+  core: [number, number, number];
+  prerelease: (number | string)[];
+}
+
+function parseVersion(value: string): ParsedVersion | null {
+  const match = value.trim().match(
+    /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/,
+  );
+  if (!match) return null;
+  const prerelease = match[4] ? match[4].split('.') : [];
+  if (prerelease.some((part) => /^\d+$/.test(part) && !/^(0|[1-9]\d*)$/.test(part))) return null;
+  return {
+    core: [Number(match[1]), Number(match[2]), Number(match[3])],
+    prerelease: prerelease.map((part) => /^\d+$/.test(part) ? Number(part) : part),
+  };
+}
+
+function compareVersions(a: string, b: string): number {
+  const left = parseVersion(a);
+  const right = parseVersion(b);
+  if (!left || !right) return 0;
+  for (let i = 0; i < 3; i++) {
+    if (left.core[i] !== right.core[i]) return left.core[i] > right.core[i] ? 1 : -1;
+  }
+  if (!left.prerelease.length || !right.prerelease.length) {
+    if (left.prerelease.length === right.prerelease.length) return 0;
+    return left.prerelease.length ? -1 : 1;
+  }
+  const length = Math.max(left.prerelease.length, right.prerelease.length);
+  for (let i = 0; i < length; i++) {
+    const aPart = left.prerelease[i];
+    const bPart = right.prerelease[i];
+    if (aPart === undefined) return -1;
+    if (bPart === undefined) return 1;
+    if (aPart === bPart) continue;
+    if (typeof aPart === 'number' && typeof bPart === 'number') return aPart > bPart ? 1 : -1;
+    if (typeof aPart === 'number') return -1;
+    if (typeof bPart === 'number') return 1;
+    return aPart > bPart ? 1 : -1;
+  }
+  return 0;
+}
+
+function releaseSearchDirs(): string[] {
+  const execDir = path.dirname(process.execPath);
+  return [...new Set([
+    path.resolve(process.cwd(), 'release'),
+    path.resolve(app.getAppPath(), 'release'),
+    path.resolve(execDir, 'release'),
+    path.resolve(execDir),
+  ])];
+}
+
+function findLocalUpdates() {
+  const currentVersion = app.getVersion();
+  const dirs = releaseSearchDirs();
+  let latest: { version: string; path: string; dir: string } | null = null;
+  for (const dir of dirs) {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      const match = entry.name.match(/^mCodex\s+v?(.+)\.exe$/i);
+      if (!match || !parseVersion(match[1])) continue;
+      if (!latest || compareVersions(match[1], latest.version) > 0) {
+        latest = { version: match[1], path: path.join(dir, entry.name), dir };
+      }
+    }
+  }
+  const hasUpdate = Boolean(latest && compareVersions(latest.version, currentVersion) > 0);
+  const existingReleaseDir = dirs.find((dir) => path.basename(dir).toLowerCase() === 'release' && fs.existsSync(dir));
+  const releaseDir = latest?.dir ?? existingReleaseDir ?? (app.isPackaged ? path.dirname(process.execPath) : dirs[0]);
+  return {
+    currentVersion,
+    buildType: '便携版',
+    releaseDir,
+    hasUpdate,
+    latestVersion: latest?.version ?? '',
+    latestPath: latest?.path ?? '',
+    message: hasUpdate && latest ? `发现本地新版本 ${latest.version}，可手动运行安装包更新` : '暂无更新的本地安装包',
+  };
+}
+
+ipcMain.handle(CH_IPC.settingsUpdates, () => findLocalUpdates());
+
+ipcMain.handle(CH_IPC.settingsTest, async (_event, payload: { kind: 'chat' | 'image' | 'ollama' | 'comfy' }) => {
+  const cfg = chatConfig(dataDir());
+  const settings = readSettings();
+
+  if (payload.kind === 'ollama') {
+    const base = (settings.ollamaUrl || '').replace(/\/+$/, '');
+    if (!base) return { ok: false, msg: '未填写 Ollama 地址' };
+    try {
+      const res = await desktopFetch(`${base}/api/tags`, { signal: AbortSignal.timeout(4000) });
+      if (!res.ok) return { ok: false, msg: `Ollama 返回 ${res.status}` };
+      const json = (await res.json()) as { models?: { name: string }[] };
+      const names = (json.models || []).map((m) => m.name).slice(0, 4).join('、');
+      return { ok: true, msg: `Ollama 可用，本地模型：${names || '（尚未拉取模型）'}` };
+    } catch (err) {
+      return { ok: false, msg: '连不上 Ollama：' + (err as Error).message };
+    }
+  }
+
+  if (payload.kind === 'comfy') {
+    const base = (settings.comfyUrl || '').replace(/\/+$/, '');
+    if (!base) return { ok: false, msg: '未填写 ComfyUI 地址' };
+    try {
+      const res = await desktopFetch(`${base}/system_stats`, { signal: AbortSignal.timeout(4000) });
+      return res.ok
+        ? { ok: true, msg: 'ComfyUI 可用（可跑本地工作流出图）' }
+        : { ok: false, msg: `ComfyUI 返回 ${res.status}` };
+    } catch (err) {
+      return { ok: false, msg: '连不上 ComfyUI：' + (err as Error).message };
+    }
+  }
+
+  if (payload.kind === 'chat') {
+    const base = (cfg.baseUrl || '').replace(/\/+$/, '');
+    if (!cfg.apiKey) return { ok: false, msg: '未配置对话 API Key' };
+    try {
+      const res = await desktopFetch(`${base}/models`, { headers: { Authorization: `Bearer ${cfg.apiKey}` } });
+      return res.ok
+        ? { ok: true, msg: `对话接口可用（${cfg.model}）` }
+        : { ok: false, msg: `对话接口返回 ${res.status}` };
+    } catch (err) {
+      return { ok: false, msg: (err as Error).message };
+    }
+  }
+
+  const base = (settings.imageBaseUrl || '').replace(/\/+$/, '');
+  const key = settings.imageKey || cfg.apiKey || '';
+  if (!base) return { ok: false, msg: '未填写图片接口地址' };
+  if (!key) return { ok: false, msg: '未填写图片 API Key' };
+  try {
+    const res = await desktopFetch(`${base}/models`, { headers: { Authorization: `Bearer ${key}` } });
+    return res.ok
+      ? { ok: true, msg: `图片接口可用（${settings.imageModel}）` }
+      : { ok: false, msg: `图片接口返回 ${res.status}` };
+  } catch (err) {
+    return { ok: false, msg: (err as Error).message };
+  }
+});
+
+interface GenerateRequest {
+  id: string;
+  prompt: string;
+  size?: string;
+  model?: string;
+  negative?: string;
+  seed?: number;
+  /** 内部专用：指定输出目录与文件名（如风格缩略图），跳过项目 assets 与 touch */
+  targetDir?: string;
+  fileName?: string;
+}
+
+ipcMain.handle(CH_IPC.canvasImport, async (_event, payload: { id: string }) => {
+  const result = await dialog.showOpenDialog({
+    title: '选择图片、视频或音频加入画布',
+    properties: ['openFile', 'multiSelections'],
+    filters: [
+      { name: '媒体', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'webm', 'mov', 'mp3', 'wav'] },
+      { name: '全部文件', extensions: ['*'] },
+    ],
+  });
+  if (result.canceled) return [];
+  return copyIntoProject(payload.id, result.filePaths);
+});
+
+/** 拖拽或选择进来的文件，复制到项目 assets 并返回可渲染的路径 */
+ipcMain.handle(CH_IPC.canvasAddPaths, (_event, payload: { id: string; paths: string[] }) => {
+  return copyIntoProject(payload.id, payload.paths);
+});
+
+function copyIntoProject(id: string, files: string[]): { name: string; path: string; kind: 'image' | 'video' | 'audio' }[] {
+  store().importFiles(id, files);
+  const dir = path.join(store().dir(id), 'assets');
+  return files.map((file) => {
+    const name = path.basename(file);
+    const kind = /\.(mp3|wav)$/i.test(name) ? 'audio' : /\.(mp4|webm|mov)$/i.test(name) ? 'video' : 'image';
+    return { name, kind, path: `file:///${path.join(dir, name).replace(/\\/g, '/')}` };
+  });
+}
+
+/** 调 OpenAI 兼容的 /images/generations，兼容 size / image_size 两种参数风格 */
+async function generateImageToAssets(
+  req: GenerateRequest,
+): Promise<{ ok: boolean; name?: string; path?: string; error?: string }> {
+  const settings = readSettings();
+  const base = (settings.imageBaseUrl || '').replace(/\/+$/, '');
+  const key = settings.imageKey || process.env.AGENT_API_KEY || '';
+  if (!base) return { ok: false, error: '未配置图片接口地址，去设置里填 Base URL' };
+  if (!key) return { ok: false, error: '未配置图片 API Key，去设置里填' };
+
+  const model = req.model || settings.imageModel;
+  const size = req.size || settings.imageSize || '1024x1024';
+  const prompt = settings.removeWatermark
+    ? `${req.prompt}\n\n画面中不出现水印、台标、品牌标志或签名。`
+    : req.prompt;
+  // 负向提示词 / 种子：仅在选择时附加，失败时再退回不带扩展参数的请求
+  const extras: Record<string, unknown> = {};
+  if (req.negative && req.negative.trim()) extras.negative_prompt = req.negative.trim();
+  if (typeof req.seed === 'number' && Number.isFinite(req.seed)) extras.seed = Math.floor(req.seed);
+  const plain: Record<string, unknown>[] = [
+    { model, prompt, n: 1, size },
+    { model, prompt, batch_size: 1, image_size: size },
+  ];
+  const bodies: Record<string, unknown>[] = plain.map((body) => ({ ...body, ...extras }));
+  if (Object.keys(extras).length) bodies.push(...plain);
+
+  let lastError = '';
+  for (const body of bodies) {
+    try {
+      const res = await desktopFetch(`${base}/images/generations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        lastError = `${res.status} ${(await res.text()).slice(0, 300)}`;
+        continue;
+      }
+      const json = (await res.json()) as {
+        data?: { url?: string; b64_json?: string }[];
+        images?: { url?: string }[];
+        image?: string;
+      };
+      const item = (json.data?.[0] ?? json.images?.[0]) as { url?: string; b64_json?: string } | undefined;
+      const url = item?.url;
+      const b64 = item?.b64_json;
+
+      const assetsDir = req.targetDir || path.join(store().dir(req.id), 'assets');
+      fs.mkdirSync(assetsDir, { recursive: true });
+      const name = req.fileName || `gen-${Date.now()}.png`;
+      const target = path.join(assetsDir, name);
+
+      if (b64) {
+        fs.writeFileSync(target, Buffer.from(b64, 'base64'));
+      } else if (url) {
+        const img = await desktopFetch(url);
+        const buf = Buffer.from(new Uint8Array(await img.arrayBuffer()));
+        fs.writeFileSync(target, buf);
+      } else {
+        lastError = '接口返回里没有图片数据';
+        continue;
+      }
+      if (!req.targetDir) store().touch(req.id);
+      return { ok: true, name, path: `file:///${target.replace(/\\/g, '/')}` };
+    } catch (err) {
+      lastError = (err as Error).message;
+    }
+  }
+  return { ok: false, error: lastError || '生成失败' };
+}
+
+ipcMain.handle(CH_IPC.canvasGenerate, (_event, req: GenerateRequest) => generateImageToAssets(req));
+
+/** 项目素材根目录，删除/读取都限定在这里，避免误删用户其它文件 */
+function projectsRoot(): string {
+  return path.resolve(path.join(dataDir(), 'projects')) + path.sep;
+}
+
+ipcMain.handle(CH_IPC.assetsList, () => {
+  const rows = store().allAssets();
+  const total = rows.reduce((sum, r) => sum + r.size, 0);
+  return { rows, total };
+});
+
+ipcMain.handle(CH_IPC.assetsDupes, () => store().duplicates());
+
+ipcMain.handle(CH_IPC.assetsDelete, (_event, payload: { paths: string[] }) => {
+  const root = projectsRoot();
+  let removed = 0;
+  for (const target of payload.paths) {
+    const full = path.resolve(target);
+    if (!full.startsWith(root)) continue;
+    try {
+      fs.rmSync(full, { force: true });
+      removed++;
+    } catch {
+      // 忽略单个删除失败
+    }
+  }
+  return { removed };
+});
+
+ipcMain.handle(CH_IPC.assetsReveal, (_event, payload: { path: string }) => {
+  shell.showItemInFolder(payload.path);
+  return { ok: true };
+});
+
+/* ── 技能库：skills/<id>/SKILL.md ── */
+ipcMain.handle(CH_IPC.skillsLibList, () => skillLib().list());
+
+ipcMain.handle(CH_IPC.skillsLibRead, (_event, payload: { id: string }) => skillLib().read(payload.id));
+
+ipcMain.handle(
+  'skills:lib:save',
+  (_event, payload: { id?: string; name: string; desc?: string; body?: string; enabled?: boolean }) =>
+    skillLib().save(payload),
+);
+
+ipcMain.handle(CH_IPC.skillsLibToggle, (_event, payload: { id: string; enabled: boolean }) =>
+  skillLib().setEnabled(payload.id, payload.enabled),
+);
+
+ipcMain.handle(CH_IPC.skillsLibDelete, (_event, payload: { id: string }) => ({ ok: skillLib().remove(payload.id) }));
+
+ipcMain.handle(CH_IPC.skillsLibImport, async () => {
+  const result = await dialog.showOpenDialog({
+    title: '选择技能文件（SKILL.md）',
+    properties: ['openFile', 'multiSelections'],
+    filters: [{ name: 'Markdown', extensions: ['md'] }],
+  });
+  if (result.canceled || !result.filePaths.length) return [];
+  return result.filePaths.map((file) => skillLib().importFrom(file));
+});
+
+ipcMain.handle(CH_IPC.skillsLibOpen, () => shell.openPath(path.join(dataDir(), 'skills')));
+
+/* ── 指令总线：Agent 与应用共用同一套动作 ── */
+function actionHost(log: (line: string) => void): ActionHost {
+  return {
+    store: store(),
+    log,
+    aiJson: (req) => aiJsonCall(req.projectId, req.system, req.prompt),
+    generateImage: (req) => generateImageToAssets(req),
+    editImage: (req) => editImageFile(req),
+    exportVideo: (req) => exportTimeline(req, log),
+  };
+}
+
+ipcMain.handle(CH_IPC.appActions, () => bus.list());
+
+ipcMain.handle(CH_IPC.appRun, async (event, payload: { action: string; args?: Record<string, unknown> }) => {
+  const log = (line: string): void => event.sender.send(CH_IPC.appLog, line);
+  return bus.run(payload.action, payload.args || {}, actionHost(log));
+});
+
+ipcMain.handle(CH_IPC.appUndo, () => bus.undo());
+
+/* ── Hermes：自然语言指令入口 ── */
+ipcMain.handle(CH_IPC.hermesIntents, () => hermes.intents());
+
+ipcMain.handle(CH_IPC.hermesDispatch, async (event, payload: { intent: string; projectId?: string }) => {
+  const log = (line: string): void => event.sender.send(CH_IPC.appLog, line);
+  return hermes.dispatch(payload.intent, payload.projectId, actionHost(log));
+});
+
+ipcMain.handle(CH_IPC.hermesLog, () => hermes.log());
+
+/* ── 口型对齐：按音频能量生成逐帧口型关键帧（帧基与时间线 fps 一致） ── */
+ipcMain.handle(
+  'lip:build',
+  (_event, payload: { id: string; file: string; start?: number; fps?: number; maxSeconds?: number }) => {
+    try {
+      if (!payload.file || !fs.existsSync(payload.file)) return { ok: false, error: '音频文件不存在' };
+      const fps = Math.min(60, Math.max(12, Math.round(payload.fps || 24)));
+      const sampleRate = 8000;
+      const limit = Math.min(120, Math.max(1, payload.maxSeconds || 30));
+      const pcm = spawnSync(
+        'ffmpeg',
+        ['-v', 'error', '-i', payload.file, '-t', String(limit), '-f', 's16le', '-ac', '1', '-ar', String(sampleRate), '-'],
+        { maxBuffer: 256 * 1024 * 1024 },
+      );
+      if (pcm.status !== 0 || !pcm.stdout || !pcm.stdout.length) {
+        return { ok: false, error: '音频解码失败' };
+      }
+      const buffer = pcm.stdout;
+      const perFrame = Math.round(sampleRate / fps);
+      const rmsList: number[] = [];
+      let peak = 0;
+      for (let offset = 0; offset < buffer.length; offset += perFrame * 2) {
+        const count = Math.min(perFrame, Math.floor((buffer.length - offset) / 2));
+        let sum = 0;
+        for (let i = 0; i < count; i += 1) {
+          const value = buffer.readInt16LE(offset + i * 2) / 32768;
+          sum += value * value;
+        }
+        const rms = Math.sqrt(sum / Math.max(1, count));
+        rmsList.push(rms);
+        if (rms > peak) peak = rms;
+      }
+      const scale = peak > 0 ? 1 / peak : 0;
+      const frames = rmsList.map((rms, frame) => {
+        const open = Math.min(1, Math.round(rms * scale * 100) / 100);
+        const shape = open < 0.12 ? 'closed' : open < 0.35 ? 'small' : open < 0.7 ? 'medium' : 'wide';
+        return { frame, time: Math.round((frame / fps) * 1000) / 1000, open, shape };
+      });
+      const doc = {
+        fps,
+        source: path.basename(payload.file),
+        start: Number(payload.start) || 0,
+        createdAt: new Date().toISOString(),
+        frames,
+      };
+      const target = path.join(store().dir(payload.id), 'lipsync.json');
+      fs.writeFileSync(target, JSON.stringify(doc, null, 2), 'utf8');
+      return { ok: true, frames: frames.length, fps, data: frames, path: target };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+  },
+);
+
+/* ── 技能脚本：专家包 scripts/*.py ── */
+function readScriptDescription(file: string): string {
+  try {
+    const text = fs.readFileSync(file, 'utf8');
+    const hit = text.match(/"""([\s\S]*?)"""/);
+    if (hit) {
+      const line = hit[1]
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .find((s) => !/^[—\-=_]+$/.test(s));
+      if (line) return line.slice(0, 120);
+    }
+    return 'Python 脚本';
+  } catch {
+    return 'Python 脚本';
+  }
+}
+
+ipcMain.handle(CH_IPC.skillsList, () => {
+  const { packDir } = readSettings();
+  const dir = path.join(packDir, 'scripts');
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(dir).filter((f) => f.endsWith('.py'));
+  } catch {
+    return { dir, scripts: [] as { name: string; desc: string; size: number; internal: boolean }[] };
+  }
+  const scripts = names
+    .sort()
+    .map((name) => {
+      const full = path.join(dir, name);
+      let size = 0;
+      try {
+        size = fs.statSync(full).size;
+      } catch {
+        size = 0;
+      }
+      return { name, desc: readScriptDescription(full), size, internal: name.startsWith('_') };
+    });
+  return { dir, scripts };
+});
+
+function tokenizeArgs(input: string): string[] {
+  const out: string[] = [];
+  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(input)) !== null) {
+    out.push(m[1] ?? m[2] ?? m[3] ?? '');
+  }
+  return out.filter((s) => s.length > 0);
+}
+
+interface SkillRunRequest {
+  script: string;
+  args?: string;
+  projectId?: string;
+}
+
+ipcMain.handle(CH_IPC.skillsRun, (event, payload: SkillRunRequest) => {
+  return new Promise<{ ok: boolean; code: number | null; output: string }>((resolve) => {
+    const { packDir } = readSettings();
+    const scriptsDir = path.resolve(path.join(packDir, 'scripts'));
+    const name = path.basename(payload.script || '');
+    const full = path.join(scriptsDir, name);
+    if (!name.endsWith('.py') || !full.startsWith(scriptsDir + path.sep) || !fs.existsSync(full)) {
+      resolve({ ok: false, code: null, output: '脚本不存在：' + name });
+      return;
+    }
+    let cwd = scriptsDir;
+    // 项目级脚本用项目目录当工作目录，包级自检脚本留在包内
+    const projectScoped = new Set(['qc_assert.py', 'calc_cost.py', 'evaluate_project.py', 'audit_evidence.py', '_audit4.py']);
+    if (payload.projectId && projectScoped.has(name)) {
+      const projectDir = store().dir(payload.projectId);
+      if (fs.existsSync(projectDir)) cwd = projectDir;
+    }
+    const sender = event.sender;
+    const run = (bin: string): Promise<{ ok: boolean; code: number | null; output: string }> =>
+      new Promise((done) => {
+        const args = [full, ...tokenizeArgs(payload.args || '')];
+        const child = spawn(bin, args, {
+          cwd,
+          windowsHide: true,
+          env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
+        });
+        let output = '';
+        const push = (chunk: Buffer): void => {
+          const text = chunk.toString('utf8');
+          output += text;
+          if (output.length > 200000) output = output.slice(-200000);
+          sender.send(CH_IPC.skillsLog, text);
+        };
+        child.stdout.on('data', push);
+        child.stderr.on('data', push);
+        child.on('error', (err) => {
+          done({ ok: false, code: null, output: output + '\n' + err.message });
+        });
+        child.on('close', (code) => {
+          done({ ok: code === 0, code, output });
+        });
+      });
+
+    run('python')
+      .then((res) => {
+        if (res.code !== null || !/ENOENT/.test(res.output)) return res;
+        return run('py');
+      })
+      .then(resolve)
+      .catch((err) => resolve({ ok: false, code: null, output: String(err && err.message ? err.message : err) }));
+  });
+});
+
+/* ── 本地媒体能力：Edge-TTS 配音 / faster-whisper 字幕 ── */
+function mediaScript(name: string): string {
+  const devPath = path.join(app.getAppPath(), 'scripts', 'media', name);
+  if (fs.existsSync(devPath)) return devPath;
+  return path.join(process.resourcesPath, 'media', name);
+}
+
+/** 内置兜底音色（离线或未装 edge-tts 时使用），含哈萨克语 / 蒙古语 / 朝鲜语 */
+const TTS_VOICES: { id: string; locale: string; gender: string; name: string }[] = [
+  { id: 'zh-CN-XiaoxiaoNeural', locale: 'zh-CN', gender: 'Female', name: '晓晓 · 女声（温柔）' },
+  { id: 'zh-CN-XiaoyiNeural', locale: 'zh-CN', gender: 'Female', name: '晓伊 · 女声（活泼）' },
+  { id: 'zh-CN-YunxiNeural', locale: 'zh-CN', gender: 'Male', name: '云希 · 男声（青年）' },
+  { id: 'zh-CN-YunjianNeural', locale: 'zh-CN', gender: 'Male', name: '云健 · 男声（浑厚）' },
+  { id: 'zh-CN-YunyangNeural', locale: 'zh-CN', gender: 'Male', name: '云扬 · 男声（播音）' },
+  { id: 'zh-CN-liaoning-XiaobeiNeural', locale: 'zh-CN-liaoning', gender: 'Female', name: '晓北 · 东北女声' },
+  { id: 'zh-CN-shaanxi-XiaoniNeural', locale: 'zh-CN-shaanxi', gender: 'Female', name: '晓妮 · 陕西女声' },
+  { id: 'zh-HK-HiuMaanNeural', locale: 'zh-HK', gender: 'Female', name: '曉曼 · 粤语女声' },
+  { id: 'zh-TW-HsiaoChenNeural', locale: 'zh-TW', gender: 'Female', name: '曉臻 · 台湾女声' },
+  { id: 'en-US-AriaNeural', locale: 'en-US', gender: 'Female', name: 'Aria · 英文女声' },
+  { id: 'kk-KZ-AigulNeural', locale: 'kk-KZ', gender: 'Female', name: 'Aigul · 哈萨克语女声' },
+  { id: 'kk-KZ-DauletNeural', locale: 'kk-KZ', gender: 'Male', name: 'Daulet · 哈萨克语男声' },
+  { id: 'mn-MN-YesuiNeural', locale: 'mn-MN', gender: 'Female', name: 'Yesui · 蒙古语女声' },
+  { id: 'mn-MN-BataaNeural', locale: 'mn-MN', gender: 'Male', name: 'Bataa · 蒙古语男声' },
+  { id: 'ko-KR-SunHiNeural', locale: 'ko-KR', gender: 'Female', name: 'SunHi · 朝鲜语女声' },
+];
+
+const LANG_LABELS: Record<string, string> = {
+  'zh-CN': '普通话',
+  'zh-CN-liaoning': '东北话',
+  'zh-CN-shaanxi': '陕西话',
+  'zh-HK': '粤语',
+  'zh-TW': '台湾国语',
+  'en-US': '英语',
+  'en-GB': '英语',
+  'kk-KZ': '哈萨克语',
+  'mn-MN': '蒙古语',
+  'ko-KR': '朝鲜语',
+};
+
+interface TtsVoice {
+  id: string;
+  name: string;
+  locale: string;
+  langLabel: string;
+  gender: string;
+}
+
+function langLabelOf(locale: string): string {
+  return LANG_LABELS[locale] || locale || '其他';
+}
+
+function voiceDisplayName(id: string, locale: string, gender: string): string {
+  const known = TTS_VOICES.find((item) => item.id === id);
+  if (known) return known.name;
+  const bare = id.split('-').slice(2).join('-').replace(/Neural$/, '');
+  const genderLabel = /female/i.test(gender) ? '女声' : /male/i.test(gender) ? '男声' : '';
+  return `${bare} · ${langLabelOf(locale)}${genderLabel}`;
+}
+
+function voicesCacheFile(): string {
+  return path.join(dataDir(), 'tts-voices.json');
+}
+
+function readVoicesCache(): { voices: TtsVoice[]; updatedAt: string } | null {
+  try {
+    const raw = JSON.parse(fs.readFileSync(voicesCacheFile(), 'utf8').replace(/^\uFEFF/, '')) as {
+      voices?: TtsVoice[];
+      updatedAt?: string;
+    };
+    if (Array.isArray(raw.voices) && raw.voices.length) return { voices: raw.voices, updatedAt: raw.updatedAt || '' };
+  } catch {
+    // 无缓存或损坏，走实时拉取
+  }
+  return null;
+}
+
+function builtinVoices(): TtsVoice[] {
+  return TTS_VOICES.map((item) => ({
+    id: item.id,
+    name: item.name,
+    locale: item.locale,
+    langLabel: langLabelOf(item.locale),
+    gender: item.gender,
+  }));
+}
+
+/** 实时拉取 Edge-TTS 全部音色并写入缓存；失败抛出真实错误由调用方兜底 */
+async function fetchEdgeVoices(): Promise<TtsVoice[]> {
+  const res = await spawnPython(mediaScript('voices.py'), ['--list'], 'audio:log', { send: () => {} });
+  if (!res.ok) throw new Error(res.output.slice(-300) || '获取音色失败');
+  const line = res.output
+    .split(/\r?\n/)
+    .reverse()
+    .find((text) => text.trim().startsWith('['));
+  if (!line) throw new Error('音色列表为空');
+  const list = JSON.parse(line) as { id: string; locale: string; gender: string }[];
+  const voices = list
+    .filter((item) => item.id)
+    .map((item) => ({
+      id: item.id,
+      name: voiceDisplayName(item.id, item.locale, item.gender),
+      locale: item.locale,
+      langLabel: langLabelOf(item.locale),
+      gender: item.gender,
+    }));
+  if (!voices.length) throw new Error('音色列表为空');
+  fs.mkdirSync(dataDir(), { recursive: true });
+  fs.writeFileSync(voicesCacheFile(), JSON.stringify({ updatedAt: new Date().toISOString(), voices }, null, 2), 'utf8');
+  return voices;
+}
+
+function voicesPayload(voices: TtsVoice[], source: 'edge' | 'builtin', updatedAt: string) {
+  const counter = new Map<string, number>();
+  for (const voice of voices) counter.set(voice.locale, (counter.get(voice.locale) || 0) + 1);
+  return {
+    voices,
+    langs: [...counter.entries()]
+      .map(([locale, count]) => ({ locale, label: langLabelOf(locale), count }))
+      .sort((a, b) => b.count - a.count),
+    source,
+    updatedAt,
+  };
+}
+
+ipcMain.handle(CH_IPC.ttsVoices, async () => {
+  const cached = readVoicesCache();
+  if (cached) return voicesPayload(cached.voices, 'edge', cached.updatedAt);
+  try {
+    const voices = await fetchEdgeVoices();
+    return voicesPayload(voices, 'edge', new Date().toISOString());
+  } catch {
+    return voicesPayload(builtinVoices(), 'builtin', '');
+  }
+});
+
+ipcMain.handle(CH_IPC.ttsVoicesRefresh, async () => {
+  try {
+    const voices = await fetchEdgeVoices();
+    return voicesPayload(voices, 'edge', new Date().toISOString());
+  } catch (err) {
+    const cached = readVoicesCache();
+    const fallback = cached
+      ? voicesPayload(cached.voices, 'edge', cached.updatedAt)
+      : voicesPayload(builtinVoices(), 'builtin', '');
+    return { ...fallback, error: (err as Error).message };
+  }
+});
+
+function spawnPython(
+  script: string,
+  args: string[],
+  channel: string,
+  sender: { send: (channel: string, payload: unknown) => void },
+): Promise<{ ok: boolean; code: number | null; output: string }> {
+  return new Promise((resolve) => {
+    const child = spawn('python', [script, ...args], {
+      windowsHide: true,
+      env: {
+        ...process.env,
+        PYTHONIOENCODING: 'utf-8',
+        PYTHONUNBUFFERED: '1',
+        // 国内网络直连 HuggingFace 常常超时，默认走镜像
+        HF_ENDPOINT: process.env.HF_ENDPOINT || 'https://hf-mirror.com',
+      },
+    });
+    let output = '';
+    const push = (chunk: Buffer): void => {
+      const text = chunk.toString('utf8');
+      output += text;
+      if (output.length > 200000) output = output.slice(-200000);
+      sender.send(channel, text);
+    };
+    child.stdout.on('data', push);
+    child.stderr.on('data', push);
+    child.on('error', (err) => resolve({ ok: false, code: null, output: output + '\n' + err.message }));
+    child.on('close', (code) => resolve({ ok: code === 0, code, output }));
+  });
+}
+
+ipcMain.handle(
+  'tts:speak',
+  async (
+    event,
+    payload: { projectId?: string; text: string; voice?: string; rate?: string },
+  ) => {
+    if (!payload.text.trim()) return { ok: false, error: '文本为空' };
+    const dir = payload.projectId
+      ? path.join(store().dir(payload.projectId), 'audio')
+      : path.join(dataDir(), 'audio');
+    fs.mkdirSync(dir, { recursive: true });
+    const stamp = Date.now();
+    const textFile = path.join(dir, `tts-${stamp}.txt`);
+    const outFile = path.join(dir, `tts-${stamp}.mp3`);
+    fs.writeFileSync(textFile, payload.text, 'utf8');
+    const res = await spawnPython(
+      mediaScript('tts.py'),
+      [
+        '--text-file', textFile,
+        '--voice', payload.voice || 'zh-CN-XiaoxiaoNeural',
+        '--rate', payload.rate || '+0%',
+        '--out', outFile,
+      ],
+      'audio:log',
+      event.sender,
+    );
+    fs.rmSync(textFile, { force: true });
+    if (res.ok && fs.existsSync(outFile)) {
+      return {
+        ok: true,
+        path: `file:///${outFile.replace(/\\/g, '/')}`,
+        raw: outFile,
+        name: path.basename(outFile),
+      };
+    }
+    return { ok: false, error: res.output.slice(-500) || '配音失败' };
+  },
+);
+
+ipcMain.handle(
+  'asr:run',
+  async (
+    event,
+    payload: { projectId?: string; file: string; model?: string; language?: string },
+  ) => {
+    if (!fs.existsSync(payload.file)) return { ok: false, error: '文件不存在' };
+    const dir = payload.projectId ? store().dir(payload.projectId) : path.join(dataDir(), 'subtitles');
+    fs.mkdirSync(dir, { recursive: true });
+    const outFile = path.join(dir, `字幕-${Date.now()}.srt`);
+    const res = await spawnPython(
+      mediaScript('asr.py'),
+      [
+        '--input', payload.file,
+        '--out', outFile,
+        '--model', payload.model || 'small',
+        '--language', payload.language || 'zh',
+      ],
+      'audio:log',
+      event.sender,
+    );
+    if (res.ok && fs.existsSync(outFile)) {
+      return {
+        ok: true,
+        path: `file:///${outFile.replace(/\\/g, '/')}`,
+        raw: outFile,
+        name: path.basename(outFile),
+        srt: fs.readFileSync(outFile, 'utf8'),
+      };
+    }
+    return { ok: false, error: res.output.slice(-600) || '识别失败' };
+  },
+);
+
+/* ── 时间线导出成片 ── */
+interface ExportItem {
+  path: string;
+  kind: 'image' | 'video';
+  duration?: number;
+  start?: number;
+  /** 在时间线上的起点（秒），有重叠时走 xfade 转场合成 */
+  at?: number;
+  xfade?: { type: string; duration: number };
+}
+
+interface ExportAudio {
+  path: string;
+  volume?: number;
+  /** 时间线起点（秒），用于把音频按片段位置延后混入 */
+  start?: number;
+  /** 片段时长（秒），只取音频开头这么长 */
+  duration?: number;
+}
+
+interface ExportRequest {
+  id: string;
+  items: ExportItem[];
+  size?: string;
+  fps?: number;
+  audio?: string;
+  audioVolume?: number;
+  audios?: ExportAudio[];
+  subtitle?: string;
+  fade?: boolean;
+}
+
+function runFfmpeg(args: string[], onLog: (line: string) => void, cwd?: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const child = spawn('ffmpeg', args, { windowsHide: true, cwd });
+    activeFfmpeg = child;
+    const push = (chunk: Buffer): void => {
+      const text = chunk.toString('utf8');
+      for (const line of text.split('\n')) {
+        if (line.trim()) onLog(line.trim());
+      }
+    };
+    child.stdout.on('data', push);
+    child.stderr.on('data', push);
+    child.on('error', (err) => {
+      activeFfmpeg = null;
+      onLog('ffmpeg 启动失败：' + err.message);
+      resolve(false);
+    });
+    child.on('close', (code) => {
+      activeFfmpeg = null;
+      resolve(code === 0);
+    });
+  });
+}
+
+ipcMain.handle(CH_IPC.mediaPick, async (_event, payload: { kind: 'audio' | 'subtitle' | 'av' | 'image' }) => {
+  const isAudio = payload.kind === 'audio';
+  const isSubtitle = payload.kind === 'subtitle';
+  const isImage = payload.kind === 'image';
+  const result = await dialog.showOpenDialog({
+    title: isAudio
+      ? '选择背景音乐或配音'
+      : isSubtitle
+        ? '选择字幕文件'
+        : isImage
+          ? '选择参考图'
+          : '选择视频或音频',
+    properties: ['openFile'],
+    filters: isAudio
+      ? [{ name: '音频', extensions: ['mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg'] }]
+      : isSubtitle
+        ? [{ name: '字幕', extensions: ['srt', 'ass', 'vtt'] }]
+        : isImage
+          ? [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }]
+          : [{ name: '音视频', extensions: ['mp4', 'mov', 'mkv', 'webm', 'mp3', 'wav', 'm4a', 'aac', 'flac'] }],
+  });
+  if (result.canceled || !result.filePaths[0]) return null;
+  return { path: result.filePaths[0], name: path.basename(result.filePaths[0]) };
+});
+
+/** 用 ffprobe 读时长，混音时按画面长度截断，避免 -shortest 把成片剪短 */
+function probeSeconds(file: string): number {
+  try {
+    const out = execFileSync(
+      'ffprobe',
+      ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file],
+      { encoding: 'utf8' },
+    );
+    const value = parseFloat(out.trim());
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** 单条音轨滤镜链：先按片段时长裁剪，再调音量，最后按时间线位置延后 */
+function audioChain(track: ExportAudio): string {
+  const parts: string[] = [];
+  if (track.duration && track.duration > 0) {
+    parts.push(`atrim=0:${track.duration.toFixed(3)}`, 'asetpts=PTS-STARTPTS');
+  }
+  const volume = Math.min(2, Math.max(0, track.volume ?? 1));
+  parts.push(`volume=${volume}`);
+  if (track.start && track.start > 0) {
+    const ms = Math.round(track.start * 1000);
+    parts.push(`adelay=${ms}|${ms}`);
+  }
+  return parts.join(',');
+}
+
+/** 剪映/ffmpeg 的转场名对应关系 */
+function xfadeName(type?: string): string {
+  if (type === 'fadeblack') return 'fadeblack';
+  if (type === 'wipeleft') return 'wipeleft';
+  if (type === 'wiperight') return 'wiperight';
+  if (type === 'circleopen') return 'circleopen';
+  return 'fade';
+}
+
+async function exportTimeline(
+  payload: ExportRequest,
+  log: (line: string) => void,
+): Promise<{ ok: boolean; path?: string; dir?: string; error?: string }> {
+  if (!payload.items.length) return { ok: false, error: '没有可导出的图片或视频' };
+
+  const dir = path.join(store().dir(payload.id), 'exports');
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = path.join(dir, 'tmp-' + Date.now());
+  fs.mkdirSync(tmp, { recursive: true });
+
+  const [w, h] = (payload.size || '1280x720').split('x').map((n) => parseInt(n, 10) || 0);
+  const W = w || 1280;
+  const H = h || 720;
+  const fps = payload.fps || 30;
+  const baseVf = `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1`;
+
+  const clips: string[] = [];
+  const durations: number[] = [];
+  const hasAt = payload.items.every((item) => typeof item.at === 'number');
+  let overlaps: number[] = [];
+  const xfadeMode = hasAt && payload.items.length > 1;
+  try {
+    for (let i = 0; i < payload.items.length; i++) {
+      const item = payload.items[i];
+      const clip = path.join(tmp, `clip-${String(i).padStart(3, '0')}.mp4`);
+      log(`[${i + 1}/${payload.items.length}] ${item.kind === 'image' ? '转图片' : '转视频'}：${path.basename(item.path)}`);
+      let args: string[];
+      if (item.kind === 'image') {
+        const seconds = Math.min(20, Math.max(0.2, item.duration || 1.5));
+        let vf = baseVf;
+        if (payload.fade && !xfadeMode && seconds > 0.8) {
+          vf += `,fade=t=in:st=0:d=0.3,fade=t=out:st=${(seconds - 0.3).toFixed(2)}:d=0.3`;
+        }
+        args = [
+          '-y', '-loop', '1',
+          '-t', String(seconds),
+          '-i', item.path,
+          '-vf', vf, '-r', String(fps),
+          '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-an', clip,
+        ];
+      } else {
+        const trim: string[] = [];
+        if (item.start && item.start > 0) trim.push('-ss', String(item.start));
+        if (item.duration && item.duration > 0) trim.push('-t', String(item.duration));
+        args = [
+          '-y', ...trim, '-i', item.path,
+          '-vf', baseVf, '-r', String(fps),
+          '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-an', clip,
+        ];
+      }
+      const ok = await runFfmpeg(args, log);
+      if (!ok) throw new Error('片段转码失败：' + path.basename(item.path));
+      clips.push(clip);
+      durations.push(probeSeconds(clip) || item.duration || 1.5);
+    }
+
+    if (xfadeMode) {
+      for (let i = 1; i < payload.items.length; i++) {
+        const prev = payload.items[i - 1];
+        const cur = payload.items[i];
+        overlaps.push(Math.max(0, (prev.at || 0) + durations[i - 1] - (cur.at || 0)));
+      }
+      const anyOverlap = overlaps.some((value) => value > 0.02);
+      if (anyOverlap) {
+        log('应用转场（xfade 合成）…');
+        const args: string[] = ['-y'];
+        for (const clip of clips) args.push('-i', clip);
+        const parts: string[] = [];
+        let accumulated = durations[0];
+        let lastLabel = '[0:v]';
+        for (let i = 1; i < clips.length; i++) {
+          const boundary = Math.min(overlaps[i - 1] || 0, durations[i - 1] - 0.1, durations[i] - 0.1);
+          const dur = Math.max(0.04, boundary);
+          const type = xfadeName(payload.items[i].xfade?.type);
+          const offset = Math.max(0, accumulated - dur);
+          const label = `[v${i}]`;
+          parts.push(
+            `${lastLabel}[${i}:v]xfade=transition=${type}:duration=${dur.toFixed(3)}:offset=${offset.toFixed(3)}${label}`,
+          );
+          accumulated = accumulated + durations[i] - dur;
+          lastLabel = label;
+        }
+        parts.push(`${lastLabel}null[vout]`);
+        const ok = await runFfmpeg(
+          [
+            ...args,
+            '-filter_complex', parts.join(';'),
+            '-map', '[vout]',
+            '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast',
+            '-r', String(fps), path.join(tmp, 'xfade.mp4'),
+          ],
+          log,
+        );
+        if (!ok) throw new Error('转场合成失败');
+        fs.renameSync(path.join(tmp, 'xfade.mp4'), path.join(tmp, 'mixed.mp4'));
+      }
+    }
+
+    const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+    const outFile = path.join(dir, `成片-${stamp}.mp4`);
+    let current: string;
+    if (fs.existsSync(path.join(tmp, 'mixed.mp4'))) {
+      current = path.join(tmp, 'mixed.mp4');
+    } else {
+      const listFile = path.join(tmp, 'list.txt');
+      fs.writeFileSync(
+        listFile,
+        clips.map((c) => `file '${c.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n'),
+        'utf8',
+      );
+      const silent = path.join(tmp, 'silent.mp4');
+      log('拼接成片…');
+      const joined = await runFfmpeg(
+        ['-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', silent],
+        log,
+      );
+      if (!joined) throw new Error('拼接失败');
+      current = silent;
+    }
+    if (payload.subtitle && fs.existsSync(payload.subtitle)) {
+      const ext = path.extname(payload.subtitle) || '.srt';
+      const subCopy = path.join(tmp, 'sub' + ext);
+      fs.copyFileSync(payload.subtitle, subCopy);
+      const subbed = path.join(tmp, 'subbed.mp4');
+      log('烧录字幕…');
+      const ok = await runFfmpeg(
+        ['-y', '-i', current, '-vf', `subtitles=sub${ext}`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-an', subbed],
+        log,
+        tmp,
+      );
+      if (!ok) throw new Error('字幕烧录失败');
+      current = subbed;
+    }
+
+    const tracks: ExportAudio[] = (payload.audios && payload.audios.length
+      ? payload.audios
+      : payload.audio
+        ? [{ path: payload.audio, volume: payload.audioVolume ?? 1 }]
+        : []
+    ).filter((track) => track.path && fs.existsSync(track.path));
+
+    const videoSeconds = probeSeconds(current);
+
+    if (tracks.length === 1) {
+      log('混入音频…');
+      const ok = await runFfmpeg(
+        [
+          '-y', '-i', current, '-i', tracks[0].path,
+          '-map', '0:v:0', '-map', '1:a:0',
+          '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k',
+          '-filter:a', audioChain(tracks[0]),
+          ...(videoSeconds ? ['-t', videoSeconds.toFixed(3)] : ['-shortest']),
+          outFile,
+        ],
+        log,
+      );
+      if (!ok) throw new Error('音频混入失败');
+    } else if (tracks.length > 1) {
+      log(`混入 ${tracks.length} 条音轨…`);
+      const volumes = tracks.map((track, index) => `[${index + 1}:a:0]${audioChain(track)}[a${index}]`);
+      const mix = tracks.map((_, index) => `[a${index}]`).join('') +
+        `amix=inputs=${tracks.length}:duration=longest:normalize=0[aout]`;
+      const inputs = tracks.flatMap((track) => ['-i', track.path]);
+      const ok = await runFfmpeg(
+        [
+          '-y', '-i', current, ...inputs,
+          '-filter_complex', `${volumes.join(';')};${mix}`,
+          '-map', '0:v:0', '-map', '[aout]',
+          '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k',
+          ...(videoSeconds ? ['-t', videoSeconds.toFixed(3)] : ['-shortest']),
+          outFile,
+        ],
+        log,
+      );
+      if (!ok) throw new Error('多轨混音失败');
+    } else {
+      fs.copyFileSync(current, outFile);
+    }
+
+    log('完成：' + outFile);
+    store().touch(payload.id);
+    return { ok: true, path: outFile, dir };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+ipcMain.handle(CH_IPC.canvasExport, (event, payload: ExportRequest) => {
+  exportJob.running = true;
+  exportJob.cancelled = false;
+  exportJob.startedAt = Date.now();
+  exportJob.index = 0;
+  exportJob.total = payload.items.length;
+  exportJob.percent = 0;
+  exportJob.lastLog = '';
+  exportJob.error = '';
+  return exportTimeline(payload, (line) => {
+    exportJob.lastLog = line.slice(0, 200);
+    const progress = /^\[(\d+)\/(\d+)\]/.exec(line.trim());
+    if (progress) {
+      exportJob.index = Number(progress[1]);
+      exportJob.total = Number(progress[2]) || exportJob.total;
+      exportJob.percent = Math.round(((exportJob.index - 1) / Math.max(1, exportJob.total)) * 100);
+    }
+    event.sender.send(CH_IPC.exportLog, line);
+  }).then((result) => {
+    exportJob.running = false;
+    if (exportJob.cancelled) {
+      exportJob.error = '已取消导出';
+      return { ok: false, error: '已取消导出' };
+    }
+    if (!result.ok) exportJob.error = result.error || '导出失败';
+    else exportJob.percent = 100;
+    return result;
+  });
+});
+
+/* ── 剪映草稿：把时间线写成 draft_content.json 草稿包（拖进剪映草稿目录即可打开） ── */
+interface DraftPayload {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  fps: number;
+  videos: { path: string; kind: 'image' | 'video'; start: number; duration: number; name: string }[];
+  audios: { path: string; start: number; duration: number; volume?: number; name: string }[];
+  texts: { text: string; start: number; duration: number }[];
+}
+
+ipcMain.handle(CH_IPC.draftJianying, (_event, payload: DraftPayload) => {
+  try {
+    const us = (sec: number): number => Math.max(0, Math.round((Number(sec) || 0) * 1e6));
+    const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+    const safe = (payload.name || '项目').replace(/[\\/:*?"<>|]/g, '_');
+    const dir = path.join(store().dir(payload.id), 'exports', `剪映草稿-${safe}-${stamp}`);
+    fs.mkdirSync(dir, { recursive: true });
+
+    const videos = (payload.videos || []).filter((item) => item.path && fs.existsSync(item.path));
+    const audios = (payload.audios || []).filter((item) => item.path && fs.existsSync(item.path));
+    const texts = (payload.texts || []).filter((item) => item.text && item.text.trim());
+    const width = Number(payload.width) || 1920;
+    const height = Number(payload.height) || 1080;
+
+    const segmentClip = (): Record<string, unknown> => ({
+      alpha: 1.0,
+      flip: { horizontal: false, vertical: false },
+      rotation: 0.0,
+      scale: { x: 1.0, y: 1.0 },
+      transform: { x: 0.0, y: 0.0 },
+    });
+
+    const videoMaterials = videos.map((item) => ({
+      id: crypto.randomUUID(),
+      type: item.kind === 'video' ? 'video' : 'photo',
+      path: item.path,
+      material_name: item.name || path.basename(item.path),
+      duration: us(item.duration),
+      width,
+      height,
+      has_audio: false,
+      volume: 1.0,
+    }));
+    const videoSegments = videos.map((item, index) => ({
+      id: crypto.randomUUID(),
+      material_id: videoMaterials[index].id,
+      target_timerange: { start: us(item.start), duration: us(item.duration) },
+      source_timerange: { start: 0, duration: us(item.duration) },
+      speed: 1.0,
+      volume: 1.0,
+      visible: true,
+      clip: segmentClip(),
+      extra_material_refs: [] as string[],
+    }));
+
+    const audioMaterials = audios.map((item) => ({
+      id: crypto.randomUUID(),
+      type: 'music',
+      path: item.path,
+      material_name: item.name || path.basename(item.path),
+      duration: us(item.duration),
+      has_audio: true,
+      volume: 1.0,
+    }));
+    const audioSegments = audios.map((item, index) => ({
+      id: crypto.randomUUID(),
+      material_id: audioMaterials[index].id,
+      target_timerange: { start: us(item.start), duration: us(item.duration) },
+      source_timerange: { start: 0, duration: us(item.duration) },
+      speed: 1.0,
+      volume: Math.min(1, Math.max(0, item.volume == null ? 1 : item.volume)),
+      visible: true,
+      clip: segmentClip(),
+      extra_material_refs: [] as string[],
+    }));
+
+    const textMaterials = texts.map((item) => ({
+      id: crypto.randomUUID(),
+      type: 'text',
+      content: JSON.stringify({ text: item.text.trim() }),
+      material_name: item.text.trim().slice(0, 20),
+      duration: us(item.duration),
+    }));
+    const textSegments = texts.map((item, index) => ({
+      id: crypto.randomUUID(),
+      material_id: textMaterials[index].id,
+      target_timerange: { start: us(item.start), duration: us(item.duration) },
+      source_timerange: { start: 0, duration: us(item.duration) },
+      speed: 1.0,
+      volume: 1.0,
+      visible: true,
+      clip: segmentClip(),
+      extra_material_refs: [] as string[],
+    }));
+
+    const ends: number[] = [];
+    for (const item of videos) ends.push((item.start || 0) + (item.duration || 0));
+    for (const item of audios) ends.push((item.start || 0) + (item.duration || 0));
+    for (const item of texts) ends.push((item.start || 0) + (item.duration || 0));
+    const total = ends.length ? Math.max(...ends) : 0;
+
+    const tracks: Record<string, unknown>[] = [];
+    if (videoSegments.length) tracks.push({ id: crypto.randomUUID(), type: 'video', attribute: 0, segments: videoSegments });
+    if (audioSegments.length) tracks.push({ id: crypto.randomUUID(), type: 'audio', attribute: 0, segments: audioSegments });
+    if (textSegments.length) tracks.push({ id: crypto.randomUUID(), type: 'text', attribute: 0, segments: textSegments });
+
+    const content = {
+      canvas_config: { width, height, ratio: 'original' },
+      color_space: 0,
+      duration: us(total),
+      fps: Number(payload.fps) || 24,
+      id: crypto.randomUUID(),
+      materials: { videos: videoMaterials, audios: audioMaterials, texts: textMaterials },
+      tracks,
+      version: 360000,
+    };
+    fs.writeFileSync(path.join(dir, 'draft_content.json'), JSON.stringify(content, null, 2), 'utf8');
+    fs.writeFileSync(
+      path.join(dir, 'draft_meta_info.json'),
+      JSON.stringify(
+        {
+          draft_id: content.id,
+          draft_name: safe,
+          draft_fold_path: dir.replace(/\\/g, '/'),
+          draft_root_path: path.dirname(dir).replace(/\\/g, '/'),
+          draft_timeline_materials_size: 0,
+          tm_draft_create: Date.now() * 1000,
+          tm_draft_modified: Date.now() * 1000,
+          draft_version: '6.0.0',
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+    return { ok: true, path: dir, tracks: tracks.length };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+});
+
+/* ── 代理预览：把 4K 素材转成低码率小图，剪辑只吃代理，导出仍用原片 ── */
+ipcMain.handle(CH_IPC.proxyEnsure, async (_event, payload: { id: string; file: string; height?: number }) => {
+  if (!payload.file || !fs.existsSync(payload.file)) return { ok: false, error: '源文件不存在' };
+  const height = Math.min(1080, Math.max(240, payload.height || 540));
+  const dir = path.join(store().dir(payload.id), 'proxies');
+  fs.mkdirSync(dir, { recursive: true });
+  const base = path.basename(payload.file, path.extname(payload.file));
+  const target = path.join(dir, `${base}-${height}p.mp4`);
+  const url = (): string => `file:///${target.replace(/\\/g, '/')}`;
+  try {
+    if (fs.existsSync(target) && fs.statSync(target).mtimeMs >= fs.statSync(payload.file).mtimeMs) {
+      return { ok: true, path: url(), cached: true };
+    }
+  } catch {
+    // 读不到缓存就重新生成
+  }
+  const ok = await runFfmpeg(
+    [
+      '-y', '-i', payload.file,
+      '-vf', `scale=-2:${height}`,
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28',
+      '-pix_fmt', 'yuv420p', '-an', target,
+    ],
+    () => {},
+  );
+  if (!ok || !fs.existsSync(target)) return { ok: false, error: '代理转码失败' };
+  return { ok: true, path: url(), cached: false };
+});
+
+/* ── 图片工具：超分 / 擦除区域 / 图生图重绘 ── */
+ipcMain.handle(CH_IPC.mediaPickMask, async () => {
+  const result = await dialog.showOpenDialog({
+    title: '选择蒙版图（白色为重绘区域）',
+    properties: ['openFile'],
+    filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+  });
+  if (result.canceled || !result.filePaths[0]) return null;
+  return { path: result.filePaths[0], name: path.basename(result.filePaths[0]) };
+});
+
+function saveImageResult(id: string, action: string, buffer: Buffer): { ok: boolean; path: string; name: string } {
+  const assetsDir = path.join(store().dir(id), 'assets');
+  fs.mkdirSync(assetsDir, { recursive: true });
+  const name = `${action}-${Date.now()}.png`;
+  const target = path.join(assetsDir, name);
+  fs.writeFileSync(target, buffer);
+  store().touch(id);
+  return { ok: true, name, path: `file:///${target.replace(/\\/g, '/')}` };
+}
+
+ipcMain.handle(
+  'image:process',
+  async (
+    _event,
+    payload: {
+      id: string;
+      action: 'upscale' | 'delogo';
+      file: string;
+      factor?: number;
+      region?: { x: number; y: number; w: number; h: number };
+    },
+  ) => {
+    if (!fs.existsSync(payload.file)) return { ok: false, error: '源图片不存在' };
+    const tmpOut = path.join(store().dir(payload.id), `tmp-${Date.now()}.png`);
+    try {
+      const filter =
+        payload.action === 'upscale'
+          ? `scale=iw*${payload.factor || 2}:ih*${payload.factor || 2}:flags=lanczos,unsharp=5:5:0.8`
+          : (() => {
+              const r = payload.region || { x: 0, y: 0, w: 0, h: 0 };
+              return `delogo=x=${Math.max(0, r.x)}:y=${Math.max(0, r.y)}:w=${Math.max(2, r.w)}:h=${Math.max(2, r.h)}`;
+            })();
+      const ok = await runFfmpeg(['-y', '-i', payload.file, '-vf', filter, '-frames:v', '1', tmpOut], () => {});
+      if (!ok) throw new Error('ffmpeg 处理失败');
+      const buffer = fs.readFileSync(tmpOut);
+      const saved = saveImageResult(payload.id, payload.action === 'upscale' ? 'upscale' : 'delogo', buffer);
+      return saved;
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    } finally {
+      fs.rmSync(tmpOut, { force: true });
+    }
+  },
+);
+
+interface ImageEditRequest {
+  id: string;
+  file: string;
+  prompt: string;
+  mask?: string;
+  size?: string;
+  model?: string;
+  negative?: string;
+  seed?: number;
+}
+
+async function editImageFile(
+  payload: ImageEditRequest,
+): Promise<{ ok: boolean; name?: string; path?: string; error?: string }> {
+  const settings = readSettings();
+    const prompt = settings.removeWatermark
+      ? `${payload.prompt}\n\n画面中不出现水印、台标、品牌标志或签名。`
+      : payload.prompt;
+    const base = (settings.imageBaseUrl || '').replace(/\/+$/, '');
+    const key = settings.imageKey || process.env.AGENT_API_KEY || '';
+    if (!base) return { ok: false, error: '未配置图片接口地址' };
+    if (!key) return { ok: false, error: '未配置图片 API Key' };
+    if (!fs.existsSync(payload.file)) return { ok: false, error: '源图片不存在' };
+    try {
+      const form = new FormData();
+      form.append('model', payload.model || settings.imageModel);
+      form.append('prompt', prompt);
+      form.append('size', payload.size || settings.imageSize || '1024x1024');
+      if (payload.negative && payload.negative.trim()) form.append('negative_prompt', payload.negative.trim());
+      if (typeof payload.seed === 'number' && Number.isFinite(payload.seed)) form.append('seed', String(Math.floor(payload.seed)));
+      form.append('image', new Blob([fs.readFileSync(payload.file)]), path.basename(payload.file));
+      if (payload.mask && fs.existsSync(payload.mask)) {
+        form.append('mask', new Blob([fs.readFileSync(payload.mask)]), path.basename(payload.mask));
+      }
+      const res = await desktopFetch(`${base}/images/edits`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}` },
+        body: form,
+      });
+      if (!res.ok) return { ok: false, error: `图片编辑接口返回 ${res.status}：${(await res.text()).slice(0, 200)}` };
+      const json = (await res.json()) as {
+        data?: { url?: string; b64_json?: string }[];
+      };
+      const item = json.data?.[0];
+      if (!item) return { ok: false, error: '接口没有返回图片' };
+      let buffer: Buffer;
+      if (item.b64_json) buffer = Buffer.from(item.b64_json, 'base64');
+      else if (item.url) {
+        const img = await desktopFetch(item.url);
+        buffer = Buffer.from(new Uint8Array(await img.arrayBuffer()));
+      } else return { ok: false, error: '接口没有返回图片数据' };
+      return saveImageResult(payload.id, 'edit', buffer);
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+}
+
+ipcMain.handle(CH_IPC.imageEdit, (_event, payload: ImageEditRequest) => editImageFile(payload));
+
+/** 本地图像处理：消除 / 抠图 / 扩图 / 白模参考 / 全景拼接（OpenCV，无需模型） */
+ipcMain.handle(
+  'image:ops',
+  async (
+    _event,
+    payload: {
+      id: string;
+      action: 'erase' | 'cutout' | 'outpaint' | 'whitemodel' | 'panorama';
+      files: string[];
+      region?: { x: number; y: number; w: number; h: number };
+      pad?: number;
+      mode?: string;
+    },
+  ) => {
+    const actions = ['erase', 'cutout', 'outpaint', 'whitemodel', 'panorama'];
+    if (!actions.includes(payload.action)) return { ok: false, error: '未知处理类型' };
+    const files = Array.isArray(payload.files)
+      ? payload.files.filter((file) => typeof file === 'string' && fs.existsSync(file))
+      : [];
+    if (!files.length) return { ok: false, error: '源图片不存在' };
+    if (payload.action !== 'panorama' && files.length !== 1) return { ok: false, error: '该操作只支持单张图片' };
+    if (payload.action === 'panorama' && files.length < 2) return { ok: false, error: '全景拼接至少需要两张图片' };
+    const tmpOut = path.join(store().dir(payload.id), `tmp-ops-${Date.now()}.png`);
+    const args = ['--action', payload.action, '--out', tmpOut];
+    for (const file of files) args.push('--in', file);
+    if (payload.region) {
+      const r = payload.region;
+      args.push(
+        '--x', String(Math.max(0, Math.round(r.x))),
+        '--y', String(Math.max(0, Math.round(r.y))),
+        '--w', String(Math.max(2, Math.round(r.w))),
+        '--h', String(Math.max(2, Math.round(r.h))),
+      );
+    }
+    if (payload.action === 'outpaint') {
+      args.push('--pad', String(Math.max(1, Math.min(1024, Math.round(payload.pad || 128)))));
+      args.push('--mode', payload.mode === 'reflect' ? 'reflect' : 'replicate');
+    }
+    if (payload.action === 'panorama') args.push('--mode', payload.mode === 'stitch' ? 'stitch' : 'concat');
+    try {
+      const res = await spawnPython(mediaScript('image_ops.py'), args, 'app:log', { send: () => {} });
+      if (!res.ok) return { ok: false, error: res.output.slice(-300) || '本地处理失败' };
+      const buffer = fs.readFileSync(tmpOut);
+      return saveImageResult(payload.id, payload.action, buffer);
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    } finally {
+      fs.rmSync(tmpOut, { force: true });
+    }
+  },
+);
+
+/* ── 本地视频编辑（FFmpeg，无需模型） ── */
+function probeDuration(file: string): Promise<number> {
+  return new Promise((resolve) => {
+    const child = spawn(
+      'ffprobe',
+      ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', file],
+      { windowsHide: true },
+    );
+    let out = '';
+    child.stdout.on('data', (d: Buffer) => { out += d.toString('utf8'); });
+    child.on('error', () => resolve(0));
+    child.on('close', () => {
+      const value = Number(out.trim());
+      resolve(Number.isFinite(value) ? value : 0);
+    });
+  });
+}
+
+const GRADE_PRESETS: Record<string, string> = {
+  cinema: 'eq=contrast=1.08:brightness=-0.02:saturation=1.15',
+  fresh: 'eq=brightness=0.03:contrast=1.02:saturation=1.12',
+  mono: 'hue=s=0',
+  contrast: 'eq=contrast=1.25:saturation=1.05',
+  warm: 'colorbalance=rs=0.08:gs=0.02:bs=-0.06',
+  cool: 'colorbalance=rs=-0.05:bs=0.08',
+};
+
+function atempoChain(factor: number): string {
+  const parts: string[] = [];
+  let rest = factor;
+  while (rest > 2) { parts.push('atempo=2.0'); rest /= 2; }
+  while (rest < 0.5) { parts.push('atempo=0.5'); rest /= 0.5; }
+  parts.push(`atempo=${rest.toFixed(4)}`);
+  return parts.join(',');
+}
+
+ipcMain.handle(
+  'video:ops',
+  async (
+    _event,
+    payload: {
+      id: string;
+      action: 'trim' | 'speed' | 'grade' | 'transition' | 'extractAudio' | 'removeSub';
+      file: string;
+      file2?: string;
+      start?: number;
+      end?: number;
+      factor?: number;
+      preset?: string;
+      region?: { x: number; y: number; w: number; h: number };
+    },
+  ) => {
+    const actions = ['trim', 'speed', 'grade', 'transition', 'extractAudio', 'removeSub'];
+    if (!actions.includes(payload.action)) return { ok: false, error: '未知视频操作' };
+    if (!payload.file || !fs.existsSync(payload.file)) return { ok: false, error: '源视频不存在' };
+    const dir = store().dir(payload.id);
+    const isAudio = payload.action === 'extractAudio';
+    const outDir = path.join(dir, isAudio ? 'audio' : 'exports');
+    fs.mkdirSync(outDir, { recursive: true });
+    const name = `${payload.action}-${Date.now()}.${isAudio ? 'mp3' : 'mp4'}`;
+    const target = path.join(outDir, name);
+    const args: string[] = ['-y'];
+    try {
+      if (payload.action === 'trim') {
+        const start = Math.max(0, Number(payload.start) || 0);
+        const end = Number(payload.end) || 0;
+        if (end <= start) return { ok: false, error: '结束时间必须大于开始时间' };
+        args.push('-ss', String(start), '-to', String(end), '-i', payload.file,
+          '-c:v', 'libx264', '-crf', '20', '-preset', 'veryfast', '-c:a', 'aac', '-movflags', '+faststart', target);
+      } else if (payload.action === 'speed') {
+        const factor = Number(payload.factor) || 1;
+        if (factor < 0.25 || factor > 4) return { ok: false, error: '倍速范围为 0.25–4' };
+        args.push('-i', payload.file, '-filter_complex',
+          `[0:v]setpts=PTS/${factor}[v];[0:a]${atempoChain(factor)}[a]`,
+          '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-crf', '20', '-preset', 'veryfast', target);
+      } else if (payload.action === 'grade') {
+        const filter = GRADE_PRESETS[String(payload.preset || '')];
+        if (!filter) return { ok: false, error: '未知调色预设' };
+        args.push('-i', payload.file, '-vf', filter, '-c:v', 'libx264', '-crf', '20', '-preset', 'veryfast', '-c:a', 'copy', target);
+      } else if (payload.action === 'removeSub') {
+        const r = payload.region;
+        if (!r || r.w < 2 || r.h < 2) return { ok: false, error: '请先框选字幕区域' };
+        args.push('-i', payload.file, '-vf',
+          `delogo=x=${Math.max(0, Math.round(r.x))}:y=${Math.max(0, Math.round(r.y))}:w=${Math.round(r.w)}:h=${Math.round(r.h)}`,
+          '-c:v', 'libx264', '-crf', '20', '-preset', 'veryfast', '-c:a', 'copy', target);
+      } else if (payload.action === 'extractAudio') {
+        args.push('-i', payload.file, '-vn', '-c:a', 'libmp3lame', '-q:a', '3', target);
+      } else {
+        if (!payload.file2 || !fs.existsSync(payload.file2)) return { ok: false, error: '转场需要第二段视频' };
+        const duration = await probeDuration(payload.file);
+        if (duration <= 1.2) return { ok: false, error: '第一段视频时长不足（需 > 1.2 秒）' };
+        const offset = Math.max(0, duration - 1).toFixed(3);
+        const prep = 'scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p';
+        args.push('-i', payload.file, '-i', payload.file2, '-filter_complex',
+          `[0:v]${prep}[v0];[1:v]${prep}[v1];[v0][v1]xfade=transition=fade:duration=1:offset=${offset}[v];[0:a][1:a]acrossfade=d=1[a]`,
+          '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-crf', '20', '-preset', 'veryfast', '-c:a', 'aac', target);
+      }
+      const ok = await runFfmpeg(args, () => {});
+      if (!ok || !fs.existsSync(target)) return { ok: false, error: 'FFmpeg 处理失败' };
+      store().touch(payload.id);
+      return { ok: true, name, path: `file:///${target.replace(/\\/g, '/')}` };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+  },
+);
+
+/* ── 画布命名版本 / 快照 ── */
+function snapshotDir(id: string): string {
+  return path.join(store().dir(id), 'snapshots');
+}
+
+function snapshotName(file: string): string {
+  const base = path.basename(file);
+  if (!/^[\w\-\u4e00-\u9fa5.]+\.json$/.test(base)) throw new Error('快照文件名无效');
+  return base;
+}
+
+ipcMain.handle(CH_IPC.canvasSnapshotSave, (_event, payload: { id: string; name?: string }) => {
+  const canvasFile = path.join(store().dir(payload.id), 'canvas.json');
+  if (!fs.existsSync(canvasFile)) return { ok: false, error: '画布还没有内容可保存' };
+  const dir = snapshotDir(payload.id);
+  fs.mkdirSync(dir, { recursive: true });
+  const label = String(payload.name || '未命名版本').replace(/[^\w\-\u4e00-\u9fa5]/g, '_').slice(0, 40) || '版本';
+  const file = `${Date.now()}-${label}.json`;
+  fs.copyFileSync(canvasFile, path.join(dir, file));
+  return { ok: true, file, name: label };
+});
+
+ipcMain.handle(CH_IPC.canvasSnapshotList, (_event, payload: { id: string }) => {
+  const dir = snapshotDir(payload.id);
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir)
+    .filter((file) => file.endsWith('.json'))
+    .map((file) => {
+      let nodes = 0;
+      try {
+        const data = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8').replace(/^\uFEFF/, ''));
+        nodes = Array.isArray(data.nodes) ? data.nodes.length : 0;
+      } catch { /* 忽略损坏快照 */ }
+      const stat = fs.statSync(path.join(dir, file));
+      return { file, name: file.replace(/^\d+-/, '').replace(/\.json$/, ''), createdAt: stat.mtimeMs, nodes };
+    })
+    .sort((a, b) => b.createdAt - a.createdAt);
+});
+
+ipcMain.handle(CH_IPC.canvasSnapshotRestore, (_event, payload: { id: string; file: string }) => {
+  try {
+    const file = snapshotName(payload.file);
+    const source = path.join(snapshotDir(payload.id), file);
+    if (!fs.existsSync(source)) return { ok: false, error: '快照不存在' };
+    const canvasFile = path.join(store().dir(payload.id), 'canvas.json');
+    if (fs.existsSync(canvasFile)) {
+      const dir = snapshotDir(payload.id);
+      fs.copyFileSync(canvasFile, path.join(dir, `${Date.now()}-恢复前自动备份.json`));
+    }
+    fs.copyFileSync(source, canvasFile);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+});
+
+ipcMain.handle(CH_IPC.canvasSnapshotDelete, (_event, payload: { id: string; file: string }) => {
+  try {
+    const target = path.join(snapshotDir(payload.id), snapshotName(payload.file));
+    if (!fs.existsSync(target)) return { ok: false, error: '快照不存在' };
+    fs.rmSync(target, { force: true });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+});
+
+/* ── 视频生成：按模型所属服务商直连（火山方舟 Seedance / 可灵 / 阿里云百炼 HappyWan） ── */
+ipcMain.handle(
+  'video:generate',
+  async (
+    _event,
+    payload: {
+      id: string;
+      nodeId?: string;
+      provider?: VideoProviderId;
+      prompt: string;
+      ratio?: string;
+      duration?: number;
+      resolution?: string;
+      model?: string;
+      mode?: VideoGenerationMode;
+      imageFile?: string;
+      lastFrameFile?: string;
+      references?: { kind: 'image' | 'video' | 'audio'; name?: string; path: string }[];
+    },
+  ) => {
+    const settings = readSettings();
+    const provider = (payload.provider || 'ark') as VideoProviderId;
+    const slot = provider === 'kling' ? 'videoKling' : provider === 'happywan' ? 'videoHappywan' : 'video';
+    const slotLabel = provider === 'kling' ? '视频 · 可灵' : provider === 'happywan' ? '视频 · HappyWan' : '视频 · 火山方舟';
+    const cfg = settings.apiConfigs ? settings.apiConfigs[slot] : undefined;
+    if (!cfg || !cfg.baseUrl) {
+      return { ok: false, error: `请先在 设置 → 模型接入 → ${slotLabel} 填写接口地址` };
+    }
+    const key = cfg.apiKey || (provider === 'ark' ? process.env.AGENT_API_KEY || '' : '');
+    if (!key) return { ok: false, error: `请先在 设置 → 模型接入 → ${slotLabel} 填写 API Key` };
+    if (!payload.prompt || !payload.prompt.trim()) return { ok: false, error: '请填写视频提示词' };
+    const model = (payload.model && payload.model.trim()) || cfg.model;
+    const capabilities = getVideoModelCapabilities(model);
+    const mode = String(payload.mode || (payload.lastFrameFile ? 'frames' : payload.imageFile ? 'image' : 'text')) as VideoGenerationMode;
+    if (!capabilities.modes.includes(mode) || (provider === 'kling' && mode !== 'text' && mode !== 'image')) {
+      return { ok: false, error: `${model} 不支持该生成模式` };
+    }
+    if (mode === 'image' && !payload.imageFile) return { ok: false, error: '图生视频请先上传或关联首帧图片' };
+    if (mode === 'frames' && (!payload.imageFile || !payload.lastFrameFile)) {
+      return { ok: false, error: '首尾帧模式需要同时选择首帧和尾帧' };
+    }
+    const modeRule = capabilities.modeRules[mode] || {};
+    const requestedRatio = String(payload.ratio || '');
+    const ratio = modeRule.ratio || (capabilities.ratios.includes(requestedRatio) ? requestedRatio : '16:9');
+    const requestedDuration = Math.round(Number(payload.duration) || capabilities.duration.default);
+    const duration = modeRule.duration ?? Math.min(
+      capabilities.duration.max,
+      Math.max(capabilities.duration.min, requestedDuration),
+    );
+    const resolutionIds = capabilities.resolutions.map((item) => item.id);
+    const requestedResolution = String(payload.resolution || '').toUpperCase();
+    const resolution = resolutionIds.includes(requestedResolution)
+      ? requestedResolution
+      : (resolutionIds.includes('1080P') ? '1080P' : resolutionIds[0]);
+    const references = Array.isArray(payload.references) ? payload.references : [];
+    const advanced = mode === 'omni' || mode === 'reference' || mode === 'edit' || mode === 'extend';
+    const referenceRule = capabilities.referenceLimits[mode];
+    if (advanced && !referenceRule) return { ok: false, error: `${model} 不支持该参考模式` };
+    if (advanced && !references.length) return { ok: false, error: '当前模式至少需要一项参考素材' };
+    if (referenceRule) {
+      for (const kind of ['image', 'video', 'audio'] as const) {
+        const count = references.filter((item) => item.kind === kind).length;
+        const kindName = { image: '图片', video: '视频', audio: '音频' }[kind];
+        if (count > referenceRule[kind]) return { ok: false, error: `当前模式最多允许 ${referenceRule[kind]} 项${kindName}素材` };
+      }
+      if (referenceRule.minVideo && references.filter((item) => item.kind === 'video').length < referenceRule.minVideo) {
+        return { ok: false, error: '视频编辑 / 续写至少需要一个参考视频' };
+      }
+      if (references.some((item) => !['image', 'video', 'audio'].includes(item.kind))) {
+        return { ok: false, error: '参考素材类型无效' };
+      }
+    }
+    const readImage = (file?: string) => {
+      if (!file || !fs.existsSync(file)) return undefined;
+      const ext = path.extname(file).replace('.', '').toLowerCase();
+      const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : 'image/png';
+      return `data:${mime};base64,${fs.readFileSync(file).toString('base64')}`;
+    };
+    const jobKey = payload.nodeId || payload.id;
+    const outDir = path.join(store().dir(payload.id), 'exports');
+    fs.mkdirSync(outDir, { recursive: true });
+    const name = `video-${Date.now()}.mp4`;
+    const target = path.join(outDir, name);
+    videoJobs.set(jobKey, { aborted: false });
+    try {
+      const referenceMedia: { kind: 'image' | 'video' | 'audio'; source: string }[] = [];
+      for (const item of references) {
+        const raw = String(item.path || '').trim();
+        if (!raw) throw new Error('参考素材路径为空');
+        if (/^(https?:\/\/|asset:\/\/|oss:\/\/)/i.test(raw)) {
+          referenceMedia.push({ kind: item.kind, source: raw });
+          continue;
+        }
+        const local = raw.startsWith('file://') ? decodeURIComponent(raw.replace(/^file:\/\/\//, '')) : raw;
+        if (!fs.existsSync(local)) throw new Error(`参考素材不存在：${item.name || path.basename(local)}`);
+        const stat = fs.statSync(local);
+        const ext = path.extname(local).slice(1).toLowerCase();
+        if (item.kind === 'image') {
+          if (stat.size > 30 * 1024 * 1024) throw new Error('单张参考图片不能超过 30 MB');
+          const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : `image/${ext || 'png'}`;
+          referenceMedia.push({ kind: 'image', source: `data:${mime};base64,${fs.readFileSync(local).toString('base64')}` });
+          continue;
+        }
+        if (item.kind === 'audio') {
+          if (!['mp3', 'wav'].includes(ext)) throw new Error('参考音频仅支持 mp3 / wav');
+          if (stat.size > 15 * 1024 * 1024) throw new Error('单段参考音频不能超过 15 MB');
+          const mime = ext === 'mp3' ? 'audio/mpeg' : 'audio/wav';
+          referenceMedia.push({ kind: 'audio', source: `data:${mime};base64,${fs.readFileSync(local).toString('base64')}` });
+          continue;
+        }
+        videoProgress({ id: payload.id, nodeId: jobKey, stage: 'uploading', percent: 1, elapsed: 0 });
+        if (provider === 'ark') {
+          const storage = settings.apiConfigs.mediaStorage;
+          if (!storage || !storage.enabled || !storage.baseUrl || !storage.model || !storage.apiKey.includes(':')) {
+            throw new Error('请在设置 → 模型接入 → 素材存储配置并启用 TOS（Endpoint / Bucket / AccessKeyId:AccessKeySecret）');
+          }
+          const separator = storage.apiKey.indexOf(':');
+          let storageExtra: { region?: string; prefix?: string } = {};
+          try {
+            storageExtra = storage.extra ? JSON.parse(storage.extra) : {};
+          } catch {
+            throw new Error('素材存储的附加参数不是合法 JSON');
+          }
+          referenceMedia.push({
+            kind: 'video',
+            source: await uploadTosVideo(local, {
+              endpoint: storage.baseUrl,
+              bucket: storage.model,
+              accessKeyId: storage.apiKey.slice(0, separator),
+              accessKeySecret: storage.apiKey.slice(separator + 1),
+              region: storageExtra.region || 'cn-beijing',
+              prefix: storageExtra.prefix || 'mcodex/',
+            }),
+          });
+        } else if (provider === 'happywan') {
+          const region = cfg.baseUrl.match(/\.([a-z0-9-]+)\.maas\.aliyuncs\.com/i)?.[1] || 'cn-beijing';
+          referenceMedia.push({
+            kind: 'video',
+            source: await uploadHappywanVideo(local, {
+              apiKey: key,
+              model,
+              region,
+              fetchImpl: (url, init) => desktopFetch(url, init),
+            }),
+          });
+        } else {
+          throw new Error('可灵 4.5 不支持参考视频');
+        }
+      }
+      const result = await runVideoProvider(
+        {
+          provider,
+          baseUrl: cfg.baseUrl,
+          path: cfg.path,
+          apiKey: key,
+          model,
+          headers: cfg.headers,
+        },
+        {
+          prompt: payload.prompt.trim(),
+          ratio,
+          duration,
+          resolution,
+          model,
+          mode,
+          imageData: readImage(payload.imageFile),
+          lastFrameData: readImage(payload.lastFrameFile),
+          referenceMedia,
+        },
+        {
+          onStage: (stage, percent, elapsed, taskId) =>
+            videoProgress({ id: payload.id, nodeId: jobKey, taskId, stage, percent, elapsed }),
+          isAborted: () => Boolean(videoJobs.get(jobKey)?.aborted),
+        },
+        target,
+        (url, init) => desktopFetch(url, init),
+      );
+      store().touch(payload.id);
+      return {
+        ok: true,
+        name,
+        path: `file:///${target.replace(/\\/g, '/')}`,
+        taskId: result.taskId,
+        elapsedMs: result.elapsedMs,
+        size: result.size,
+      };
+    } catch (err) {
+      const failed = err as Error & { canceled?: boolean };
+      if (failed.canceled) return { ok: false, error: '已取消', canceled: true };
+      return { ok: false, error: failed.message };
+    } finally {
+      videoJobs.delete(jobKey);
+    }
+  },
+);
+
+ipcMain.handle(CH_IPC.videoCancel, (_event, payload: { id: string }) => {
+  const job = videoJobs.get(payload.id);
+  if (job) job.aborted = true;
+  return { ok: true, canceled: Boolean(job) };
+});
+
+ipcMain.handle(CH_IPC.mediaSaveAs, async (_event, payload: { file: string; name?: string }) => {
+  const file = String((payload && payload.file) || '');
+  if (!file || !fs.existsSync(file)) return { ok: false, error: '源文件不存在' };
+  const fallback = payload.name || path.basename(file);
+  const result = await dialog.showSaveDialog({
+    title: '另存视频',
+    defaultPath: path.join(app.getPath('downloads'), fallback),
+    filters: [{ name: '视频', extensions: ['mp4', 'webm', 'mov', 'mkv'] }],
+  });
+  if (result.canceled || !result.filePath) return { ok: false, canceled: true };
+  try {
+    fs.copyFileSync(file, result.filePath);
+    return { ok: true, path: result.filePath };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+});
+
+function comfyBase(): string {
+  return (readSettings().comfyUrl || 'http://127.0.0.1:8188').replace(/\/+$/, '');
+}
+
+ipcMain.handle(CH_IPC.comfyStart, () => {
+  const { comfyDir } = readSettings();
+  if (!comfyDir) return { ok: false, error: '先在设置里填写 ComfyUI 安装目录' };
+  const mainPy = path.join(comfyDir, 'main.py');
+  if (!fs.existsSync(mainPy)) return { ok: false, error: '该目录下没有 main.py' };
+  if (comfyProc) return { ok: true, msg: 'ComfyUI 已在运行中' };
+  comfyProc = spawn('python', [mainPy, '--listen', '127.0.0.1', '--port', '8188'], {
+    cwd: comfyDir,
+    windowsHide: true,
+    env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
+  });
+  comfyProc.on('close', () => {
+    comfyProc = null;
+  });
+  comfyProc.on('error', () => {
+    comfyProc = null;
+  });
+  return { ok: true, msg: '已启动 ComfyUI，首次加载模型需要时间' };
+});
+
+ipcMain.handle(CH_IPC.comfyStop, () => {
+  if (comfyProc) {
+    comfyProc.kill();
+    comfyProc = null;
+  }
+  return { ok: true };
+});
+
+ipcMain.handle(CH_IPC.comfyStatus, async () => {
+  try {
+    const res = await desktopFetch(`${comfyBase()}/system_stats`, { signal: AbortSignal.timeout(2500) });
+    if (!res.ok) return { ok: false, running: false, error: `ComfyUI 返回 ${res.status}` };
+    return { ok: true, running: true, started: Boolean(comfyProc) };
+  } catch (err) {
+    return { ok: false, running: false, error: (err as Error).message };
+  }
+});
+
+ipcMain.handle(CH_IPC.comfyPickWorkflow, async () => {
+  const result = await dialog.showOpenDialog({
+    title: '选择 ComfyUI 工作流（API 格式 JSON）',
+    properties: ['openFile'],
+    filters: [{ name: '工作流 JSON', extensions: ['json'] }],
+  });
+  if (result.canceled || !result.filePaths[0]) return null;
+  try {
+    return {
+      name: path.basename(result.filePaths[0]),
+      path: result.filePaths[0],
+      text: fs.readFileSync(result.filePaths[0], 'utf8').replace(/^\uFEFF/, ''),
+    };
+  } catch (err) {
+    return null;
+  }
+});
+
+interface ComfyRequest {
+  projectId: string;
+  workflow: string;
+  prompt: string;
+  negative?: string;
+  seed?: number;
+  imageFile?: string;
+}
+
+ipcMain.handle(CH_IPC.comfyRun, async (event, payload: ComfyRequest) => {
+  const log = (text: string): void => event.sender.send(CH_IPC.comfyLog, text + '\n');
+  const base = comfyBase();
+  try {
+    const probe = await desktopFetch(`${base}/system_stats`, { signal: AbortSignal.timeout(3000) });
+    if (!probe.ok) throw new Error(`ComfyUI 未就绪（${probe.status}），请先启动`);
+    log('ComfyUI 已连接');
+
+    let uploaded = '';
+    if (payload.imageFile && fs.existsSync(payload.imageFile)) {
+      const form = new FormData();
+      form.append('image', new Blob([fs.readFileSync(payload.imageFile)]), path.basename(payload.imageFile));
+      form.append('overwrite', 'true');
+      const up = await desktopFetch(`${base}/upload/image`, { method: 'POST', body: form });
+      if (!up.ok) throw new Error(`上传参考图失败（${up.status}）`);
+      const meta = (await up.json()) as { name: string; subfolder?: string };
+      uploaded = meta.subfolder ? `${meta.subfolder}/${meta.name}` : meta.name;
+      log('参考图已上传：' + uploaded);
+    }
+
+    const seed =
+      payload.seed && Number.isFinite(payload.seed) ? Math.floor(payload.seed) : Math.floor(Math.random() * 1e9);
+    const escape = (text: string): string => JSON.stringify(text).slice(1, -1);
+    let text = payload.workflow
+      .replace(/"\{\{seed\}\}"/g, String(seed))
+      .replace(/\{\{prompt\}\}/g, escape(payload.prompt || ''))
+      .replace(/\{\{negative\}\}/g, escape(payload.negative || ''))
+      .replace(/\{\{seed\}\}/g, String(seed))
+      .replace(/\{\{image\}\}/g, escape(uploaded))
+      .replace(/\{\{width\}\}/g, '1024')
+      .replace(/\{\{height\}\}/g, '1024');
+
+    let workflow: unknown;
+    try {
+      workflow = JSON.parse(text);
+    } catch (err) {
+      throw new Error('工作流不是合法 JSON：' + (err as Error).message);
+    }
+
+    const clientId = 'mcodex-' + Date.now();
+    const submit = await desktopFetch(`${base}/prompt`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt: workflow, client_id: clientId }),
+    });
+    const submitted = (await submit.json()) as { prompt_id?: string; error?: unknown; node_errors?: unknown };
+    if (!submit.ok || !submitted.prompt_id) {
+      throw new Error('提交失败：' + JSON.stringify(submitted).slice(0, 400));
+    }
+    log('已提交任务 ' + submitted.prompt_id + '，等待生成…');
+
+    const startedAt = Date.now();
+    let outputs: { filename: string; subfolder?: string; type?: string }[] = [];
+    while (Date.now() - startedAt < 10 * 60 * 1000) {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const history = await desktopFetch(`${base}/history/${submitted.prompt_id}`, { signal: AbortSignal.timeout(5000) });
+      if (!history.ok) continue;
+      const data = (await history.json()) as Record<string, any>;
+      const entry = data[submitted.prompt_id];
+      if (!entry) continue;
+      if (entry.status && entry.status.status_str === 'error') {
+        throw new Error('ComfyUI 执行出错：' + JSON.stringify(entry.status).slice(0, 400));
+      }
+      if (entry.outputs && Object.keys(entry.outputs).length) {
+        outputs = Object.values(entry.outputs).flatMap((node: any) => node.images || node.gifs || node.videos || []);
+        break;
+      }
+    }
+    if (!outputs.length) throw new Error('等待超时，没有产出');
+
+    const assetsDir = path.join(store().dir(payload.projectId), 'assets');
+    fs.mkdirSync(assetsDir, { recursive: true });
+    const saved: { path: string; name: string }[] = [];
+    for (const item of outputs) {
+      const query = new URLSearchParams({
+        filename: item.filename,
+        subfolder: item.subfolder || '',
+        type: item.type || 'output',
+      });
+      const file = await desktopFetch(`${base}/view?${query.toString()}`);
+      if (!file.ok) continue;
+      const buffer = Buffer.from(new Uint8Array(await file.arrayBuffer()));
+      const ext = path.extname(item.filename) || '.png';
+      const name = `comfy-${Date.now()}-${saved.length}${ext}`;
+      const target = path.join(assetsDir, name);
+      fs.writeFileSync(target, buffer);
+      saved.push({ name, path: `file:///${target.replace(/\\/g, '/')}` });
+      log('已保存 ' + name);
+    }
+    if (!saved.length) throw new Error('产出下载失败');
+    store().touch(payload.projectId);
+    return { ok: true, items: saved, seed };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+});
+
+/* ── 结构化 AI：直接调对话模型产出 JSON（分镜、角色锚点等） ── */
+function extractJson(text: string): unknown {
+  const raw = String(text || '').trim();
+  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : raw;
+  const tryParse = (value: string): unknown => {
+    try {
+      return JSON.parse(value);
+    } catch {
+      return undefined;
+    }
+  };
+  const direct = tryParse(candidate);
+  if (direct !== undefined) return direct;
+  const start = candidate.search(/[{[]/);
+  if (start < 0) return null;
+  const close = candidate[start] === '{' ? '}' : ']';
+  const end = candidate.lastIndexOf(close);
+  if (end <= start) return null;
+  return tryParse(candidate.slice(start, end + 1)) ?? null;
+}
+
+async function aiJsonCall(
+  projectId: string | undefined,
+  system: string,
+  userPrompt: string,
+): Promise<{ ok: boolean; data: unknown; raw: string; error: string }> {
+  const root = path.join(dataDir(), 'projects');
+  const workspace = projectId ? path.join(root, projectId) : root;
+  const cfg = chatConfig(workspace);
+  if (!cfg.apiKey) return { ok: false, error: '未配置对话接口（云端 Key 或本地 Ollama）', data: null, raw: '' };
+  const memory = memoryText();
+  try {
+    const res = await chat(
+      { ...cfg, temperature: 0.4 },
+      [
+        { role: 'system', content: memory ? `${memory}\n\n${system}` : system },
+        { role: 'user', content: userPrompt },
+      ],
+      [],
+      cfg.model,
+    );
+    const data = extractJson(res.text);
+    return {
+      ok: data !== null,
+      data,
+      raw: res.text,
+      error: data === null ? '模型返回不是合法 JSON' : '',
+    };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message, data: null, raw: '' };
+  }
+}
+
+ipcMain.handle(CH_IPC.aiJson, (_event, payload: { projectId?: string; system: string; prompt: string }) =>
+  aiJsonCall(payload.projectId, payload.system, payload.prompt),
+);
+
+/* ── 项目文本产物：剧本 / 分镜 / 角色库 ── */
+ipcMain.handle(CH_IPC.projectReadText, (_event, payload: { id: string; name: string }) => {
+  return store().readText(payload.id, payload.name);
+});
+
+ipcMain.handle(CH_IPC.projectWriteText, (_event, payload: { id: string; name: string; text: string }) => {
+  store().writeText(payload.id, payload.name, payload.text);
+  return { ok: true };
+});
+
+ipcMain.handle(CH_IPC.projectImportScript, async (_event, payload: { id: string }) => {
+  const result = await dialog.showOpenDialog({
+    title: '选择剧本文件',
+    properties: ['openFile'],
+    filters: [
+      { name: '文本剧本', extensions: ['txt', 'md'] },
+      { name: '全部文件', extensions: ['*'] },
+    ],
+  });
+  if (result.canceled || !result.filePaths[0]) return null;
+  const text = fs.readFileSync(result.filePaths[0], 'utf8').replace(/^\uFEFF/, '');
+  store().writeText(payload.id, 'script.md', text);
+  return { name: path.basename(result.filePaths[0]), text };
+});
+
+ipcMain.handle(CH_IPC.projectImportLibraryImage, async (_event, payload: { id: string }) => {
+  const result = await dialog.showOpenDialog({
+    title: '选择参考图',
+    properties: ['openFile'],
+    filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+  });
+  if (result.canceled || !result.filePaths[0]) return null;
+  const target = store().importLibraryImage(payload.id, result.filePaths[0]);
+  return { name: path.basename(target), path: `file:///${target.replace(/\\/g, '/')}` };
+});
+
+/* ── 自定义接入：HTTP API / CLI / MCP(stdio) ── */
+interface Integration {
+  id: string;
+  name: string;
+  type: 'http' | 'cli' | 'mcp';
+  method?: string;
+  url?: string;
+  headers?: string;
+  body?: string;
+  command?: string;
+  args?: string;
+  cwd?: string;
+}
+
+function integrationsFile(): string {
+  return path.join(dataDir(), 'integrations.json');
+}
+
+function readIntegrations(): Integration[] {
+  try {
+    const json = JSON.parse(fs.readFileSync(integrationsFile(), 'utf8').replace(/^\uFEFF/, '')) as unknown;
+    return Array.isArray(json) ? (json as Integration[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+ipcMain.handle(CH_IPC.integrationsList, () => readIntegrations());
+
+ipcMain.handle(CH_IPC.integrationsSave, (_event, payload: { items: Integration[] }) => {
+  fs.mkdirSync(dataDir(), { recursive: true });
+  fs.writeFileSync(integrationsFile(), JSON.stringify(payload.items || [], null, 2), 'utf8');
+  return { ok: true };
+});
+
+function fillTemplate(text: string, input: string): string {
+  return (text || '').replace(/\{\{input\}\}/g, input);
+}
+
+async function runHttpIntegration(
+  item: Integration,
+  payload: string,
+  log: (text: string) => void,
+): Promise<{ ok: boolean; status?: number; output: string }> {
+  const method = (item.method || 'GET').toUpperCase();
+  const url = fillTemplate(item.url || '', encodeURIComponent(payload));
+  if (!url) return { ok: false, output: '未填写 URL' };
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  try {
+    Object.assign(headers, JSON.parse(item.headers || '{}') as Record<string, string>);
+  } catch {
+    // 忽略非法 headers
+  }
+  const body = method === 'GET' || method === 'HEAD' ? undefined : fillTemplate(item.body || '', payload);
+  const res = await desktopFetch(url, { method, headers, body });
+  const text = await res.text();
+  log(text.slice(0, 4000));
+  return { ok: res.ok, status: res.status, output: text };
+}
+
+function runProcessIntegration(
+  item: Integration,
+  payload: string,
+  log: (text: string) => void,
+): Promise<{ ok: boolean; code: number | null; output: string }> {
+  return new Promise((resolve) => {
+    if (!item.command) {
+      resolve({ ok: false, code: null, output: '未填写命令' });
+      return;
+    }
+    const args = tokenizeArgs(item.args || '').map((arg) => fillTemplate(arg, payload));
+    const child = spawn(item.command, args, {
+      cwd: item.cwd || undefined,
+      windowsHide: true,
+      env: { ...process.env },
+    });
+    let output = '';
+    const push = (chunk: Buffer): void => {
+      const text = chunk.toString('utf8');
+      output += text;
+      log(text);
+    };
+    child.stdout.on('data', push);
+    child.stderr.on('data', push);
+    child.on('error', (err) => resolve({ ok: false, code: null, output: output + '\n' + err.message }));
+    child.on('close', (code) => resolve({ ok: code === 0, code, output }));
+    if ((item.args || '').includes('{{input}}') === false && payload) {
+      try {
+        child.stdin.write(payload);
+        child.stdin.end();
+      } catch {
+        // 忽略
+      }
+    }
+  });
+}
+
+async function runMcpIntegration(
+  item: Integration,
+  payload: string,
+  log: (text: string) => void,
+): Promise<{ ok: boolean; output: string }> {
+  return new Promise((resolve) => {
+    if (!item.command) {
+      resolve({ ok: false, output: '未填写 MCP 启动命令' });
+      return;
+    }
+    const child = spawn(item.command, tokenizeArgs(item.args || ''), {
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const pending = new Map<number, (msg: any) => void>();
+    let nextId = 1;
+    let buf = '';
+    let finished = false;
+    const done = (result: { ok: boolean; output: string }): void => {
+      if (finished) return;
+      finished = true;
+      resolve(result);
+      try {
+        child.stdin.end();
+      } catch {
+        // 忽略
+      }
+      setTimeout(() => child.kill(), 400);
+    };
+    const call = (method: string, params: unknown): Promise<any> =>
+      new Promise((accept) => {
+        const id = nextId++;
+        pending.set(id, accept);
+        child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+        setTimeout(() => {
+          if (pending.has(id)) {
+            pending.delete(id);
+            accept({ error: { message: '超时' } });
+          }
+        }, 30000);
+      });
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      buf += chunk.toString('utf8');
+      let idx = buf.indexOf('\n');
+      while (idx >= 0) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (line) {
+          let msg: any = null;
+          try {
+            msg = JSON.parse(line);
+          } catch {
+            log(line + '\n');
+          }
+          if (msg && typeof msg.id === 'number') {
+            const resolver = pending.get(msg.id);
+            if (resolver) {
+              resolver(msg);
+              pending.delete(msg.id);
+            }
+          }
+        }
+        idx = buf.indexOf('\n');
+      }
+    });
+    child.stderr.on('data', (chunk: Buffer) => log(chunk.toString('utf8')));
+    child.on('error', (err) => done({ ok: false, output: 'MCP 启动失败：' + err.message }));
+
+    (async () => {
+      const init = await call('initialize', {
+        protocolVersion: '2024-11-05',
+        capabilities: {},
+        clientInfo: { name: 'mcodex-studio', version: app.getVersion() },
+      });
+      if (init.error) {
+        done({ ok: false, output: 'initialize 失败：' + JSON.stringify(init.error) });
+        return;
+      }
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+      const raw = (payload || '').trim();
+      let result: any;
+      let ok = true;
+      if (!raw || raw === 'list') {
+        result = await call('tools/list', {});
+      } else {
+        let req: any;
+        try {
+          req = JSON.parse(raw);
+        } catch {
+          req = { name: raw, arguments: {} };
+        }
+        result = await call('tools/call', {
+          name: req.tool || req.name,
+          arguments: req.arguments || req.args || {},
+        });
+        ok = !result.error;
+      }
+      const text = JSON.stringify(result, null, 2);
+      log(text.slice(0, 4000));
+      done({ ok, output: text });
+    })().catch((err: Error) => done({ ok: false, output: String(err.message || err) }));
+
+    setTimeout(() => done({ ok: false, output: 'MCP 调用超时' }), 65000);
+  });
+}
+
+async function executeIntegration(id: string, payload: string, log: (text: string) => void) {
+  const item = readIntegrations().find((it) => it.id === id);
+  if (!item) return { ok: false, output: '找不到该集成' };
+  try {
+    if (item.type === 'http') return await runHttpIntegration(item, payload, log);
+    if (item.type === 'cli') return await runProcessIntegration(item, payload, log);
+    return await runMcpIntegration(item, payload, log);
+  } catch (err) {
+    return { ok: false, output: (err as Error).message };
+  }
+}
+
+ipcMain.handle(CH_IPC.integrationsRun, async (event, payload: { id: string; payload?: string }) => {
+  const log = (text: string): void => event.sender.send(CH_IPC.integrationLog, text);
+  return executeIntegration(payload.id, payload.payload || '', log);
+});
+
+/* ── 命令安全链：提案 → 审批 → 执行 → 撤销 ── */
+
+commandPolicy.onChange(() => send(CH_EVENT.commandChanged, commandPolicy.state()));
+
+register(CH_COMMAND.propose, (_event, payload: { command: string; cwd?: string; reason?: string; source?: 'agent' | 'ui' }) => {
+  const { command } = requireFields(payload, ['command']);
+  return commandPolicy.propose({
+    command,
+    cwd: payload.cwd || path.join(dataDir(), 'projects'),
+    reason: payload.reason,
+    source: payload.source ?? 'ui',
+  });
+});
+
+register(CH_COMMAND.approve, (_event, payload: { id: string; scope?: ApprovalScope }) => {
+  const { id } = requireFields(payload, ['id']);
+  const scope: ApprovalScope = payload.scope === 'exact' || payload.scope === 'kind' ? payload.scope : 'once';
+  const item = commandPolicy.approve(id, scope);
+  if (!item) throw new Error('提案不存在或已处理');
+  return item;
+});
+
+register(CH_COMMAND.reject, (_event, payload: { id: string }) => {
+  const { id } = requireFields(payload, ['id']);
+  const item = commandPolicy.reject(id);
+  if (!item) throw new Error('提案不存在或已处理');
+  return item;
+});
+
+register(CH_COMMAND.list, () => commandPolicy.state());
+
+register(CH_COMMAND.revoke, (_event, payload: { id: string }) => {
+  const { id } = requireFields(payload, ['id']);
+  return { ok: commandPolicy.revoke(id) };
+});
+
+register(CH_COMMAND.automation, (_event, payload: { enabled: boolean }) =>
+  commandPolicy.setAutomation(Boolean(payload?.enabled)),
+);
+
+register(
+  CH_COMMAND.run,
+  async (_event, payload: { id?: string; command?: string; cwd?: string }) => {
+    const item = payload?.id ? commandPolicy.get(payload.id) : null;
+    const command = (item?.command ?? payload?.command ?? '').trim();
+    if (!command) throw new Error('缺少命令');
+
+    // 执行前必须过授权判定，任何路径都不能绕过
+    const auth = commandPolicy.authorize({ command, proposalId: payload?.id });
+    if (!auth.allowed) {
+      return { ok: false, output: '未获授权：请先批准该命令，或开启自动化档位。', via: auth.via, code: null };
+    }
+
+    const cwd = item?.cwd || payload?.cwd || path.join(dataDir(), 'projects');
+    const result = await execCommand(cwd, command, 120_000);
+    return {
+      ok: result.code === 0,
+      code: result.code,
+      output: result.output,
+      timedOut: result.timedOut,
+      via: auth.via,
+    };
+  },
+);
+
+/* ── 常驻 MCP 会话 ── */
+
+mcpManager.onChange(() => send(CH_EVENT.mcpChanged, mcpManager.listStates()));
+
+/** 把就绪服务的工具包装成 Agent 工具；名字加服务前缀避免与内置工具重名 */
+function mcpAgentTools(): AgentTool[] {
+  return mcpManager.allTools().map(({ serverId, serverName, tool }) => ({
+    schema: {
+      type: 'function',
+      function: {
+        name: `mcp_${serverId}_${tool.name}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60),
+        description: `[MCP ${serverName}] ${tool.description || tool.name}`,
+        parameters: (tool.inputSchema as Record<string, unknown>) ?? { type: 'object', properties: {} },
+      },
+    },
+    risk: () => `MCP 工具调用：${serverName} / ${tool.name}`,
+    async run(args: Record<string, any>) {
+      const result = await mcpManager.callTool(serverId, tool.name, args ?? {});
+      return JSON.stringify(result, null, 2);
+    },
+  }));
+}
+
+register(CH_MCP.list, () => mcpManager.listStates());
+
+register(
+  CH_MCP.upsert,
+  (_event, payload: { id?: string; name: string; command: string; args?: string; token?: string; enabled?: boolean }) => {
+    const { name, command } = requireFields(payload, ['name', 'command']);
+    return mcpManager.upsert({ ...payload, name, command });
+  },
+);
+
+register(CH_MCP.remove, (_event, payload: { id: string }) => {
+  const { id } = requireFields(payload, ['id']);
+  return { ok: mcpManager.remove(id) };
+});
+
+register(CH_MCP.toggle, (_event, payload: { id: string; enabled: boolean }) => {
+  const { id } = requireFields(payload, ['id']);
+  return mcpManager.setEnabled(id, Boolean(payload.enabled));
+});
+
+register(CH_MCP.token, (_event, payload: { id: string; token: string }) => {
+  const { id } = requireFields(payload, ['id']);
+  return { ok: mcpManager.setToken(id, String(payload.token ?? '')) };
+});
+
+register(CH_MCP.restart, async (_event, payload: { id: string }) => {
+  const { id } = requireFields(payload, ['id']);
+  return await mcpManager.restart(id);
+});
+
+register(CH_MCP.tools, (_event, payload: { id: string }) => {
+  const { id } = requireFields(payload, ['id']);
+  return mcpManager.tools(id);
+});
+
+register(
+  CH_MCP.call,
+  async (_event, payload: { serverId: string; tool: string; args?: Record<string, unknown> }) => {
+    const { serverId, tool } = requireFields(payload, ['serverId', 'tool']);
+    return await mcpManager.callTool(serverId, tool, payload.args ?? {});
+  },
+);
+
+register(CH_MCP.openDir, () => shell.openPath(path.join(dataDir(), 'mcp')));
+
+/* ── 目录授权 ── */
+
+fileGrants.onChange(() => send(CH_EVENT.filesChanged, fileGrants.getPolicy()));
+
+/** Agent 工作区：有项目时是项目目录，否则是项目根 */
+function agentWorkspace(projectId?: string): string {
+  const projectRoot = path.join(dataDir(), 'projects');
+  return projectId ? path.join(projectRoot, projectId) : projectRoot;
+}
+
+register(CH_FILES.policy, () => fileGrants.getPolicy());
+
+register(CH_FILES.grant, (_event, payload: { path: string; mode?: GrantMode; ttlHours?: number }) => {
+  const { path: target } = requireFields(payload, ['path']);
+  return fileGrants.grant({ path: target, mode: payload.mode, ttlHours: Number(payload.ttlHours) || 0 });
+});
+
+register(CH_FILES.revoke, (_event, payload: { id: string }) => {
+  const { id } = requireFields(payload, ['id']);
+  return { ok: fileGrants.revoke(id) };
+});
+
+register(CH_FILES.revokeAll, () => ({ revoked: fileGrants.revokeAll() }));
+
+register(CH_FILES.mode, (_event, payload: { mode: AccessMode }) => fileGrants.setAccessMode(payload.mode));
+
+/** 校验通道：与工具层共用 resolveInRoot，便于验证授权是否真正生效 */
+register(CH_FILES.resolve, (_event, payload: { path: string; need?: 'ro' | 'rw'; projectId?: string }) => {
+  const { path: target } = requireFields(payload, ['path']);
+  try {
+    const abs = resolveInRoot(agentWorkspace(payload.projectId), target, payload.need === 'ro' ? 'ro' : 'rw');
+    return { ok: true, abs };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+});
+
+register(CH_FILES.pick, async (_event, payload: { defaultPath?: string }) => {
+  const defaultPath = typeof payload?.defaultPath === 'string' && payload.defaultPath.trim()
+    ? payload.defaultPath.trim()
+    : undefined;
+  const result = await dialog.showOpenDialog({
+    properties: ['openDirectory', 'createDirectory'],
+    ...(defaultPath ? { defaultPath } : {}),
+  });
+  return result.canceled ? '' : result.filePaths[0] || '';
+});
+
+/* ── 录屏与设备权限 ── */
+
+register(CH_CAPTURE.permissions, () => captureService.permissions());
+
+register(CH_CAPTURE.request, (_event, payload: { kind: 'camera' | 'microphone' }) => {
+  const { kind } = requireFields(payload, ['kind']);
+  return captureService.request(kind === 'camera' ? 'camera' : 'microphone');
+});
+
+register(CH_CAPTURE.sources, () => captureService.sources());
+
+register(CH_CAPTURE.begin, (_event, payload: { projectId?: string; region?: { x: number; y: number; width: number; height: number } }) =>
+  captureService.begin({ projectId: payload?.projectId, region: payload?.region }),
+);
+
+register(CH_CAPTURE.chunk, (_event, payload: { id: string; data: Uint8Array }) => {
+  const { id } = requireFields(payload, ['id']);
+  const bytes = captureService.appendChunk(id, payload.data);
+  return { ok: bytes >= 0, bytes };
+});
+
+register(CH_CAPTURE.finish, (_event, payload: { id: string }) => {
+  const { id } = requireFields(payload, ['id']);
+  return captureService.finish(id);
+});
+
+register(CH_CAPTURE.cancel, (_event, payload: { id: string }) => {
+  const { id } = requireFields(payload, ['id']);
+  return captureService.cancel(id);
+});
+
+/* ── 下载队列 ── */
+
+downloadQueue.onChange(() => send(CH_EVENT.downloadChanged, downloadQueue.list()));
+
+register(CH_DOWNLOAD.list, () => downloadQueue.list());
+
+register(CH_DOWNLOAD.enqueue, (_event, payload: { url: string; name?: string }) => {
+  const { url } = requireFields(payload, ['url']);
+  return downloadQueue.enqueue({ url, name: payload.name });
+});
+
+register(CH_DOWNLOAD.pause, (_event, payload: { id: string }) => {
+  const { id } = requireFields(payload, ['id']);
+  return downloadQueue.pause(id);
+});
+
+register(CH_DOWNLOAD.resume, (_event, payload: { id: string }) => {
+  const { id } = requireFields(payload, ['id']);
+  return downloadQueue.resume(id);
+});
+
+register(CH_DOWNLOAD.cancel, (_event, payload: { id: string }) => {
+  const { id } = requireFields(payload, ['id']);
+  return downloadQueue.cancel(id);
+});
+
+register(CH_DOWNLOAD.reveal, (_event, payload: { id: string }) => {
+  const { id } = requireFields(payload, ['id']);
+  return downloadQueue.reveal(id);
+});
+
+register(CH_DOWNLOAD.openDir, () => shell.openPath(downloadQueue.openDir()));
+
+/* ── 本地诊断 ── */
+
+register(CH_DIAG.perf, () => diagnostics.perfSnapshot());
+
+register(CH_DIAG.trace, (_event, payload: { limit?: number }) => diagnostics.readTrace(payload?.limit ?? 60));
+
+register(CH_DIAG.mark, (_event, payload: { note?: string }) => diagnostics.mark(payload?.note ?? '手动标记'));
+
+register(CH_DIAG.export, () => diagnostics.exportReport());
+
+register(CH_DIAG.openDir, () => shell.openPath(diagnostics.openDir()));
+
+/* ── 单机能力 / 通知 / 存储 / 查询缓存 ── */
+
+/** 目录体积（递归，失败即跳过） */
+function dirSize(target: string): number {
+  let total = 0;
+  try {
+    for (const entry of fs.readdirSync(target, { withFileTypes: true })) {
+      const full = path.join(target, entry.name);
+      if (entry.isDirectory()) total += dirSize(full);
+      else {
+        try {
+          total += fs.statSync(full).size;
+        } catch {
+          /* 文件已删除 */
+        }
+      }
+    }
+  } catch {
+    /* 目录不存在 */
+  }
+  return total;
+}
+
+/** shell 查询缓存：跨面板复用的轻量键值缓存，只在内存里 */
+const shellCache = new Map<string, { value: unknown; at: number }>();
+
+register(CH_LOCAL.capabilities, () => ({
+  version: app.getVersion(),
+  runtime: {
+    electron: process.versions.electron || '',
+    node: process.versions.node || '',
+    chrome: process.versions.chrome || '',
+    platform: `${process.platform} ${process.arch}`,
+  },
+  features: {
+    commandPolicy: true,
+    mcp: true,
+    fileGrants: true,
+    capture: true,
+    downloads: true,
+    diagnostics: true,
+    exportProgress: true,
+    notifications: Notification.isSupported(),
+    localOnly: true,
+  },
+  counts: {
+    mcpServers: mcpManager.listStates().length,
+    mcpTools: mcpManager.allTools().length,
+    grants: fileGrants.getPolicy().grants.length,
+    pendingCommands: commandPolicy.list().filter((item) => item.status === 'pending').length,
+  },
+}));
+
+register(CH_LOCAL.exportProgress, () => ({
+  running: exportJob.running,
+  cancelled: exportJob.cancelled,
+  index: exportJob.index,
+  total: exportJob.total,
+  percent: exportJob.percent,
+  elapsedMs: exportJob.startedAt ? Date.now() - exportJob.startedAt : 0,
+  lastLog: exportJob.lastLog,
+  error: exportJob.error,
+}));
+
+register(CH_LOCAL.exportCancel, () => {
+  if (!exportJob.running) return { ok: false, error: '当前没有导出任务' };
+  exportJob.cancelled = true;
+  try {
+    activeFfmpeg?.kill();
+  } catch {
+    /* 进程已退出 */
+  }
+  return { ok: true };
+});
+
+register(CH_LOCAL.notify, (_event, payload: { title: string; body?: string }) => {
+  if (!Notification.isSupported()) return { ok: false, error: '系统通知不可用' };
+  const { title } = requireFields(payload, ['title']);
+  new Notification({ title: String(title), body: String(payload.body ?? '') }).show();
+  return { ok: true };
+});
+
+register(CH_LOCAL.storage, () => {
+  const root = dataDir();
+  const buckets = ['projects', 'downloads', 'diagnostics', 'capture-temp', 'mcp', 'command-policy', 'file-grants'];
+  const sizes = buckets.map((name) => ({ name, bytes: dirSize(path.join(root, name)) }));
+  return { root, totalBytes: sizes.reduce((sum, item) => sum + item.bytes, 0), buckets: sizes };
+});
+
+register(CH_LOCAL.clearCache, async () => {
+  const before = shellCache.size;
+  shellCache.clear();
+  try {
+    await session.defaultSession.clearCache();
+  } catch {
+    /* 清理失败不影响返回值 */
+  }
+  return { ok: true, entries: before };
+});
+
+register(CH_LOCAL.clearLogs, () => {
+  let removed = 0;
+  const removeDir = (target: string) => {
+    try {
+      if (!fs.existsSync(target)) return;
+      for (const name of fs.readdirSync(target)) {
+        try {
+          fs.unlinkSync(path.join(target, name));
+          removed += 1;
+        } catch {
+          /* 单个文件失败跳过 */
+        }
+      }
+    } catch {
+      /* 目录不可用 */
+    }
+  };
+  removeDir(path.join(dataDir(), 'mcp', 'traces'));
+  removeDir(path.join(dataDir(), 'diagnostics'));
+  return { ok: true, removed };
+});
+
+register(CH_LOCAL.clearTemp, () => {
+  let removed = 0;
+  const removeFiles = (target: string, match: (name: string) => boolean) => {
+    try {
+      if (!fs.existsSync(target)) return;
+      for (const name of fs.readdirSync(target)) {
+        if (!match(name)) continue;
+        try {
+          fs.unlinkSync(path.join(target, name));
+          removed += 1;
+        } catch {
+          /* 文件被占用 */
+        }
+      }
+    } catch {
+      /* 目录不可用 */
+    }
+  };
+  removeFiles(path.join(dataDir(), 'capture-temp'), () => true);
+  removeFiles(path.join(dataDir(), 'downloads'), (name) => name.endsWith('.part'));
+  try {
+    const projects = path.join(dataDir(), 'projects');
+    if (fs.existsSync(projects)) {
+      for (const id of fs.readdirSync(projects)) {
+        const exportsDir = path.join(projects, id, 'exports');
+        if (!fs.existsSync(exportsDir)) continue;
+        for (const name of fs.readdirSync(exportsDir)) {
+          if (!name.startsWith('tmp-')) continue;
+          try {
+            fs.rmSync(path.join(exportsDir, name), { recursive: true, force: true });
+            removed += 1;
+          } catch {
+            /* 目录被占用 */
+          }
+        }
+      }
+    }
+  } catch {
+    /* 项目目录不可用 */
+  }
+  return { ok: true, removed };
+});
+
+register(CH_LOCAL.cacheGet, (_event, payload: { key: string }) => {
+  const { key } = requireFields(payload, ['key']);
+  return shellCache.get(String(key)) ?? null;
+});
+
+register(CH_LOCAL.cacheSet, (_event, payload: { key: string; value: unknown }) => {
+  const { key } = requireFields(payload, ['key']);
+  shellCache.set(String(key), { value: payload.value, at: Date.now() });
+  // 简单上限，避免长时间运行后无限增长
+  if (shellCache.size > 200) {
+    const oldest = [...shellCache.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+    if (oldest) shellCache.delete(oldest[0]);
+  }
+  return { ok: true, size: shellCache.size };
+});
+
+register(CH_LOCAL.cacheClear, () => {
+  const size = shellCache.size;
+  shellCache.clear();
+  return { ok: true, cleared: size };
+});
+
+/* ── 数据根目录：查看 / 扫描盘符 / 选择 / 迁移 / 恢复默认 / 重启 ── */
+
+register(CH_DATA.info, () => {
+  const root = dataDir();
+  const def = defaultDataRoot();
+  const space = volumeSpace(root);
+  return {
+    root,
+    defaultRoot: def,
+    source: dataRootInfo.source,
+    isDefault: path.resolve(root).toLowerCase() === path.resolve(def).toLowerCase(),
+    pending: pendingDataRoot(),
+    freeBytes: space.freeBytes,
+    totalBytes: space.totalBytes,
+  };
+});
+
+register(CH_DATA.drives, () => {
+  const drives = listDrives().map((item) => ({ ...item, target: path.join(item.root, ROOT_NAME) }));
+  const best = recommendedTarget();
+  return {
+    drives,
+    recommended: best,
+    suggestion: best
+      ? `建议使用 ${best.dir}（可用 ${(best.freeBytes / 1024 ** 3).toFixed(1)} GB / 共 ${(best.totalBytes / 1024 ** 3).toFixed(1)} GB）`
+      : '未检测到可用磁盘',
+  };
+});
+
+register(CH_DATA.pick, async () => {
+  const best = recommendedTarget();
+  const result = await dialog.showOpenDialog({
+    title: '选择数据目录',
+    properties: ['openDirectory', 'createDirectory'],
+    defaultPath: best ? best.dir : defaultDataRoot(),
+  });
+  if (result.canceled || result.filePaths.length === 0) return { canceled: true, dir: '' };
+  const dir = result.filePaths[0];
+  return { canceled: false, dir, freeBytes: volumeSpace(dir).freeBytes };
+});
+
+register(CH_DATA.apply, async (_event, payload: { dir?: string; migrate?: boolean }) => {
+  const raw = typeof payload?.dir === 'string' ? payload.dir : '';
+  const migrate = payload?.migrate !== false;
+  const error = validateTarget(raw, dataDir());
+  if (error) return { ok: false, error };
+  const next = path.resolve(raw);
+  let files = 0;
+  let bytes = 0;
+  let rewritten = 0;
+  if (migrate) {
+    bytes = scanTree(dataDir()).bytes;
+    files = copyTree(dataDir(), next, (progress) => send(CH_EVENT.dataProgress, progress));
+    // 画布节点存的是旧根的绝对路径，不改写会在切换后断链
+    rewritten = rewriteRootPaths(next, dataDir(), next);
+  }
+  writePointer(next);
+  return { ok: true, root: next, files, bytes, rewritten, needRestart: true };
+});
+
+register(CH_DATA.reset, async (_event, payload: { migrate?: boolean }) => {
+  const def = defaultDataRoot();
+  const migrate = payload?.migrate === true;
+  if (path.resolve(def).toLowerCase() === path.resolve(dataDir()).toLowerCase()) {
+    writePointer(null);
+    return { ok: true, root: def, files: 0, bytes: 0, rewritten: 0, reused: true, needRestart: false };
+  }
+  let reused = false;
+  try {
+    reused = fs.existsSync(def) && fs.readdirSync(def).length > 0;
+  } catch {
+    reused = false;
+  }
+  let files = 0;
+  let bytes = 0;
+  let rewritten = 0;
+  if (migrate && !reused) {
+    bytes = scanTree(dataDir()).bytes;
+    files = copyTree(dataDir(), def, (progress) => send(CH_EVENT.dataProgress, progress));
+    rewritten = rewriteRootPaths(def, dataDir(), def);
+  }
+  writePointer(null);
+  return { ok: true, root: def, files, bytes, rewritten, reused, needRestart: true };
+});
+
+register(CH_DATA.restart, () => {
+  isQuitting = true;
+  app.relaunch();
+  app.exit(0);
+  return { ok: true };
+});
+
+/* ── 一键制片：专家团/知识库/Skills/常驻 MCP 协同作业 + 质检重拍 + 经验学习 ── */
+interface ProductionJob {
+  projectId: string;
+  stage: string;
+  status: 'running' | 'done' | 'error' | 'cancelled';
+  cancelled: boolean;
+  result?: unknown;
+  error?: string;
+}
+let productionJob: ProductionJob | null = null;
+
+register(CH_PRODUCE.start, async (_event, payload: { projectId?: string; script?: string; instruction?: string; size?: string; fps?: number; maxRetries?: number }) => {
+  const { projectId } = requireFields(payload, ['projectId']);
+  if (productionJob && productionJob.status === 'running') return { ok: false, error: '已有制片任务在跑，请先完成或取消' };
+  const id = String(projectId);
+  productionJob = { projectId: id, stage: 'script', status: 'running', cancelled: false };
+  const job = productionJob;
+  const emitLog = (line: string) => send(CH_EVENT.produceProgress, { projectId: id, stage: 'log', current: 0, total: 0, message: line });
+  const host = actionHost(emitLog);
+  const cfg = chatConfig(dataDir());
+  const pack = currentPack();
+  // 有可用 LLM 时注入角色子 Agent；无 Key 时角色阶段全部走确定性管线
+  const runRoleAgent = cfg.apiKey
+    ? async (req: RoleAgentRequest) => {
+        const io: IO = {
+          isTTY: false,
+          print: (text: string) => emitLog(text),
+          ask: () => Promise.resolve(''),
+          close: () => {},
+        };
+        const ctx: ToolContext = {
+          root: cfg.workspace,
+          approval: new Approval('ask', (q: string) => io.ask(q)),
+          readOnly: false,
+          maxOutput: cfg.maxOutput,
+          pack,
+          commandGate: commandPolicy,
+          app: async (action: string, params: Record<string, unknown>) =>
+            JSON.stringify(await bus.run(action, params, actionHost(emitLog)), null, 2),
+        };
+        const res = await runAgent({
+          cfg,
+          io,
+          ctx,
+          tools: toolsFor(pack, { app: true, extra: mcpAgentTools(), skills: skillLib() }),
+          role: req.roleName || `制片角色 ${req.stage}`,
+          task: req.task,
+          repoMap: '',
+          verify: null,
+          skills: skillLib().enabledText(),
+        });
+        return { ok: res.ok, summary: res.text || '' };
+      }
+    : undefined;
+  void runProduction({
+    bus,
+    host,
+    dataRoot: dataDir(),
+    skills: skillLib(),
+    roles: pack?.roles || [],
+    runRoleAgent,
+    onProgress: (progress) => {
+      if (productionJob === job && progress.stage !== 'log') job.stage = progress.stage;
+      send(CH_EVENT.produceProgress, progress);
+    },
+    shouldCancel: () => job.cancelled,
+  }, {
+    projectId: id,
+    script: payload.script,
+    instruction: payload.instruction,
+    size: payload.size,
+    fps: payload.fps,
+    maxRetries: payload.maxRetries,
+  })
+    .then((result) => {
+      job.status = 'done';
+      job.result = result;
+    })
+    .catch((err) => {
+      job.status = job.cancelled ? 'cancelled' : 'error';
+      job.error = (err as Error).message;
+    });
+  return { ok: true, projectId: id };
+});
+
+register(CH_PRODUCE.status, () => productionJob || { status: 'idle' });
+
+register(CH_PRODUCE.cancel, () => {
+  if (productionJob && productionJob.status === 'running') productionJob.cancelled = true;
+  return { ok: true };
+});
+
+register(CH_PRODUCE.check, async (_event, payload: { projectId?: string }) => {
+  const { projectId } = requireFields(payload, ['projectId']);
+  const projectStore = new ProjectStore(path.join(dataDir(), 'projects'));
+  const id = String(projectId);
+  let shots: Shot[] = [];
+  try {
+    shots = JSON.parse(projectStore.readText(id, 'board.json') || '[]') as Shot[];
+  } catch {
+    shots = [];
+  }
+  if (!shots.length) return { ok: false, error: '项目还没有分镜' };
+  const report = emptyReport(id, shots.length);
+  report.issues = await machineCheck(projectStore.dir(id), shots);
+  report.passed = shots.length - new Set(report.issues.map((issue) => issue.no)).size;
+  writeQualityFiles(projectStore.dir(id), report);
+  return { ok: true, report };
+});
+
+/* ── 学习进化：技能候选采纳与学习统计 ── */
+register(CH_LEARN.candidates, () => {
+  const lib = skillLib();
+  // 刷新候选列表时顺带挖掘经验库（幂等）：同类修正成功 ≥3 次才会出现
+  mineCandidates(dataDir(), lib);
+  return lib
+    .list()
+    .filter((item) => item.id.startsWith('learned-') && !item.enabled)
+    .map((item) => ({ ...item, body: lib.read(item.id)?.body || '' }));
+});
+
+register(CH_LEARN.adopt, (_event, payload: { id?: string }) => {
+  const { id } = requireFields(payload, ['id']);
+  return { ok: true, doc: skillLib().setEnabled(String(id), true) };
+});
+
+register(CH_LEARN.dismiss, (_event, payload: { id?: string }) => {
+  const { id } = requireFields(payload, ['id']);
+  return { ok: true, removed: skillLib().remove(String(id)) };
+});
+
+register(CH_LEARN.stats, () => ({
+  ...learnStats(dataDir(), skillLib()),
+  // 只读快照：真实构造一次制片/对话同款工具表，便于验证 Skills 与常驻 MCP 的注入
+  agentTools: toolsFor(currentPack(), { app: true, extra: mcpAgentTools(), skills: skillLib() }).map((tool) => tool.schema.function.name),
+  enabledSkills: skillLib().list().filter((item) => item.enabled).map((item) => item.id),
+  recallSample: recallText(recall(dataDir(), { roleId: 'production', tags: ['制片'], limit: 1 })),
+}));
+
+interface RunRequest {
+  projectId?: string;
+  task: string;
+  single: boolean;
+  useVerify: boolean;
+  sink?: 'editor' | 'agent';
+}
+
+ipcMain.handle(CH_IPC.studioRun, async (_event, req: RunRequest) => {
+  const projectRoot = path.join(dataDir(), 'projects');
+  const workspace = req.projectId ? path.join(projectRoot, req.projectId) : projectRoot;
+  fs.mkdirSync(workspace, { recursive: true });
+
+  const cfg = chatConfig(workspace);
+  const pack = currentPack();
+  const memory = memoryText();
+  const task = memory ? `${memory}\n\n${req.task}` : req.task;
+
+  const explicitVerify = process.env.AGENT_VERIFY ?? null;
+  if (!req.useVerify) cfg.verifyCommand = null;
+  else if (explicitVerify && explicitVerify !== 'off') cfg.verifyCommand = explicitVerify;
+  else cfg.verifyCommand = detectVerifyCommand(cfg.workspace);
+  cfg.repairRounds = 2;
+
+  const logChannel = req.sink === 'agent' ? CH_IPC.agentLog : CH_IPC.studioLog;
+  const askChannel = req.sink === 'agent' ? CH_IPC.agentAsk : CH_IPC.studioAsk;
+
+  const io: IO = {
+    isTTY: false,
+    print: (text: string) => send(logChannel, text),
+    ask: (question: string) =>
+      new Promise<string>((resolve) => {
+        const id = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        pending.set(id, resolve);
+        send(askChannel, { id, question });
+      }),
+    close: () => {},
+  };
+
+  const ctx: ToolContext = {
+    root: cfg.workspace,
+    approval: new Approval('ask', (q: string) => io.ask(q)),
+    readOnly: false,
+    maxOutput: cfg.maxOutput,
+    pack,
+    // 桌面端由提案审批面板接管确认，不再走终端式 ask
+    commandGate: commandPolicy,
+    app: async (action: string, params: Record<string, unknown>) => {
+      const res = await bus.run(action, params, actionHost((line) => send(logChannel, c.dim(`[动作] ${line}`))));
+      return JSON.stringify(res, null, 2);
+    },
+  };
+
+  const repoMap = buildRepoMap(cfg.workspace);
+  const tools = toolsFor(pack, { app: true, extra: mcpAgentTools(), skills: skillLib() });
+  const skills = skillLib().enabledText();
+  const verify = cfg.verifyCommand ? { command: cfg.verifyCommand, rounds: cfg.repairRounds } : null;
+
+  send(logChannel, c.dim(`工作目录 ${cfg.workspace}`));
+  if (pack) send(logChannel, c.dim(`专家包 ${pack.displayName} v${pack.version} · ${pack.roles.length} 个角色`));
+
+  try {
+    if (req.single) {
+      const role = req.sink === 'agent'
+        ? (pack ? `${pack.displayName} 制作助理` : '创作助理')
+        : '编码 Agent';
+      const res = await runAgent({
+        cfg,
+        io,
+        ctx,
+        tools,
+        role,
+        task,
+        repoMap,
+        verify,
+        skills,
+        // 每个回合落一条本地轨迹，便于事后回放
+        onTurn: (record) =>
+          diagnostics.appendAgentTrace({
+            kind: 'turn',
+            role,
+            task,
+            turn: record.turn,
+            text: record.text,
+            toolCalls: record.toolCalls,
+          }),
+      });
+      if (req.projectId) store().touch(req.projectId);
+      return { ok: res.ok, text: res.text, toolCount: res.toolCount };
+    }
+    const text = await runOrchestrated({ cfg, io, ctx, tools, repoMap, task, verify });
+    if (req.projectId) store().touch(req.projectId);
+    return { ok: true, text, toolCount: 0 };
+  } catch (err) {
+    return { ok: false, text: (err as Error).message, toolCount: 0 };
+  }
+});
+
+ipcMain.on(CH_IPC.studioAnswer, (_event, payload: { id: string; answer: string }) => {
+  const resolve = pending.get(payload.id);
+  if (resolve) {
+    pending.delete(payload.id);
+    resolve(payload.answer);
+  }
+});
+
+if (!readSettings().hardwareAcceleration) app.disableHardwareAcceleration();
+
+app.whenReady().then(async () => {
+  try {
+    await applyMainProcessSettings(readSettings());
+  } catch (err) {
+    dialog.showErrorBox('应用设置失败', (err as Error).message);
+  }
+  // 后台预热 Edge-TTS 音色表，避免首次打开音频页等待
+  void fetchEdgeVoices().catch(() => { /* 失败时使用内置音色表 */ });
+  createWindow();
+  applyAssistantSettings(assistantStore.getSettings());
+  // 桌面精灵：按上次状态恢复（默认关闭时也会在托盘里提供入口）
+  desktopPet.create();
+  // 拉起已启用的常驻 MCP 服务（不阻塞窗口显示）
+  void mcpManager.startEnabled().catch(() => { /* 单个服务失败已在会话内记录 */ });
+  // 让 getDisplayMedia 也能直接拿到主屏，供渲染层备选路径使用
+  captureService.installDisplayMediaHandler();
+});
+app.on('before-quit', () => {
+  isQuitting = true;
+  assistantWindows.dispose();
+  if (assistantPowerBlocker !== null) {
+    powerSaveBlocker.stop(assistantPowerBlocker);
+    assistantPowerBlocker = null;
+  }
+  mcpManager.shutdownAll();
+});
+app.on('window-all-closed', () => {
+  if (!isQuitting && !hasTray()) app.quit();
+});

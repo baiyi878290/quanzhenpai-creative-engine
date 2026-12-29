@@ -1,0 +1,410 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import { CH_ASSISTANT, CH_EVENT, CH_IPC, CH_LOCAL } from './bridge/channels.js';
+import type { AssistantAttachment, AssistantSettings } from './assistant/types.js';
+
+contextBridge.exposeInMainWorld('studio', {
+  info: () => ipcRenderer.invoke(CH_IPC.studioInfo),
+  projects: () => ipcRenderer.invoke(CH_IPC.studioProjects),
+  createProject: (name: string) => ipcRenderer.invoke(CH_IPC.studioProjectCreate, { name }),
+  getProject: (id: string) => ipcRenderer.invoke(CH_IPC.studioProjectGet, { id }),
+  updateProject: (id: string, patch: Record<string, string>) =>
+    ipcRenderer.invoke(CH_IPC.studioProjectUpdate, { id, patch }),
+  deleteProject: (id: string) => ipcRenderer.invoke(CH_IPC.studioProjectDelete, { id }),
+  duplicateProject: (id: string) => ipcRenderer.invoke(CH_IPC.studioProjectDuplicate, { id }),
+  importAssets: (id: string) => ipcRenderer.invoke(CH_IPC.studioProjectImport, { id }),
+  open: (which: 'data' | 'config' | 'pack' | 'path' | 'release', target?: string) =>
+    ipcRenderer.invoke(CH_IPC.studioOpen, { which, target }),
+  roles: () => ipcRenderer.invoke(CH_IPC.studioRoles),
+  saveSettings: (payload: Record<string, unknown>) => ipcRenderer.invoke(CH_IPC.studioSettingsSave, payload),
+  packApply: (dir: string, copy?: boolean) => ipcRenderer.invoke(CH_IPC.studioPackApply, { dir, copy }),
+  settingsStats: () => ipcRenderer.invoke(CH_IPC.settingsStats),
+  settingsStorage: (projectId?: string) => ipcRenderer.invoke(CH_IPC.settingsStorage, { projectId }),
+  clearProxies: () => ipcRenderer.invoke(CH_IPC.settingsClearProxies),
+  settingsUpdates: () => ipcRenderer.invoke(CH_IPC.settingsUpdates),
+  memoryAdd: (text: string) => ipcRenderer.invoke(CH_IPC.memoryAdd, { text }),
+  memoryDelete: (id: string) => ipcRenderer.invoke(CH_IPC.memoryDelete, { id }),
+  memoryClear: () => ipcRenderer.invoke(CH_IPC.memoryClear),
+  settingsTest: (kind: 'chat' | 'image' | 'ollama' | 'comfy') => ipcRenderer.invoke(CH_IPC.settingsTest, { kind }),
+  apiConfigList: () => ipcRenderer.invoke(CH_IPC.settingsApiList),
+  modelProviders: () => ipcRenderer.invoke(CH_IPC.settingsProviders),
+  presets: () => ipcRenderer.invoke(CH_IPC.studioPresets),
+  presetsThumbnailsDir: () => ipcRenderer.invoke(CH_IPC.presetsThumbnailsDir),
+  presetsThumbnailsGenerate: (styles: { id: string; thumbPrompt: string }[], force?: boolean) =>
+    ipcRenderer.invoke(CH_IPC.presetsThumbnailsGenerate, { styles, force }),
+  presetBind: (presetId: string, kind: 'provider' | 'comfy' | 'custom', ref?: string, note?: string) =>
+    ipcRenderer.invoke(CH_IPC.studioPresetBind, { presetId, kind, ref, note }),
+  openExternal: (url: string) => ipcRenderer.invoke(CH_IPC.openExternal, { url }),
+  apiConfigSave: (slot: string, config: Record<string, unknown>) =>
+    ipcRenderer.invoke(CH_IPC.settingsApiSave, { slot, config }),
+  apiConfigReset: (slot: string) => ipcRenderer.invoke(CH_IPC.settingsApiReset, { slot }),
+  apiConfigTest: (slot: string) => ipcRenderer.invoke(CH_IPC.settingsApiTest, { slot }),
+  canvasLoad: (id: string) => ipcRenderer.invoke(CH_IPC.canvasLoad, { id }),
+  canvasImport: (id: string) => ipcRenderer.invoke(CH_IPC.canvasImport, { id }),
+  canvasAddPaths: (id: string, paths: string[]) => ipcRenderer.invoke(CH_IPC.canvasAddPaths, { id, paths }),
+  canvasSave: (id: string, data: unknown) => ipcRenderer.invoke(CH_IPC.canvasSave, { id, data }),
+  canvasSaveDataUrl: (id: string, name: string, dataUrl: string) =>
+    ipcRenderer.invoke(CH_IPC.canvasSaveDataUrl, { id, name, dataUrl }),
+  videoOps: (req: {
+    id: string;
+    action: 'trim' | 'speed' | 'grade' | 'transition' | 'extractAudio' | 'removeSub';
+    file: string;
+    file2?: string;
+    start?: number;
+    end?: number;
+    factor?: number;
+    preset?: string;
+    region?: { x: number; y: number; w: number; h: number };
+  }) => ipcRenderer.invoke(CH_IPC.videoOps, req),
+  canvasSnapshotSave: (id: string, name: string) => ipcRenderer.invoke(CH_IPC.canvasSnapshotSave, { id, name }),
+  canvasSnapshotList: (id: string) => ipcRenderer.invoke(CH_IPC.canvasSnapshotList, { id }),
+  canvasSnapshotRestore: (id: string, file: string) => ipcRenderer.invoke(CH_IPC.canvasSnapshotRestore, { id, file }),
+  canvasSnapshotDelete: (id: string, file: string) => ipcRenderer.invoke(CH_IPC.canvasSnapshotDelete, { id, file }),
+  videoGenerate: (req: {
+    id: string;
+    nodeId?: string;
+    provider?: 'ark' | 'kling' | 'happywan';
+    prompt: string;
+    ratio?: string;
+    duration?: number;
+    resolution?: string;
+    model?: string;
+    mode?: 'text' | 'omni' | 'image' | 'frames' | 'reference' | 'edit' | 'extend';
+    imageFile?: string;
+    lastFrameFile?: string;
+    references?: { kind: 'image' | 'video' | 'audio'; name?: string; path: string }[];
+  }) =>
+    ipcRenderer.invoke(CH_IPC.videoGenerate, req),
+  onVideoProgress: (
+    cb: (p: {
+      id: string;
+      nodeId?: string;
+      taskId?: string;
+      stage: string;
+      percent: number;
+      elapsed: number;
+      message?: string;
+    }) => void,
+  ) => {
+    const fn = (_event: unknown, p: never) => cb(p);
+    ipcRenderer.on(CH_IPC.videoProgress, fn as never);
+    return () => ipcRenderer.removeListener(CH_IPC.videoProgress, fn as never);
+  },
+  videoCancel: (id: string) => ipcRenderer.invoke(CH_IPC.videoCancel, { id }),
+  mediaSaveAs: (req: { file: string; name?: string }) => ipcRenderer.invoke(CH_IPC.mediaSaveAs, req),
+  canvasSnapshot: (id: string, rect: { x: number; y: number; width: number; height: number }) =>
+    ipcRenderer.invoke(CH_IPC.canvasSnapshot, { id, rect }),
+  clipboardWrite: (text: string) => ipcRenderer.invoke(CH_IPC.clipboardWrite, { text }),
+  exportCanvas: (req: unknown) => ipcRenderer.invoke(CH_IPC.canvasExport, req),
+  pickMedia: (kind: 'audio' | 'subtitle' | 'av') => ipcRenderer.invoke(CH_IPC.mediaPick, { kind }),
+  ttsVoices: () => ipcRenderer.invoke(CH_IPC.ttsVoices),
+  ttsVoicesRefresh: () => ipcRenderer.invoke(CH_IPC.ttsVoicesRefresh),
+  ttsSpeak: (req: { projectId?: string; text: string; voice?: string; rate?: string }) =>
+    ipcRenderer.invoke(CH_IPC.ttsSpeak, req),
+  asrRun: (req: { projectId?: string; file: string; model?: string; language?: string }) =>
+    ipcRenderer.invoke(CH_IPC.asrRun, req),
+  onAudioLog: (cb: (text: string) => void) => {
+    ipcRenderer.on(CH_IPC.audioLog, (_event, text: string) => cb(text));
+  },
+  comfyStart: () => ipcRenderer.invoke(CH_IPC.comfyStart),
+  comfyStop: () => ipcRenderer.invoke(CH_IPC.comfyStop),
+  comfyStatus: () => ipcRenderer.invoke(CH_IPC.comfyStatus),
+  pickComfyWorkflow: () => ipcRenderer.invoke(CH_IPC.comfyPickWorkflow),
+  comfyRun: (req: {
+    projectId: string;
+    workflow: string;
+    prompt: string;
+    negative?: string;
+    seed?: number;
+    imageFile?: string;
+  }) => ipcRenderer.invoke(CH_IPC.comfyRun, req),
+  onComfyLog: (cb: (text: string) => void) => {
+    ipcRenderer.on(CH_IPC.comfyLog, (_event, text: string) => cb(text));
+  },
+  pickMask: () => ipcRenderer.invoke(CH_IPC.mediaPickMask),
+  processImage: (req: {
+    id: string;
+    action: 'upscale' | 'delogo';
+    file: string;
+    factor?: number;
+    region?: { x: number; y: number; w: number; h: number };
+  }) => ipcRenderer.invoke(CH_IPC.imageProcess, req),
+  editImage: (req: {
+    id: string;
+    file: string;
+    prompt: string;
+    mask?: string;
+    size?: string;
+    model?: string;
+    negative?: string;
+    seed?: number;
+  }) => ipcRenderer.invoke(CH_IPC.imageEdit, req),
+  imageOps: (req: {
+    id: string;
+    action: 'erase' | 'cutout' | 'outpaint' | 'whitemodel' | 'panorama';
+    files: string[];
+    region?: { x: number; y: number; w: number; h: number };
+    pad?: number;
+    mode?: string;
+  }) => ipcRenderer.invoke(CH_IPC.imageOps, req),
+  onExportLog: (cb: (line: string) => void) => {
+    ipcRenderer.on(CH_IPC.exportLog, (_event, line: string) => cb(line));
+  },
+  assetsList: () => ipcRenderer.invoke(CH_IPC.assetsList),
+  assetsDupes: () => ipcRenderer.invoke(CH_IPC.assetsDupes),
+  assetsDelete: (paths: string[]) => ipcRenderer.invoke(CH_IPC.assetsDelete, { paths }),
+  assetsReveal: (target: string) => ipcRenderer.invoke(CH_IPC.assetsReveal, { path: target }),
+  skillsList: () => ipcRenderer.invoke(CH_IPC.skillsList),
+  skillsLibList: () => ipcRenderer.invoke(CH_IPC.skillsLibList),
+  skillsLibRead: (id: string) => ipcRenderer.invoke(CH_IPC.skillsLibRead, { id }),
+  skillsLibSave: (payload: { id?: string; name: string; desc?: string; body?: string; enabled?: boolean }) =>
+    ipcRenderer.invoke(CH_IPC.skillsLibSave, payload),
+  skillsLibToggle: (id: string, enabled: boolean) => ipcRenderer.invoke(CH_IPC.skillsLibToggle, { id, enabled }),
+  skillsLibDelete: (id: string) => ipcRenderer.invoke(CH_IPC.skillsLibDelete, { id }),
+  skillsLibImport: () => ipcRenderer.invoke(CH_IPC.skillsLibImport),
+  skillsLibOpen: () => ipcRenderer.invoke(CH_IPC.skillsLibOpen),
+  appActions: () => ipcRenderer.invoke(CH_IPC.appActions),
+  proxyEnsure: (id: string, file: string, height?: number) =>
+    ipcRenderer.invoke(CH_IPC.proxyEnsure, { id, file, height }),
+  draftJianying: (payload: unknown) => ipcRenderer.invoke(CH_IPC.draftJianying, payload),
+  appRun: (action: string, args: Record<string, unknown>) => ipcRenderer.invoke(CH_IPC.appRun, { action, args }),
+  appUndo: () => ipcRenderer.invoke(CH_IPC.appUndo),
+  hermesIntents: () => ipcRenderer.invoke(CH_IPC.hermesIntents),
+  hermesDispatch: (intent: string, projectId?: string) =>
+    ipcRenderer.invoke(CH_IPC.hermesDispatch, { intent, projectId }),
+  hermesLog: () => ipcRenderer.invoke(CH_IPC.hermesLog),
+  lipBuild: (payload: { id: string; file: string; start?: number; fps?: number; maxSeconds?: number }) =>
+    ipcRenderer.invoke(CH_IPC.lipBuild, payload),
+  onAppLog: (cb: (line: string) => void) => {
+    ipcRenderer.on(CH_IPC.appLog, (_event, line: string) => cb(line));
+  },
+  skillsRun: (req: { script: string; args?: string; projectId?: string }) =>
+    ipcRenderer.invoke(CH_IPC.skillsRun, req),
+  onSkillLog: (cb: (text: string) => void) => {
+    ipcRenderer.on(CH_IPC.skillsLog, (_event, text: string) => cb(text));
+  },
+  integrationsList: () => ipcRenderer.invoke(CH_IPC.integrationsList),
+  integrationsSave: (items: unknown[]) => ipcRenderer.invoke(CH_IPC.integrationsSave, { items }),
+  integrationRun: (id: string, payload?: string) =>
+    ipcRenderer.invoke(CH_IPC.integrationsRun, { id, payload }),
+  onIntegrationLog: (cb: (text: string) => void) => {
+    ipcRenderer.on(CH_IPC.integrationLog, (_event, text: string) => cb(text));
+  },
+  generate: (req: { id: string; prompt: string; size?: string; model?: string; negative?: string; seed?: number }) =>
+    ipcRenderer.invoke(CH_IPC.canvasGenerate, req),
+  aiJson: (req: { projectId?: string; system: string; prompt: string }) =>
+    ipcRenderer.invoke(CH_IPC.aiJson, req),
+  readText: (id: string, name: string) => ipcRenderer.invoke(CH_IPC.projectReadText, { id, name }),
+  writeText: (id: string, name: string, text: string) =>
+    ipcRenderer.invoke(CH_IPC.projectWriteText, { id, name, text }),
+  importScript: (id: string) => ipcRenderer.invoke(CH_IPC.projectImportScript, { id }),
+  importLibraryImage: (id: string) => ipcRenderer.invoke(CH_IPC.projectImportLibraryImage, { id }),
+  run: (req: unknown) => ipcRenderer.invoke(CH_IPC.studioRun, req),
+  answer: (id: string, answer: string) => ipcRenderer.send(CH_IPC.studioAnswer, { id, answer }),
+  onLog: (cb: (text: string) => void) => {
+    ipcRenderer.on(CH_IPC.studioLog, (_event, text: string) => cb(text));
+  },
+  onAsk: (cb: (payload: { id: string; question: string }) => void) => {
+    ipcRenderer.on(CH_IPC.studioAsk, (_event, payload: { id: string; question: string }) => cb(payload));
+  },
+  onAgentLog: (cb: (text: string) => void) => {
+    ipcRenderer.on(CH_IPC.agentLog, (_event, text: string) => cb(text));
+  },
+  onAgentAsk: (cb: (payload: { id: string; question: string }) => void) => {
+    ipcRenderer.on(CH_IPC.agentAsk, (_event, payload: { id: string; question: string }) => cb(payload));
+  },
+  command: {
+    propose: (command: string, cwd?: string, reason?: string) =>
+      ipcRenderer.invoke(CH_IPC.mcodexCommandPropose, { command, cwd, reason, source: 'ui' }),
+    approve: (id: string, scope?: 'once' | 'exact' | 'kind') =>
+      ipcRenderer.invoke(CH_IPC.mcodexCommandApprove, { id, scope }),
+    reject: (id: string) => ipcRenderer.invoke(CH_IPC.mcodexCommandReject, { id }),
+    run: (id: string) => ipcRenderer.invoke(CH_IPC.mcodexCommandRun, { id }),
+    list: () => ipcRenderer.invoke(CH_IPC.mcodexCommandList),
+    revoke: (id: string) => ipcRenderer.invoke(CH_IPC.mcodexCommandRevoke, { id }),
+    automation: (enabled: boolean) => ipcRenderer.invoke(CH_IPC.mcodexCommandAutomation, { enabled }),
+    onChange: (cb: (state: unknown) => void) => {
+      const fn = (_event: unknown, payload: unknown) => cb(payload);
+      ipcRenderer.on(CH_IPC.mcodexCommandChanged, fn as never);
+      return () => ipcRenderer.removeListener(CH_IPC.mcodexCommandChanged, fn as never);
+    },
+  },
+  mcp: {
+    list: () => ipcRenderer.invoke(CH_IPC.mcodexMcpList),
+    upsert: (payload: { id?: string; name: string; command: string; args?: string; token?: string; enabled?: boolean }) =>
+      ipcRenderer.invoke(CH_IPC.mcodexMcpUpsert, payload),
+    remove: (id: string) => ipcRenderer.invoke(CH_IPC.mcodexMcpRemove, { id }),
+    toggle: (id: string, enabled: boolean) => ipcRenderer.invoke(CH_IPC.mcodexMcpToggle, { id, enabled }),
+    token: (id: string, token: string) => ipcRenderer.invoke(CH_IPC.mcodexMcpToken, { id, token }),
+    restart: (id: string) => ipcRenderer.invoke(CH_IPC.mcodexMcpRestart, { id }),
+    tools: (id: string) => ipcRenderer.invoke(CH_IPC.mcodexMcpTools, { id }),
+    call: (serverId: string, tool: string, args?: Record<string, unknown>) =>
+      ipcRenderer.invoke(CH_IPC.mcodexMcpCall, { serverId, tool, args }),
+    openDir: () => ipcRenderer.invoke(CH_IPC.mcodexMcpOpenDir),
+    onChange: (cb: (states: unknown) => void) => {
+      const fn = (_event: unknown, payload: unknown) => cb(payload);
+      ipcRenderer.on(CH_IPC.mcodexMcpChanged, fn as never);
+      return () => ipcRenderer.removeListener(CH_IPC.mcodexMcpChanged, fn as never);
+    },
+  },
+  files: {
+    policy: () => ipcRenderer.invoke(CH_IPC.mcodexFilesPolicy),
+    grant: (path: string, mode?: 'ro' | 'rw', ttlHours?: number) =>
+      ipcRenderer.invoke(CH_IPC.mcodexFilesGrant, { path, mode, ttlHours }),
+    revoke: (id: string) => ipcRenderer.invoke(CH_IPC.mcodexFilesRevoke, { id }),
+    revokeAll: () => ipcRenderer.invoke(CH_IPC.mcodexFilesRevokeAll),
+    mode: (mode: 'workspace-only' | 'granted' | 'all') => ipcRenderer.invoke(CH_IPC.mcodexFilesMode, { mode }),
+    resolve: (path: string, need?: 'ro' | 'rw', projectId?: string) =>
+      ipcRenderer.invoke(CH_IPC.mcodexFilesResolve, { path, need, projectId }),
+    pick: (defaultPath?: string) => ipcRenderer.invoke(CH_IPC.mcodexFilesPick, { defaultPath }),
+    onChange: (cb: (state: unknown) => void) => {
+      const fn = (_event: unknown, payload: unknown) => cb(payload);
+      ipcRenderer.on(CH_IPC.mcodexFilesChanged, fn as never);
+      return () => ipcRenderer.removeListener(CH_IPC.mcodexFilesChanged, fn as never);
+    },
+  },
+  capture: {
+    permissions: () => ipcRenderer.invoke(CH_IPC.mcodexCapturePermissions),
+    request: (kind: 'camera' | 'microphone') => ipcRenderer.invoke(CH_IPC.mcodexCaptureRequest, { kind }),
+    sources: () => ipcRenderer.invoke(CH_IPC.mcodexCaptureSources),
+    begin: (projectId?: string, region?: { x: number; y: number; width: number; height: number }) =>
+      ipcRenderer.invoke(CH_IPC.mcodexCaptureBegin, { projectId, region }),
+    chunk: (id: string, data: Uint8Array) => ipcRenderer.invoke(CH_IPC.mcodexCaptureChunk, { id, data }),
+    finish: (id: string) => ipcRenderer.invoke(CH_IPC.mcodexCaptureFinish, { id }),
+    cancel: (id: string) => ipcRenderer.invoke(CH_IPC.mcodexCaptureCancel, { id }),
+  },
+  downloads: {
+    list: () => ipcRenderer.invoke(CH_IPC.mcodexDownloadList),
+    enqueue: (url: string, name?: string) => ipcRenderer.invoke(CH_IPC.mcodexDownloadEnqueue, { url, name }),
+    pause: (id: string) => ipcRenderer.invoke(CH_IPC.mcodexDownloadPause, { id }),
+    resume: (id: string) => ipcRenderer.invoke(CH_IPC.mcodexDownloadResume, { id }),
+    cancel: (id: string) => ipcRenderer.invoke(CH_IPC.mcodexDownloadCancel, { id }),
+    reveal: (id: string) => ipcRenderer.invoke(CH_IPC.mcodexDownloadReveal, { id }),
+    openDir: () => ipcRenderer.invoke(CH_IPC.mcodexDownloadOpenDir),
+    onChange: (cb: (items: unknown) => void) => {
+      const fn = (_event: unknown, payload: unknown) => cb(payload);
+      ipcRenderer.on(CH_IPC.mcodexDownloadChanged, fn as never);
+      return () => ipcRenderer.removeListener(CH_IPC.mcodexDownloadChanged, fn as never);
+    },
+  },
+  diag: {
+    perf: () => ipcRenderer.invoke(CH_IPC.mcodexDiagPerf),
+    trace: (limit?: number) => ipcRenderer.invoke(CH_IPC.mcodexDiagTrace, { limit }),
+    mark: (note?: string) => ipcRenderer.invoke(CH_IPC.mcodexDiagMark, { note }),
+    export: () => ipcRenderer.invoke(CH_IPC.mcodexDiagExport),
+    openDir: () => ipcRenderer.invoke(CH_IPC.mcodexDiagOpenDir),
+  },
+  local: {
+    capabilities: () => ipcRenderer.invoke(CH_LOCAL.capabilities),
+    exportProgress: () => ipcRenderer.invoke(CH_LOCAL.exportProgress),
+    exportCancel: () => ipcRenderer.invoke(CH_LOCAL.exportCancel),
+    notify: (title: string, body?: string) => ipcRenderer.invoke(CH_LOCAL.notify, { title, body }),
+    storage: () => ipcRenderer.invoke(CH_LOCAL.storage),
+    clearCache: () => ipcRenderer.invoke(CH_LOCAL.clearCache),
+    clearLogs: () => ipcRenderer.invoke(CH_LOCAL.clearLogs),
+    clearTemp: () => ipcRenderer.invoke(CH_LOCAL.clearTemp),
+    cacheGet: (key: string) => ipcRenderer.invoke(CH_LOCAL.cacheGet, { key }),
+    cacheSet: (key: string, value: unknown) => ipcRenderer.invoke(CH_LOCAL.cacheSet, { key, value }),
+    cacheClear: () => ipcRenderer.invoke(CH_LOCAL.cacheClear),
+  },
+  dataRoot: {
+    info: () => ipcRenderer.invoke(CH_IPC.mcodexDataInfo),
+    drives: () => ipcRenderer.invoke(CH_IPC.mcodexDataDrives),
+    pick: () => ipcRenderer.invoke(CH_IPC.mcodexDataPick),
+    apply: (dir: string, migrate?: boolean) => ipcRenderer.invoke(CH_IPC.mcodexDataApply, { dir, migrate }),
+    reset: (migrate?: boolean) => ipcRenderer.invoke(CH_IPC.mcodexDataReset, { migrate }),
+    restart: () => ipcRenderer.invoke(CH_IPC.mcodexDataRestart),
+    onProgress: (cb: (progress: unknown) => void) => {
+      const fn = (_event: unknown, payload: unknown) => cb(payload);
+      ipcRenderer.on(CH_IPC.mcodexDataProgress, fn as never);
+      return () => ipcRenderer.removeListener(CH_IPC.mcodexDataProgress, fn as never);
+    },
+  },
+  produce: {
+    start: (payload: { projectId: string; script?: string; instruction?: string; size?: string; fps?: number; maxRetries?: number }) =>
+      ipcRenderer.invoke(CH_IPC.mcodexProduceStart, payload),
+    status: () => ipcRenderer.invoke(CH_IPC.mcodexProduceStatus),
+    cancel: () => ipcRenderer.invoke(CH_IPC.mcodexProduceCancel),
+    check: (projectId: string) => ipcRenderer.invoke(CH_IPC.mcodexProduceCheck, { projectId }),
+    onProgress: (cb: (progress: unknown) => void) => {
+      const fn = (_event: unknown, payload: unknown) => cb(payload);
+      ipcRenderer.on(CH_IPC.mcodexProduceProgress, fn as never);
+      return () => ipcRenderer.removeListener(CH_IPC.mcodexProduceProgress, fn as never);
+    },
+  },
+  assistant: {
+    list: (query?: string) => ipcRenderer.invoke(CH_ASSISTANT.list, { query }),
+    get: (id: string) => ipcRenderer.invoke(CH_ASSISTANT.get, { id }),
+    create: (payload: { projectId?: string; title?: string } = {}) => ipcRenderer.invoke(CH_ASSISTANT.create, payload),
+    rename: (id: string, title: string) => ipcRenderer.invoke(CH_ASSISTANT.rename, { id, title }),
+    remove: (id: string) => ipcRenderer.invoke(CH_ASSISTANT.remove, { id }),
+    send: (payload: {
+      sessionId: string;
+      projectId?: string;
+      text: string;
+      attachments?: AssistantAttachment[];
+      model?: string;
+      thinking?: AssistantSettings['thinking'];
+      permission?: AssistantSettings['permission'];
+    }) => ipcRenderer.invoke(CH_ASSISTANT.send, payload),
+    cancel: (sessionId: string) => ipcRenderer.invoke(CH_ASSISTANT.cancel, { sessionId }),
+    settingsGet: () => ipcRenderer.invoke(CH_ASSISTANT.settingsGet),
+    settingsSave: (patch: Partial<AssistantSettings>) => ipcRenderer.invoke(CH_ASSISTANT.settingsSave, patch),
+    models: () => ipcRenderer.invoke(CH_ASSISTANT.models),
+    plugins: () => ipcRenderer.invoke(CH_ASSISTANT.plugins),
+    pick: (payload: { sessionId: string; kind: 'file' | 'folder' | 'asset'; paths?: string[] }) =>
+      ipcRenderer.invoke(CH_ASSISTANT.pick, payload),
+    float: (sessionId: string) => ipcRenderer.invoke(CH_ASSISTANT.float, { sessionId }),
+    browser: (payload: { visible: boolean; url?: string }) => ipcRenderer.invoke(CH_ASSISTANT.browser, payload),
+    answer: (id: string, value: string) => ipcRenderer.invoke(CH_ASSISTANT.answer, { id, value }),
+    planRead: (sessionId: string, messageId: string) =>
+      ipcRenderer.invoke(CH_ASSISTANT.planRead, { sessionId, messageId }),
+    agentRead: (sessionId: string, messageId: string) =>
+      ipcRenderer.invoke(CH_ASSISTANT.agentRead, { sessionId, messageId }),
+    onRun: (cb: (payload: unknown) => void) => {
+      const fn = (_event: unknown, payload: unknown) => cb(payload);
+      ipcRenderer.on(CH_EVENT.assistantRun, fn as never);
+      return () => ipcRenderer.removeListener(CH_EVENT.assistantRun, fn as never);
+    },
+    onChanged: (cb: (payload: unknown) => void) => {
+      const fn = (_event: unknown, payload: unknown) => cb(payload);
+      ipcRenderer.on(CH_EVENT.assistantChanged, fn as never);
+      return () => ipcRenderer.removeListener(CH_EVENT.assistantChanged, fn as never);
+    },
+    onAsk: (cb: (payload: { id: string; question: string }) => void) => {
+      const fn = (_event: unknown, payload: { id: string; question: string }) => cb(payload);
+      ipcRenderer.on(CH_EVENT.assistantAsk, fn as never);
+      return () => ipcRenderer.removeListener(CH_EVENT.assistantAsk, fn as never);
+    },
+    onFloatSession: (cb: (payload: { sessionId: string }) => void) => {
+      const fn = (_event: unknown, payload: { sessionId: string }) => cb(payload);
+      ipcRenderer.on(CH_EVENT.assistantFloatSession, fn as never);
+      return () => ipcRenderer.removeListener(CH_EVENT.assistantFloatSession, fn as never);
+    },
+  },
+  learn: {
+    candidates: () => ipcRenderer.invoke(CH_IPC.mcodexLearnCandidates),
+    adopt: (id: string) => ipcRenderer.invoke(CH_IPC.mcodexLearnAdopt, { id }),
+    dismiss: (id: string) => ipcRenderer.invoke(CH_IPC.mcodexLearnDismiss, { id }),
+    stats: () => ipcRenderer.invoke(CH_IPC.mcodexLearnStats),
+  },
+  // 桌面精灵窗口专用：拖拽、右键菜单、尺寸同步
+  pet: {
+    dragStart: () => ipcRenderer.send('pet:drag-start'),
+    dragEnd: () => ipcRenderer.send('pet:drag-end'),
+    menu: () => ipcRenderer.send('pet:menu'),
+    openMain: () => ipcRenderer.send('pet:open'),
+    hide: () => ipcRenderer.send('pet:hide'),
+    resize: (size: number) => ipcRenderer.send('pet:resize', size),
+    state: () => ipcRenderer.invoke('pet:state'),
+    onSize: (cb: (size: number) => void) => {
+      const fn = (_event: unknown, size: number) => cb(size);
+      ipcRenderer.on('pet:size', fn as never);
+      return () => ipcRenderer.removeListener('pet:size', fn as never);
+    },
+    onAction: (cb: (name: string) => void) => {
+      const fn = (_event: unknown, name: string) => cb(name);
+      ipcRenderer.on('pet:action', fn as never);
+      return () => ipcRenderer.removeListener('pet:action', fn as never);
+    },
+  },
+});

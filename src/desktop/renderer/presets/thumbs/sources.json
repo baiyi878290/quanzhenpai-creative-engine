@@ -1,0 +1,261 @@
+{
+  "generatedAt": "2026-12-27T12:30:00+08:00",
+  "items": [
+    {
+      "id": "classical-xianxia",
+      "name": "古典仙侠",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/31716802/",
+      "image": "https://images.pexels.com/photos/31716802/pexels-photo-31716802.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "wuxia-jianghu",
+      "name": "武侠江湖",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/17785724/",
+      "image": "https://images.pexels.com/photos/17785724/pexels-photo-17785724.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "new-chinese-aesthetic",
+      "name": "新中式美学",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/7018209/",
+      "image": "https://images.pexels.com/photos/7018209/pexels-photo-7018209.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "republican-spy",
+      "name": "民国谍战",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/7319074/",
+      "image": "https://images.pexels.com/photos/7319074/pexels-photo-7319074.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "hongkong-retro",
+      "name": "港风复古",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/31025757/",
+      "image": "https://images.pexels.com/photos/31025757/pexels-photo-31025757.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "period-nostalgia",
+      "name": "年代怀旧",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/16251638/",
+      "image": "https://images.pexels.com/photos/16251638/pexels-photo-16251638.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "urban-suspense",
+      "name": "都市悬疑",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/5342650/",
+      "image": "https://images.pexels.com/photos/5342650/pexels-photo-5342650.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "chinese-folk-horror",
+      "name": "中式民俗怪谈",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/30606158/",
+      "image": "https://images.pexels.com/photos/30606158/pexels-photo-30606158.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "forest-wedding",
+      "name": "森系婚礼",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/28904217/",
+      "image": "https://images.pexels.com/photos/28904217/pexels-photo-28904217.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "post-apocalyptic",
+      "name": "末日废土",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/4992461/",
+      "image": "https://images.pexels.com/photos/4992461/pexels-photo-4992461.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "animation-3d",
+      "name": "3D动画",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/video/a-geometrical-tunnel-in-animation-2759482/",
+      "image": "https://images.pexels.com/videos/2759482/free-video-2759482.jpg?auto=compress&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "guofeng-2d",
+      "name": "2D国风动画",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/1759046/",
+      "image": "https://images.pexels.com/photos/1759046/pexels-photo-1759046.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "cinematic",
+      "name": "电影感",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/9691074/",
+      "image": "https://images.pexels.com/photos/9691074/pexels-photo-9691074.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "realistic",
+      "name": "写实",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/6888679/",
+      "image": "https://images.pexels.com/photos/6888679/pexels-photo-6888679.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "anime",
+      "name": "动漫",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/7768663/",
+      "image": "https://images.pexels.com/photos/7768663/pexels-photo-7768663.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "cyberpunk",
+      "name": "赛博朋克",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/1020769/",
+      "image": "https://images.pexels.com/photos/1020769/pexels-photo-1020769.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "wide-angle",
+      "name": "广角",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/17240197/",
+      "image": "https://images.pexels.com/photos/17240197/pexels-photo-17240197.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "telephoto",
+      "name": "长焦",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/1323550/",
+      "image": "https://images.pexels.com/photos/1323550/pexels-photo-1323550.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "macro",
+      "name": "微距",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/29631711/",
+      "image": "https://images.pexels.com/photos/29631711/pexels-photo-29631711.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "high-angle",
+      "name": "俯拍",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/19882773/",
+      "image": "https://images.pexels.com/photos/19882773/pexels-photo-19882773.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "low-angle",
+      "name": "仰拍",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/370717/",
+      "image": "https://images.pexels.com/photos/370717/pexels-photo-370717.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "aerial",
+      "name": "航拍",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/17887552/",
+      "image": "https://images.pexels.com/photos/17887552/pexels-photo-17887552.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "first-person",
+      "name": "第一人称",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/13811143/",
+      "image": "https://images.pexels.com/photos/13811143/pexels-photo-13811143.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "over-shoulder",
+      "name": "过肩",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/7964140/",
+      "image": "https://images.pexels.com/photos/7964140/pexels-photo-7964140.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "slow-long-take",
+      "name": "舒缓长镜",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/6195795/",
+      "image": "https://images.pexels.com/photos/6195795/pexels-photo-6195795.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "steady-narrative",
+      "name": "平稳叙事",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/30847553/",
+      "image": "https://images.pexels.com/photos/30847553/pexels-photo-30847553.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "fast-cut",
+      "name": "快切",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/32693053/",
+      "image": "https://images.pexels.com/photos/32693053/pexels-photo-32693053.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "beat-sync",
+      "name": "卡点",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/1714361/",
+      "image": "https://images.pexels.com/photos/1714361/pexels-photo-1714361.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "slow-motion",
+      "name": "慢动作",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/1582619/",
+      "image": "https://images.pexels.com/photos/1582619/pexels-photo-1582619.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "time-lapse",
+      "name": "延时加速",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/13751186/",
+      "image": "https://images.pexels.com/photos/13751186/pexels-photo-13751186.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "breathing-space",
+      "name": "呼吸留白",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/14420945/",
+      "image": "https://images.pexels.com/photos/14420945/pexels-photo-14420945.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    },
+    {
+      "id": "emotional-build",
+      "name": "情绪递进",
+      "source": "Pexels",
+      "page": "https://www.pexels.com/photo/16456694/",
+      "image": "https://images.pexels.com/photos/16456694/pexels-photo-16456694.jpeg?auto=compress&cs=tinysrgb&w=400&h=300&fit=crop",
+      "license": "Pexels License"
+    }
+  ]
+}

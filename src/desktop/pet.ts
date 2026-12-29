@@ -1,0 +1,264 @@
+import { BrowserWindow, Menu, app, ipcMain, screen } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+
+/** 桌面精灵可用尺寸，同时作为窗口边长（DIP）；128 为默认，占屏面积为原 256 的四分之一 */
+export const PET_SIZES = [64, 128, 256, 512] as const;
+
+/** 动作状态：与渲染层 pet.js 的 STATES 保持一致 */
+export const PET_ACTIONS: { key: string; label: string }[] = [
+  { key: 'think', label: '思考' },
+  { key: 'work', label: '专注工作' },
+  { key: 'happy', label: '喜' },
+  { key: 'angry', label: '怒' },
+  { key: 'sad', label: '哀' },
+  { key: 'joy', label: '乐' },
+  { key: 'celebrate', label: '完成庆祝' },
+  { key: 'greet', label: '打招呼' },
+];
+
+interface PetState {
+  enabled: boolean;
+  size: number;
+  x: number | null;
+  y: number | null;
+}
+
+const DEFAULT_STATE: PetState = { enabled: false, size: 128, x: null, y: null };
+
+/**
+ * 桌面精灵：透明置顶、无边框的小窗，加载 quanquan-pet-idle 系列素材。
+ * 拖拽、右键菜单、尺寸切换全部走主进程，渲染层只发事件。
+ */
+export class DesktopPet {
+  private win: BrowserWindow | null = null;
+  private state: PetState;
+  private dragTimer: NodeJS.Timeout | null = null;
+  private grabX = 0;
+  private grabY = 0;
+  private ipcBound = false;
+
+  constructor(
+    private readonly stateFile: string,
+    private readonly openMain: () => void,
+  ) {
+    this.state = this.read();
+  }
+
+  private read(): PetState {
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')) as Partial<PetState>;
+      const size = PET_SIZES.includes(raw.size as never) ? Number(raw.size) : DEFAULT_STATE.size;
+      return {
+        enabled: raw.enabled !== false,
+        size,
+        x: typeof raw.x === 'number' ? raw.x : null,
+        y: typeof raw.y === 'number' ? raw.y : null,
+      };
+    } catch {
+      return { ...DEFAULT_STATE, enabled: true };
+    }
+  }
+
+  private write(): void {
+    try {
+      fs.mkdirSync(path.dirname(this.stateFile), { recursive: true });
+      fs.writeFileSync(this.stateFile, JSON.stringify(this.state, null, 2), 'utf8');
+    } catch {
+      /* 状态写入失败不影响精灵运行 */
+    }
+  }
+
+  isVisible(): boolean {
+    return Boolean(this.win && !this.win.isDestroyed() && this.win.isVisible());
+  }
+
+  /** 启动时调用：按上次状态恢复；默认落在主屏右下角 */
+  create(): void {
+    if (this.win && !this.win.isDestroyed()) {
+      this.win.show();
+      return;
+    }
+    const size = this.state.size;
+    this.bindIpc();
+    const win = new BrowserWindow({
+      width: size,
+      height: size,
+      x: this.state.x ?? undefined,
+      y: this.state.y ?? undefined,
+      frame: false,
+      transparent: true,
+      backgroundColor: '#00000000',
+      resizable: false,
+      maximizable: false,
+      minimizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      hasShadow: false,
+      show: false,
+      title: 'mCodex 桌面精灵',
+      webPreferences: {
+        preload: path.join(__dirname, 'preload.cjs'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        backgroundThrottling: false,
+      },
+    });
+    this.win = win;
+    win.setAlwaysOnTop(true, 'floating');
+    win.setMenu(null);
+    win.loadFile(path.join(app.getAppPath(), 'src/desktop/renderer/pet.html'));
+    win.once('ready-to-show', () => {
+      if (this.state.x === null || this.state.y === null) {
+        this.resetPosition();
+      } else {
+        this.moveTo(this.state.x, this.state.y);
+      }
+      win.showInactive();
+    });
+    win.on('closed', () => {
+      this.win = null;
+    });
+  }
+
+  show(): void {
+    if (!this.win || this.win.isDestroyed()) {
+      this.state.enabled = true;
+      this.write();
+      this.create();
+      return;
+    }
+    this.state.enabled = true;
+    this.write();
+    this.win.showInactive();
+  }
+
+  hide(): void {
+    this.state.enabled = false;
+    this.write();
+    if (this.win && !this.win.isDestroyed()) this.win.hide();
+  }
+
+  toggle(): void {
+    this.isVisible() ? this.hide() : this.show();
+  }
+
+  setSize(next: number): void {
+    const size = PET_SIZES.includes(next as never) ? next : DEFAULT_STATE.size;
+    this.state.size = size;
+    this.write();
+    if (this.win && !this.win.isDestroyed()) {
+      const [x, y] = this.win.getPosition();
+      this.win.setSize(size, size, false);
+      this.moveTo(x, y);
+      this.win.webContents.send('pet:size', size);
+    }
+  }
+
+  destroy(): void {
+    this.stopDrag();
+    if (this.win && !this.win.isDestroyed()) this.win.destroy();
+    this.win = null;
+  }
+
+  /** 放回主屏右下角，留 32px 边距 */
+  private resetPosition(): void {
+    if (!this.win || this.win.isDestroyed()) return;
+    const area = screen.getPrimaryDisplay().workArea;
+    const [w, h] = this.win.getSize();
+    this.moveTo(
+      Math.round(area.x + area.width - w - 32),
+      Math.round(area.y + area.height - h - 32),
+    );
+  }
+
+  /** 移动到指定坐标：先夹到所在屏幕工作区内，再以窗口真实位置回写状态 */
+  private moveTo(x: number, y: number): void {
+    if (!this.win || this.win.isDestroyed()) return;
+    const [w, h] = this.win.getSize();
+    const area = screen.getDisplayNearestPoint({ x, y }).workArea;
+    const cx = Math.min(Math.max(x, area.x), area.x + area.width - w);
+    const cy = Math.min(Math.max(y, area.y), area.y + area.height - h);
+    this.win.setPosition(Math.round(cx), Math.round(cy), false);
+    const [ax, ay] = this.win.getPosition();
+    this.state.x = ax;
+    this.state.y = ay;
+    this.write();
+  }
+
+  private startDrag(): void {
+    if (!this.win || this.win.isDestroyed() || this.dragTimer) return;
+    const cursor = screen.getCursorScreenPoint();
+    const [wx, wy] = this.win.getPosition();
+    this.grabX = cursor.x - wx;
+    this.grabY = cursor.y - wy;
+    // 用主进程定时读取光标，比逐帧 IPC 更平滑，也不依赖鼠标是否还在窗口内
+    this.dragTimer = setInterval(() => {
+      if (!this.win || this.win.isDestroyed()) {
+        this.stopDrag();
+        return;
+      }
+      const point = screen.getCursorScreenPoint();
+      this.win.setPosition(Math.round(point.x - this.grabX), Math.round(point.y - this.grabY), false);
+    }, 16);
+  }
+
+  private stopDrag(): void {
+    if (this.dragTimer) {
+      clearInterval(this.dragTimer);
+      this.dragTimer = null;
+    }
+    if (this.win && !this.win.isDestroyed()) {
+      const [x, y] = this.win.getPosition();
+      this.state.x = x;
+      this.state.y = y;
+      this.state.enabled = true;
+      this.write();
+    }  }
+
+  private popupMenu(): void {
+    if (!this.win || this.win.isDestroyed()) return;
+    const menu = Menu.buildFromTemplate([
+      {
+        label: '动作',
+        submenu: PET_ACTIONS.map((action) => ({
+          label: action.label,
+          click: () => this.play(action.key),
+        })),
+      },
+      { type: 'separator' },
+      {
+        label: '尺寸',
+        submenu: PET_SIZES.map((size) => ({
+          label: `${size}px`,
+          type: 'radio' as const,
+          checked: this.state.size === size,
+          click: () => this.setSize(size),
+        })),
+      },
+      { label: '回到右下角', click: () => this.resetPosition() },
+      { type: 'separator' },
+      { label: '打开 mCodex', click: () => this.openMain() },
+      { label: '隐藏精灵', click: () => this.hide() },
+    ]);
+    menu.popup({ window: this.win });
+  }
+
+  /** 播放指定状态动画；外部（主进程业务事件）也可直接调用 */
+  play(action: string): void {
+    if (!this.win || this.win.isDestroyed()) return;
+    this.win.webContents.send('pet:action', action);
+  }
+
+  private bindIpc(): void {
+    if (this.ipcBound) return;
+    this.ipcBound = true;
+    ipcMain.on('pet:drag-start', () => this.startDrag());
+    ipcMain.on('pet:drag-end', () => this.stopDrag());
+    ipcMain.on('pet:menu', () => this.popupMenu());
+    ipcMain.on('pet:open', () => this.openMain());
+    ipcMain.on('pet:hide', () => this.hide());
+    ipcMain.on('pet:resize', (_event, size: number) => this.setSize(size));
+    ipcMain.handle('pet:state', () => ({ size: this.state.size, visible: this.isVisible() }));
+  }
+}

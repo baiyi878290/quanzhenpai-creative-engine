@@ -1,0 +1,932 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { runAgent } from '../../agent/agent.js';
+import { planTask } from '../../agent/orchestrator.js';
+import { detectVerifyCommand, runVerification } from '../../agent/verify.js';
+import { buildRepoMap } from '../../context/repoMap.js';
+import type { Config } from '../../config.js';
+import type { Pack } from '../../pack/loader.js';
+import { Approval } from '../../safety.js';
+import { toolsFor } from '../../tools/index.js';
+import type { AgentTool, ToolContext } from '../../tools/types.js';
+import type { CommandPolicy } from '../commandPolicy.js';
+import type { ActionBus, ActionHost } from '../actions.js';
+import type { HermesRuntime } from '../hermes.js';
+import type { SkillLibrary } from '../skills.js';
+import { THINKING_PRESETS } from './config.js';
+import {
+  AGENT_USAGE,
+  parseAgentCommand,
+  shouldAutoUpgrade,
+  toAgentSteps,
+  validateAgentPlan,
+  type AgentCommand,
+  type AgentStep,
+} from './delegate.js';
+import {
+  extractPlanMarkdown,
+  NO_PLAN_MARK,
+  parsePlanCommand,
+  PLAN_RESEARCH_PROMPT,
+  PLAN_USAGE,
+  planDocumentPath,
+  planExecutePrompt,
+  planRepairPrompt,
+  SCOPE_CHANGE_MARK,
+  validatePlanDocument,
+  writePlanDocument,
+  type PlanCommand,
+} from './plan.js';
+import { integrationAgentTools, type AssistantPluginStatus, type IntegrationLike, type McpStateLike } from './plugins.js';
+import type { AssistantStore } from './store.js';
+import type {
+  AssistantAgentInfo,
+  AssistantAgentStepView,
+  AssistantAttachment,
+  AssistantMessage,
+  AssistantPermission,
+  AssistantPlanInfo,
+  AssistantRunEvent,
+  AssistantSettings,
+  AssistantThinking,
+} from './types.js';
+
+export interface AssistantSendRequest {
+  sessionId: string;
+  projectId?: string;
+  text: string;
+  attachments?: AssistantAttachment[];
+  model?: string;
+  thinking?: AssistantThinking;
+  permission?: AssistantPermission;
+}
+
+export interface AssistantRuntimeDeps {
+  store: AssistantStore;
+  bus: ActionBus;
+  hermes: HermesRuntime;
+  projectsRoot: string;
+  config: (workspace: string) => Config;
+  pack: () => Pack | null;
+  skills: () => SkillLibrary;
+  mcpTools: () => AgentTool[];
+  actionHost: (log: (line: string) => void) => ActionHost;
+  commandPolicy: CommandPolicy;
+  applyPermission: (permission: AssistantPermission) => void;
+  integrations: () => IntegrationLike[];
+  mcpServers: () => McpStateLike[];
+  pluginStatuses: () => AssistantPluginStatus[];
+  runIntegration: (id: string, payload: string, log: (text: string) => void) => Promise<unknown>;
+  ask: (question: string, context?: Record<string, unknown>) => Promise<string>;
+  onRun: (payload: Record<string, unknown>) => void;
+  onChanged: (payload: { sessionId: string }) => void;
+  onNotice?: (settings: AssistantSettings, text: string) => void;
+  onTrace?: (record: { turn: number; text: string; toolCalls: string[]; role: string; task: string }) => void;
+}
+
+interface ActiveRun {
+  runId: string;
+  messageId: string;
+  controller: AbortController;
+}
+
+const newId = (): string => crypto.randomUUID();
+const estimateTokens = (text: string): number => Math.ceil(Buffer.byteLength(text, 'utf8') / 4);
+
+export class AssistantRuntime {
+  private readonly active = new Map<string, ActiveRun>();
+
+  constructor(private deps: AssistantRuntimeDeps) {}
+
+  send(req: AssistantSendRequest): { ok: boolean; runId?: string; messageId?: string; error?: string } {
+    const text = req.text.trim();
+    if (!text) return { ok: false, error: '消息不能为空' };
+    if (this.active.has(req.sessionId)) return { ok: false, error: '当前会话正在运行，请先停止或等待完成' };
+    const session = this.deps.store.get(req.sessionId);
+    if (!session) return { ok: false, error: '会话不存在' };
+
+    const runId = newId();
+    const settings = this.deps.store.getSettings();
+    const thinking = req.thinking || settings.thinking;
+    const permission = req.permission || settings.permission;
+    const model = req.model || settings.model;
+    const attachments = req.attachments || [];
+    this.deps.store.appendMessage(req.sessionId, {
+      runId,
+      role: 'user',
+      content: text,
+      attachments,
+      status: 'done',
+    });
+    const assistant = this.deps.store.appendMessage(req.sessionId, {
+      runId,
+      role: 'assistant',
+      content: '',
+      model,
+      attachments: [],
+      status: 'running',
+      events: [],
+    });
+    if (!assistant) return { ok: false, error: '无法创建助手消息' };
+    if (req.projectId && req.projectId !== session.projectId) this.deps.store.setProject(req.sessionId, req.projectId);
+    this.deps.store.saveSettings({ activeSessionId: req.sessionId, model, thinking, permission });
+    this.deps.applyPermission(permission);
+
+    const controller = new AbortController();
+    this.active.set(req.sessionId, { runId, messageId: assistant.id, controller });
+    const base = { sessionId: req.sessionId, runId, messageId: assistant.id };
+    this.deps.onRun({ ...base, type: 'run.started' });
+    this.deps.onChanged({ sessionId: req.sessionId });
+    void this.execute({ ...req, text, attachments, model, thinking, permission }, assistant, controller, base).finally(() => {
+      this.active.delete(req.sessionId);
+    });
+    return { ok: true, runId, messageId: assistant.id };
+  }
+
+  cancel(sessionId: string): { ok: boolean; error?: string } {
+    const active = this.active.get(sessionId);
+    if (!active) return { ok: false, error: '当前会话没有运行中的任务' };
+    active.controller.abort();
+    this.deps.onRun({ sessionId, runId: active.runId, messageId: active.messageId, type: 'run.cancelling' });
+    return { ok: true };
+  }
+
+  status(sessionId: string): { running: boolean; runId?: string; messageId?: string } {
+    const active = this.active.get(sessionId);
+    return active ? { running: true, runId: active.runId, messageId: active.messageId } : { running: false };
+  }
+
+  private async execute(
+    req: AssistantSendRequest & { text: string; attachments: AssistantAttachment[]; model: string; thinking: AssistantThinking; permission: AssistantPermission },
+    assistant: AssistantMessage,
+    controller: AbortController,
+    base: Record<string, unknown>,
+  ): Promise<void> {
+    const startedAt = Date.now();
+    let firstTokenMs = 0;
+    let content = '';
+    let events: AssistantRunEvent[] = [];
+    let planState: AssistantPlanInfo | null = null;
+    let agentState: AssistantAgentInfo | null = null;
+    let persistTimer: NodeJS.Timeout | null = null;
+    let toolCount = 0;
+    let toolMs = 0;
+    let turnCount = 0;
+    let finalStatus: AssistantMessage['status'] = 'running';
+
+    const persist = (): void => {
+      this.deps.store.updateMessage(req.sessionId, assistant.id, {
+        content,
+        events,
+        status: finalStatus,
+        ...(planState ? { plan: planState } : {}),
+        ...(agentState ? { agent: agentState } : {}),
+      });
+    };
+    const schedulePersist = (): void => {
+      if (persistTimer) return;
+      persistTimer = setTimeout(() => { persistTimer = null; persist(); }, 80);
+    };
+    const emit = (event: AssistantRunEvent): void => {
+      events = [...events, event].slice(-200);
+      this.deps.onRun({ ...base, ...event });
+      schedulePersist();
+    };
+    const delta = (text: string): void => {
+      if (!text) return;
+      if (!firstTokenMs) firstTokenMs = Date.now() - startedAt;
+      content += text;
+      this.deps.onRun({ ...base, type: 'message.delta', at: new Date().toISOString(), text });
+      schedulePersist();
+    };
+
+    try {
+      const projectId = req.projectId || this.deps.store.get(req.sessionId)?.projectId;
+      const workspace = projectId ? path.join(this.deps.projectsRoot, projectId) : this.deps.projectsRoot;
+      fs.mkdirSync(workspace, { recursive: true });
+      const contextFile = path.join(workspace, `assistant-context-${base.runId}.json`);
+      fs.writeFileSync(contextFile, JSON.stringify({ projectId, attachments: req.attachments }, null, 2), 'utf8');
+      /** 助手身份名：默认「全崽」，可在设置里改；仅影响提示词角色与卡片文案 */
+      const personaName = this.deps.store.getSettings().assistantName?.trim() || '全崽';
+
+      /** 计划模式：只读调研 → 计划落盘 → 唯一批准闸门 → 执行并验证。 */
+      const runPlanFlow = async (command: PlanCommand): Promise<void> => {
+        const now = (): string => new Date().toISOString();
+        const planTitle = command.request.slice(0, 60) || '实施计划';
+        let planExcerpt = '';
+        const setPhase = (phase: AssistantPlanInfo['phase'], text: string): void => {
+          planState = {
+            path: planState?.path || '',
+            title: planTitle,
+            phase,
+            attempts: planState?.attempts || 0,
+          };
+          emit({ type: 'plan.stage', at: now(), phase, text });
+        };
+
+        if (!projectId) {
+          delta('请在某个项目内使用 /plan：计划需要保存到该项目的 .trae/documents 目录。');
+          finalStatus = 'error';
+          return;
+        }
+        if (!command.request) {
+          delta(PLAN_USAGE);
+          finalStatus = 'done';
+          return;
+        }
+        const pending = this.deps.store
+          .get(req.sessionId)
+          ?.messages.find((item) => item.id !== assistant.id && item.role === 'assistant' && item.plan?.phase === 'awaiting-approval');
+        if (pending?.plan) {
+          delta(`上一条计划仍在等待批准：${pending.plan.path}\n请先批准或拒绝，再发起新的 /plan。`);
+          finalStatus = 'error';
+          return;
+        }
+
+        const planPath = planDocumentPath(workspace, command.request);
+        const pack = this.deps.pack();
+        const pluginIds = req.attachments.map((item) => item.pluginId).filter((id): id is string => Boolean(id));
+        const planTools = toolsFor(pack, {
+          app: true,
+          extra: [
+            ...this.deps.mcpTools(),
+            ...integrationAgentTools(pluginIds, this.deps.pluginStatuses(), this.deps.runIntegration),
+          ],
+          skills: this.deps.skills(),
+        });
+        const baseIo = {
+          isTTY: false,
+          print: (text: string) => {
+            if (text.startsWith('[!]') || text.startsWith('[警告]')) {
+              emit({ type: 'notice', at: now(), level: 'warning', text });
+            }
+          },
+          ask: (question: string) => this.deps.ask(question, base),
+          close: () => {},
+        };
+        const role = pack ? `${personaName} · ${pack.displayName} 创作助理` : `${personaName} 创作助理`;
+        const history = this.prepareHistory(req.sessionId, assistant.runId);
+        const repoMap = buildRepoMap(workspace);
+        const maxOutput = this.deps.config(workspace).maxOutput;
+        const appBridge = async (action: string, params: Record<string, unknown>): Promise<string> => {
+          const result = await this.deps.bus.run(action, params, this.deps.actionHost(() => {}));
+          return JSON.stringify(result, null, 2);
+        };
+        const researchCtx: ToolContext = {
+          root: workspace,
+          approval: new Approval('ask', (question) => this.deps.ask(question, base)),
+          readOnly: true,
+          maxOutput,
+          pack,
+          commandGate: this.deps.commandPolicy,
+          signal: controller.signal,
+          app: appBridge,
+        };
+
+        const research = async (instruction: string, repair: string[]) =>
+          runAgent({
+            cfg: this.agentConfig(workspace, req.model, req.thinking),
+            io: baseIo,
+            ctx: researchCtx,
+            tools: planTools,
+            role,
+            task: [
+              PLAN_RESEARCH_PROMPT,
+              `需求：${command.request}`,
+              `项目目录：${workspace}`,
+              instruction ? `用户对上一版计划的修改意见：${instruction}` : '',
+              repair.length ? planRepairPrompt(repair) : '',
+            ].filter(Boolean).join('\n\n'),
+            history,
+            repoMap,
+            verify: null,
+            skills: this.deps.skills().enabledText(),
+            signal: controller.signal,
+            onEvent: (event) => {
+              if (event.type === 'tool.started') {
+                toolCount += 1;
+                emit({ ...event, at: event.at || now() });
+              } else if (event.type === 'tool.finished') {
+                toolMs += event.durationMs;
+                emit({ ...event, at: event.at || now() });
+              } else if (event.type === 'notice') {
+                emit({ ...event, at: event.at || now() });
+              }
+            },
+            onTurn: (record) => {
+              turnCount = record.turn;
+              this.deps.onTrace?.({ ...record, role: 'assistant', task: req.text });
+            },
+          });
+
+        let instruction = '';
+        let approved = false;
+        for (let round = 0; round < 3 && !approved; round += 1) {
+          setPhase(round === 0 ? 'understand' : 'drafting', round === 0 ? '正在只读调研并起草计划…' : '正在按修改意见更新计划…');
+          let result = await research(instruction, []);
+          if (result.cancelled || controller.signal.aborted) {
+            setPhase('cancelled', '计划任务已取消');
+            finalStatus = 'cancelled';
+            delta('任务已取消。');
+            return;
+          }
+          if (round === 0 && result.text.includes(NO_PLAN_MARK)) {
+            delta(result.text.split(NO_PLAN_MARK).join('').trim() || '该请求不需要改动代码，未生成计划。');
+            emit({ type: 'plan.skipped', at: now(), reason: '非编辑类请求' });
+            planState = null;
+            finalStatus = 'done';
+            return;
+          }
+          if (result.text.includes(SCOPE_CHANGE_MARK)) {
+            delta(`调研发现需要扩大范围：\n${result.text.split(SCOPE_CHANGE_MARK).join('').trim()}\n请确认范围后重新发起 /plan。`);
+            emit({ type: 'notice', at: now(), level: 'warning', text: '计划范围需要扩大，已停止并等待确认' });
+            finalStatus = 'done';
+            return;
+          }
+
+          let candidate = extractPlanMarkdown(result.text);
+          let validation = validatePlanDocument(candidate);
+          if (!validation.ok) {
+            setPhase('drafting', `计划结构不完整（缺少 ${validation.missing.join('、')}），正在补全一次…`);
+            result = await research(instruction, validation.missing);
+            if (result.cancelled || controller.signal.aborted) {
+              setPhase('cancelled', '计划任务已取消');
+              finalStatus = 'cancelled';
+              delta('任务已取消。');
+              return;
+            }
+            candidate = extractPlanMarkdown(result.text);
+            validation = validatePlanDocument(candidate);
+          }
+          if (!validation.ok) {
+            const missing = validation.missing.join('、');
+            setPhase('error', `计划缺少必需小节：${missing}`);
+            emit({ type: 'notice', at: now(), level: 'error', text: `计划未通过结构校验，缺少：${missing}` });
+            delta(`计划生成失败：缺少 ${missing}，未写入文件，也未进入执行。请补充需求后重试。`);
+            finalStatus = 'error';
+            return;
+          }
+
+          writePlanDocument(workspace, planPath, candidate);
+          planExcerpt = candidate.slice(0, 2000);
+          planState = { path: planPath, title: planTitle, phase: 'awaiting-approval', attempts: round };
+          emit({ type: 'plan.created', at: now(), path: planPath, title: planTitle, excerpt: candidate.slice(0, 800) });
+          setPhase('awaiting-approval', '计划已生成，等待批准');
+          delta(`计划已生成：${planPath}\n确认后将按计划执行并验证。`);
+
+          const answer = await this.awaitPlanAnswer(
+            `计划已生成：${planPath}\n批准后我开始执行；回复 n 放弃；也可直接回复修改意见。`,
+            controller,
+            base,
+            planPath,
+          );
+          if (answer === null) {
+            setPhase('cancelled', '计划任务已取消');
+            finalStatus = 'cancelled';
+            delta(`任务已取消，计划已保留：${planPath}`);
+            return;
+          }
+          const verdict = this.classifyPlanAnswer(answer);
+          if (verdict === 'approve') {
+            emit({ type: 'plan.approval', at: now(), decision: 'approve' });
+            approved = true;
+            break;
+          }
+          if (verdict === 'deny') {
+            emit({ type: 'plan.approval', at: now(), decision: 'deny' });
+            setPhase('done', '已取消执行，计划已保留');
+            delta('已取消执行。计划文件保留，可稍后再处理。');
+            finalStatus = 'done';
+            return;
+          }
+          instruction = answer;
+          emit({ type: 'plan.approval', at: now(), decision: 'deny', instruction: answer });
+          setPhase('drafting', '已收到修改意见，正在更新计划…');
+        }
+
+        if (!approved) {
+          delta('计划修改轮次过多，已停止。请简化需求后重新发起 /plan。');
+          finalStatus = 'error';
+          return;
+        }
+
+        setPhase('executing', '已批准，开始按计划执行并验证…');
+        const execute = await runAgent({
+          cfg: this.agentConfig(workspace, req.model, req.thinking),
+          io: baseIo,
+          ctx: {
+            root: workspace,
+            approval: new Approval(req.permission === 'manual' ? 'ask' : 'auto', (question) => this.deps.ask(question, base)),
+            readOnly: false,
+            maxOutput,
+            pack,
+            commandGate: this.deps.commandPolicy,
+            signal: controller.signal,
+            app: appBridge,
+          },
+          tools: planTools,
+          role,
+          task: planExecutePrompt(planPath, planExcerpt),
+          history,
+          repoMap,
+          verify: null,
+          skills: this.deps.skills().enabledText(),
+          signal: controller.signal,
+          onEvent: (event) => {
+            if (event.type === 'delta') {
+              delta(event.text);
+            } else if (event.type === 'tool.started') {
+              toolCount += 1;
+              emit({ ...event, at: event.at || now() });
+            } else if (event.type === 'tool.finished') {
+              toolMs += event.durationMs;
+              emit({ ...event, at: event.at || now() });
+            } else if (event.type === 'notice') {
+              emit({ ...event, at: event.at || now() });
+            }
+          },
+          onTurn: (record) => {
+            turnCount = record.turn;
+            this.deps.onTrace?.({ ...record, role: 'assistant', task: req.text });
+          },
+        });
+        const executed = `${execute.text || ''}\n${content}`;
+        if (executed.includes(SCOPE_CHANGE_MARK)) {
+          setPhase('awaiting-approval', '执行中发现需要扩大范围，已暂停');
+          emit({ type: 'notice', at: now(), level: 'warning', text: '执行检测到范围变更，已按约定停止' });
+          delta('执行已暂停：检测到需要扩大计划范围。\n请确认后重新发起 /plan，或说明新范围。');
+          finalStatus = 'done';
+          return;
+        }
+        if (execute.cancelled || controller.signal.aborted) {
+          setPhase('cancelled', '执行已取消');
+          finalStatus = 'cancelled';
+          delta('任务已取消。');
+          return;
+        }
+        if (!execute.ok) {
+          setPhase('error', '执行未通过，请查看执行过程');
+          finalStatus = 'error';
+          if (!content) delta(execute.text || '计划执行失败。');
+          return;
+        }
+        setPhase('done', '计划已执行完成');
+        finalStatus = 'done';
+        if (!content) delta(execute.text || '计划执行完成。');
+      };
+
+      /** 全崽编排：拆解 → 批准 → 严格串行执行 → 汇总。 */
+      const runAgentFlow = async (command: AgentCommand): Promise<void> => {
+        const now = (): string => new Date().toISOString();
+        const task = command.task.trim();
+        if (!task) {
+          delta(AGENT_USAGE);
+          finalStatus = 'done';
+          return;
+        }
+        if (!projectId) {
+          delta('请在某个项目内使用 /agent：编排需要在项目工作区里读写文件。');
+          finalStatus = 'error';
+          return;
+        }
+
+        let steps: AgentStep[] = [];
+        const stepViews = (): AssistantAgentStepView[] =>
+          steps.map((step) => ({
+            id: step.id,
+            index: step.index,
+            title: step.title,
+            status: step.status,
+            ...(step.summary ? { summary: step.summary } : {}),
+            ...(step.durationMs ? { durationMs: step.durationMs } : {}),
+          }));
+        const syncState = (phase: AssistantAgentInfo['phase']): void => {
+          agentState = {
+            task,
+            phase,
+            steps: stepViews(),
+            ...(agentState?.totalMs ? { totalMs: agentState.totalMs } : {}),
+            ...(agentState?.verified ? { verified: agentState.verified } : {}),
+          };
+        };
+        const emitStep = (step: AgentStep): void => {
+          emit({
+            type: 'agent.step',
+            at: now(),
+            stepId: step.id,
+            index: step.index,
+            total: steps.length,
+            status: step.status,
+            title: step.title,
+            ...(step.summary ? { summary: step.summary } : {}),
+            ...(step.durationMs ? { durationMs: step.durationMs } : {}),
+          });
+        };
+        const awaitAgentAnswer = async (question: string): Promise<string | null> => {
+          if (controller.signal.aborted) return null;
+          const aborted = new Promise<null>((resolve) => {
+            controller.signal.addEventListener('abort', () => resolve(null), { once: true });
+          });
+          const answer = await Promise.race([
+            this.deps.ask(question, { ...base, kind: 'agent-plan-approval' }),
+            aborted,
+          ]);
+          return answer === null ? null : String(answer ?? '');
+        };
+
+        const cfg = this.agentConfig(workspace, req.model, req.thinking);
+        const pack = this.deps.pack();
+        const agentIo = {
+          isTTY: false,
+          print: (text: string): void => {
+            if (text.startsWith('[!]') || text.startsWith('[警告]')) {
+              emit({ type: 'notice', at: now(), level: 'warning', text });
+            }
+          },
+          ask: (question: string) => this.deps.ask(question, base),
+          close: (): void => {},
+        };
+        const repoMap = buildRepoMap(workspace);
+        const role = pack ? `${personaName} · ${pack.displayName} 创作助理` : `${personaName} 创作助理`;
+        const tools = toolsFor(pack, {
+          app: true,
+          extra: [
+            ...this.deps.mcpTools(),
+            ...integrationAgentTools(
+              req.attachments.map((item) => item.pluginId).filter((id): id is string => Boolean(id)),
+              this.deps.pluginStatuses(),
+              this.deps.runIntegration,
+            ),
+          ],
+          skills: this.deps.skills(),
+        });
+        const execCtx: ToolContext = {
+          root: workspace,
+          approval: new Approval(req.permission === 'manual' ? 'ask' : 'auto', (question) => this.deps.ask(question, base)),
+          readOnly: false,
+          maxOutput: cfg.maxOutput,
+          pack,
+          commandGate: this.deps.commandPolicy,
+          signal: controller.signal,
+          app: async (action: string, params: Record<string, unknown>) => {
+            const result = await this.deps.bus.run(action, params, this.deps.actionHost(() => {}));
+            return JSON.stringify(result, null, 2);
+          },
+        };
+
+        // 1) 拆解：复用 orchestrator 的规划器，失败按校验意见重试一次
+        syncState('decomposing');
+        let repairNote = '';
+        for (let round = 0; round < 2; round += 1) {
+          const subtasks = await planTask(cfg, agentIo, repairNote ? `${task}\n\n上一版拆解不合格：${repairNote}` : task, repoMap, pack);
+          const candidate = toAgentSteps(subtasks);
+          const validation = validateAgentPlan(candidate);
+          if (validation.ok) {
+            steps = candidate;
+            break;
+          }
+          repairNote = validation.reason;
+        }
+        if (!steps.length) {
+          // 拆解不合格：整体作为一步执行，保证任务不被丢掉
+          steps = toAgentSteps([{ title: task.slice(0, 40), instruction: task }]);
+          emit({ type: 'notice', at: now(), level: 'warning', text: '拆解未通过校验，已按单步执行' });
+        }
+
+        emit({ type: 'agent.plan', at: now(), task, steps: stepViews() });
+        syncState('awaiting-approval');
+        delta(`全崽把这件事拆成 ${steps.length} 步：\n${steps.map((s) => `${s.index}. ${s.title}`).join('\n')}\n确认后按顺序执行，也可以在对话里直接回修改意见。`);
+
+        // 2) 批准闸门
+        const answer = await awaitAgentAnswer(
+          `编排计划（${steps.length} 步）已生成，批准后全崽开始逐步执行；回复 n 放弃。`,
+        );
+        if (answer === null) {
+          syncState('cancelled');
+          finalStatus = 'cancelled';
+          delta('任务已取消，未执行任何步骤。');
+          return;
+        }
+        const verdict = this.classifyPlanAnswer(answer);
+        if (verdict === 'deny') {
+          syncState('cancelled');
+          finalStatus = 'cancelled';
+          delta('已按你的意思停下，没有执行任何步骤。');
+          return;
+        }
+        if (verdict === 'revise') {
+          repairNote = `用户修改意见：${answer}`;
+          const subtasks = await planTask(cfg, agentIo, `${task}\n\n${repairNote}`, repoMap, pack);
+          const candidate = toAgentSteps(subtasks);
+          if (validateAgentPlan(candidate).ok) {
+            steps = candidate;
+            emit({ type: 'agent.plan', at: now(), task, steps: stepViews() });
+            delta(`已按修改意见重排为 ${steps.length} 步，继续执行。`);
+          }
+        }
+
+        // 3) 严格串行执行
+        syncState('executing');
+        const startedAll = Date.now();
+        let failed = false;
+        let wroteFiles = false;
+        for (const step of steps) {
+          if (controller.signal.aborted) {
+            step.status = 'failed';
+            syncState('cancelled');
+            emitStep(step);
+            finalStatus = 'cancelled';
+            delta('任务已取消，剩余步骤未执行。');
+            return;
+          }
+          step.status = 'running';
+          syncState('executing');
+          emitStep(step);
+          const stepStarted = Date.now();
+          const result = await runAgent({
+            cfg: { ...cfg, maxTurns: Math.min(Number(cfg.maxTurns) || 12, 12) },
+            io: agentIo,
+            ctx: execCtx,
+            tools,
+            role,
+            task: [
+              `你是「${personaName}」的多步编排执行者，现在只做第 ${step.index}/${steps.length} 步。`,
+              `整件事：${task}`,
+              `本步目标：${step.title}`,
+              `本步要求：${step.instruction}`,
+              '只完成本步，不要越界处理其它步骤；结束时用一句话说明本步产物。',
+            ].join('\n'),
+            history: this.prepareHistory(req.sessionId, assistant.runId),
+            repoMap,
+            verify: null,
+            skills: this.deps.skills().enabledText(),
+            signal: controller.signal,
+            onEvent: (event) => {
+              if (event.type === 'tool.started') {
+                toolCount += 1;
+                wroteFiles = wroteFiles || event.name !== 'read_file' && event.name !== 'list_dir';
+                emit({ ...event, at: event.at || now() });
+              } else if (event.type === 'tool.finished') {
+                toolMs += event.durationMs;
+                emit({ ...event, at: event.at || now() });
+              } else if (event.type === 'notice') {
+                emit({ ...event, at: event.at || now() });
+              }
+            },
+            onTurn: (record) => {
+              turnCount = record.turn;
+              this.deps.onTrace?.({ ...record, role: 'assistant', task });
+            },
+          });
+          step.durationMs = Date.now() - stepStarted;
+          step.status = result.cancelled || controller.signal.aborted ? 'failed' : result.ok ? 'done' : 'failed';
+          step.summary = (result.text || '').trim().split('\n').filter(Boolean).slice(-1)[0]?.slice(0, 160) || (result.ok ? '已完成' : '未完成');
+          emitStep(step);
+          if (step.status === 'failed') {
+            failed = true;
+            syncState('error');
+            emit({ type: 'agent.error', at: now(), stepId: step.id, text: step.summary });
+            finalStatus = result.cancelled ? 'cancelled' : 'error';
+            delta(`第 ${step.index} 步没有完成：${step.summary}\n后续 ${steps.length - step.index} 步未执行。`);
+            return;
+          }
+        }
+
+        // 4) 有写操作时跑一次验证
+        let verified: 'pass' | 'fail' | 'skipped' = 'skipped';
+        if (wroteFiles && !failed) {
+          syncState('verifying');
+          const command = detectVerifyCommand(workspace);
+          if (command) {
+            const verifyResult = await runVerification(workspace, command, agentIo, cfg.maxOutput);
+            verified = verifyResult.ok ? 'pass' : 'fail';
+            if (!verifyResult.ok) emit({ type: 'notice', at: now(), level: 'warning', text: '验证未通过，请查看输出' });
+          }
+        }
+
+        const totalMs = Date.now() - startedAll;
+        agentState = { task, phase: 'done', steps: stepViews(), totalMs, verified };
+        emit({ type: 'agent.done', at: now(), totalMs, verified });
+        if (!content) {
+          delta(
+            [
+              `${personaName} 已按 ${steps.length} 步完成（${(totalMs / 1000).toFixed(1)}s）。`,
+              ...steps.map((s) => `${s.status === 'done' ? '✓' : '✕'} ${s.title}${s.summary ? `：${s.summary}` : ''}`),
+              verified === 'skipped' ? '未检测到验证命令，跳过自动验证。' : verified === 'pass' ? '验证通过。' : '验证未通过，详见上方输出。',
+            ].join('\n'),
+          );
+        }
+        finalStatus = 'done';
+      };
+
+      const planCommand = parsePlanCommand(req.text);
+      const agentCommand = parseAgentCommand(req.text);
+      const autoAgent =
+        !planCommand && !agentCommand && shouldAutoUpgrade(req.text, { attachmentCount: req.attachments.length });
+      const parsed = planCommand || agentCommand || autoAgent ? null : this.deps.hermes.parse(req.text);
+      const needsShot = parsed && ['timeline.addTransition', 'timeline.moveClip', 'timeline.setClipDuration'].includes(parsed.action);
+      if (planCommand) {
+        await runPlanFlow(planCommand);
+      } else if (agentCommand) {
+        await runAgentFlow(agentCommand);
+      } else if (autoAgent) {
+        emit({ type: 'notice', at: new Date().toISOString(), level: 'info', text: '识别为多步任务，已切换到编排模式' });
+        await runAgentFlow({ task: req.text });
+      } else if (parsed && (!needsShot || parsed.args.shot !== undefined)) {
+        if (controller.signal.aborted) throw new Error('任务已取消');
+        const callId = newId();
+        const callStarted = Date.now();
+        toolCount = 1;
+        emit({ type: 'tool.started', at: new Date().toISOString(), callId, name: parsed.action, args: parsed.args });
+        const result = await this.deps.hermes.dispatch(req.text, projectId, this.deps.actionHost(() => {}));
+        toolMs = Date.now() - callStarted;
+        const resultText = result.result?.summary || result.error || (result.ok ? '动作已执行' : '动作执行失败');
+        emit({
+          type: 'tool.finished', at: new Date().toISOString(), callId, ok: result.ok,
+          output: resultText, durationMs: toolMs,
+        });
+        delta(resultText);
+        finalStatus = result.ok ? 'done' : 'error';
+      } else {
+        const cfg = this.agentConfig(workspace, req.model, req.thinking);
+
+        const pack = this.deps.pack();
+        const selectedPlugins = req.attachments.map((item) => item.pluginId).filter((id): id is string => Boolean(id));
+        const extra = [
+          ...this.deps.mcpTools(),
+          ...integrationAgentTools(selectedPlugins, this.deps.pluginStatuses(), this.deps.runIntegration),
+        ];
+        const tools = toolsFor(pack, { app: true, extra, skills: this.deps.skills() });
+        const io = {
+          isTTY: false,
+          print: (text: string) => {
+            if (text.startsWith('[!]') || text.startsWith('[警告]')) {
+              emit({ type: 'notice', at: new Date().toISOString(), level: 'warning', text });
+            }
+          },
+          ask: (question: string) => this.deps.ask(question, base),
+          close: () => {},
+        };
+        const ctx: ToolContext = {
+          root: workspace,
+          approval: new Approval(req.permission === 'manual' ? 'ask' : 'auto', (question) => this.deps.ask(question, base)),
+          readOnly: false,
+          maxOutput: cfg.maxOutput,
+          pack,
+          commandGate: this.deps.commandPolicy,
+          signal: controller.signal,
+          app: async (action: string, params: Record<string, unknown>) => {
+            const result = await this.deps.bus.run(action, params, this.deps.actionHost(() => {}));
+            return JSON.stringify(result, null, 2);
+          },
+        };
+        const history = this.prepareHistory(req.sessionId, assistant.runId);
+        const task = `${req.text}\n\n[本轮引用]\n真实引用清单位于 ${contextFile}。\n${JSON.stringify(req.attachments, null, 2)}`;
+        const result = await runAgent({
+          cfg,
+          io,
+          ctx,
+          tools,
+          role: pack ? `${personaName} · ${pack.displayName} 创作助理` : `${personaName} 创作助理`,
+          task,
+          history,
+          repoMap: buildRepoMap(workspace),
+          verify: null,
+          skills: this.deps.skills().enabledText(),
+          signal: controller.signal,
+          onEvent: (event) => {
+            if (event.type === 'delta') {
+              delta(event.text);
+            } else if (event.type === 'tool.started') {
+              toolCount += 1;
+              emit({ ...event, at: event.at || new Date().toISOString() });
+            } else if (event.type === 'tool.finished') {
+              toolMs += event.durationMs;
+              emit({ ...event, at: event.at || new Date().toISOString() });
+            } else if (event.type === 'notice') {
+              emit({ ...event, at: event.at || new Date().toISOString() });
+            }
+          },
+          onTurn: (record) => {
+            turnCount = record.turn;
+            this.deps.onTrace?.({ ...record, role: 'assistant', task: req.text });
+          },
+        });
+        if (!content && result.text) delta(result.text);
+        finalStatus = result.cancelled || controller.signal.aborted ? 'cancelled' : result.ok ? 'done' : 'error';
+      }
+      if (controller.signal.aborted) finalStatus = 'cancelled';
+    } catch (error) {
+      finalStatus = controller.signal.aborted ? 'cancelled' : 'error';
+      const text = controller.signal.aborted ? '任务已取消。' : (error as Error).message;
+      emit({ type: 'notice', at: new Date().toISOString(), level: finalStatus === 'cancelled' ? 'info' : 'error', text });
+      if (!content) delta(text);
+    } finally {
+      if (persistTimer) clearTimeout(persistTimer);
+      persist();
+      this.recordMetrics(req.sessionId, String(base.runId), {
+        ttfbMs: firstTokenMs,
+        totalMs: Date.now() - startedAt,
+        toolMs,
+        turns: turnCount,
+        toolCount,
+        contextPercent: this.contextPercent(req.sessionId),
+        status: finalStatus,
+      });
+      this.recordBudget(events);
+      const settings = this.deps.store.getSettings();
+      this.deps.onRun({ ...base, type: 'run.finished', status: finalStatus, content });
+      this.deps.onChanged({ sessionId: req.sessionId });
+      this.deps.onNotice?.(settings, finalStatus === 'done' ? 'AI 助手已完成任务' : finalStatus === 'cancelled' ? '任务已取消' : 'AI 助手执行失败');
+    }
+  }
+
+  private agentConfig(workspace: string, model: string, thinking: AssistantThinking): Config {
+    const cfg = this.deps.config(workspace);
+    if (model !== 'auto' && model.trim()) cfg.model = model;
+    const preset = THINKING_PRESETS[thinking];
+    cfg.maxTurns = preset.maxTurns;
+    if (preset.reasoningEffort) cfg.reasoningEffort = preset.reasoningEffort;
+    cfg.verifyCommand = null;
+    return cfg;
+  }
+
+  /** 计划批准闸门：等待用户回答；运行被取消时返回 null。 */
+  private async awaitPlanAnswer(
+    question: string,
+    controller: AbortController,
+    base: Record<string, unknown>,
+    planPath: string,
+  ): Promise<string | null> {
+    if (controller.signal.aborted) return null;
+    const aborted = new Promise<null>((resolve) => {
+      controller.signal.addEventListener('abort', () => resolve(null), { once: true });
+    });
+    const answer = await Promise.race([
+      this.deps.ask(question, { ...base, kind: 'plan-approval', planPath }),
+      aborted,
+    ]);
+    return answer === null ? null : String(answer ?? '');
+  }
+
+  private classifyPlanAnswer(answer: string): 'approve' | 'deny' | 'revise' {
+    const text = answer.trim().toLowerCase();
+    if (!text) return 'deny';
+    if (/^(y|yes|ok|okay|approve|confirm|批准|同意|执行|继续|可以)$/.test(text)) return 'approve';
+    if (/^(n|no|cancel|reject|deny|拒绝|取消|不执行|不要)$/.test(text)) return 'deny';
+    return 'revise';
+  }
+
+  private prepareHistory(sessionId: string, runId?: string) {
+    const session = this.deps.store.get(sessionId);
+    if (!session) return [];
+    const settings = this.deps.store.getSettings();
+    const eligible = session.messages.filter((message) => message.runId !== runId && message.status === 'done' && message.role !== 'system');
+    const fullText = eligible.map((message) => message.content).join('\n');
+    let summary = session.summary;
+    if (estimateTokens(fullText) > settings.contextBudget * settings.compactThreshold) {
+      const older = eligible.slice(0, Math.max(0, eligible.length - settings.recentMessages));
+      summary = [summary, ...older.map((message) => `${message.role === 'user' ? '用户' : '助手'}：${message.content.slice(0, 300)}`)]
+        .filter(Boolean).join('\n').slice(-4000);
+      this.deps.store.setSummary(sessionId, summary);
+    }
+    const recent = eligible.slice(-settings.recentMessages).map((message) => ({
+      role: message.role as 'user' | 'assistant',
+      content: message.content,
+    }));
+    return summary ? [{ role: 'system' as const, content: `历史对话摘要：\n${summary}` }, ...recent] : recent;
+  }
+
+  contextPercent(sessionId: string): number {
+    const session = this.deps.store.get(sessionId);
+    if (!session) return 0;
+    const settings = this.deps.store.getSettings();
+    const used = estimateTokens(session.messages.map((message) => message.content).join('\n')) + estimateTokens(session.summary);
+    return Math.min(100, Math.round((used / Math.max(1, settings.contextBudget)) * 100));
+  }
+
+  private recordMetrics(sessionId: string, runId: string, metrics: Record<string, unknown>): void {
+    const file = path.join(this.deps.store.root, 'assistant', 'metrics.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), sessionId, runId, ...metrics })}\n`, 'utf8');
+  }
+
+  private recordBudget(events: AssistantRunEvent[]): void {
+    const actions = events.filter((event) => {
+      if (event.type !== 'tool.finished' || !event.ok) return false;
+      const started = events.find((item) => item.type === 'tool.started' && item.callId === event.callId);
+      return started?.type === 'tool.started' && /board\.|export\.video|script\.write|audio/i.test(started.name);
+    }).length;
+    if (!actions) return;
+    const file = path.join(this.deps.store.root, 'assistant', 'budget.json');
+    let used = 0;
+    try { used = Number(JSON.parse(fs.readFileSync(file, 'utf8')).used) || 0; } catch { /* 首次记录 */ }
+    const settings = this.deps.store.getSettings();
+    used += actions;
+    fs.writeFileSync(file, JSON.stringify({ used, unit: '本地生成预算单位（非计费）' }, null, 2), 'utf8');
+    if (settings.budgetReminder && used >= settings.budgetThreshold) {
+      this.deps.onNotice?.(settings, `本地生成预算单位已达到 ${used}`);
+    }
+  }
+}

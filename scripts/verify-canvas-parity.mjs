@@ -1482,8 +1482,10 @@ async function main() {
       scene: document.getElementById('drScene').textContent.trim(),
       nodes: document.querySelectorAll('.cv-node').length,
     }))()`);
-    check('按机位出图在未配图片接口时如实提示且节点数不变',
-      /配置图片接口/.test(shotBlocked.status) && shotBlocked.nodes === nodesBeforeShot
+    // 机位出图已改为本地 3D 多机位离屏渲染（f9b1bc4）：未配图片接口也应该出图，
+    // 断言「状态说明用了 3D 场景」且「按机位数生成同样数量的图片节点」
+    check('按机位出图在未配图片接口时走本地 3D 离屏渲染',
+      /3D 场景/.test(shotBlocked.status) && shotBlocked.nodes === nodesBeforeShot + 3
       && /场景参考图/.test(shotBlocked.scene),
       JSON.stringify({ ...shotBlocked, before: nodesBeforeShot }));
 

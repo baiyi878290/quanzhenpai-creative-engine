@@ -5421,3 +5421,112 @@ async function renderLearnCandidates() {
   }
 }
 
+/* ── Ctrl+K 命令面板：页面与常用动作统一入口，界面因此可以精简 ── */
+(() => {
+  const ACTIONS = [
+    { label: '新建画布', hint: '操作', run: () => $('cvNewCanvasBtn')?.click() },
+    { label: '全部画布', hint: '操作', run: () => $('cvAllCanvasBtn')?.click() },
+    { label: '3D-BOX 三维预览', hint: '操作', run: () => $('cv3DBox')?.click() },
+    { label: '全部功能面板', hint: '操作', run: () => $('cvAllFunc')?.click() },
+    { label: '画布搜索', hint: '操作', run: () => $('cvTbSearch')?.click() },
+    { label: '节点列表', hint: '操作', run: () => $('cvNodesBtn')?.click() },
+    { label: '版本管理', hint: '操作', run: () => $('cvVersion')?.click() },
+    { label: '生成历史', hint: '操作', run: () => $('cvTbHistory')?.click() },
+    { label: '素材广场', hint: '操作', run: () => $('cvAssetSquare')?.click() },
+    { label: '发布与分享', hint: '操作', run: () => $('cvPublish')?.click() },
+    { label: '资产与缓存', hint: '操作', run: () => go('assets') },
+    { label: '打开数据目录', hint: '操作', run: () => $('btnOpenData')?.click() },
+    { label: '快捷键说明', hint: '操作', run: () => $('cvShortcutBtn')?.click() },
+  ];
+
+  let panel = null;
+  let input = null;
+  let listEl = null;
+  let items = [];
+  let cursor = 0;
+
+  const pageItems = () => [...document.querySelectorAll('#nav .nav-item[data-page]')].map((btn) => {
+    const page = btn.dataset.page;
+    return {
+      label: String(btn.textContent || '').replace(/\s+/g, '').trim(),
+      hint: '页面',
+      run: () => (page === 'settings' ? openSettings() : go(page)),
+    };
+  });
+
+  function render() {
+    const q = input.value.trim().toLowerCase();
+    items = [...pageItems(), ...ACTIONS].filter((it) => !q || it.label.toLowerCase().includes(q));
+    cursor = 0;
+    listEl.innerHTML = '';
+    if (!items.length) {
+      listEl.innerHTML = '<div class="cvp-empty">没有匹配项</div>';
+      return;
+    }
+    items.forEach((it, index) => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = `cvp-row${index === 0 ? ' on' : ''}`;
+      const name = document.createElement('span');
+      name.textContent = it.label;
+      const hint = document.createElement('em');
+      hint.textContent = it.hint;
+      row.append(name, hint);
+      row.onclick = () => { close(); it.run(); };
+      listEl.appendChild(row);
+    });
+  }
+
+  function move(step) {
+    if (!items.length) return;
+    cursor = (cursor + step + items.length) % items.length;
+    [...listEl.children].forEach((el, i) => el.classList.toggle('on', i === cursor));
+  }
+
+  function run() {
+    const item = items[cursor];
+    close();
+    if (item) item.run();
+  }
+
+  function build() {
+    if (panel) return;
+    panel = document.createElement('div');
+    panel.id = 'cvPalette';
+    panel.innerHTML = '<div class="cvp-box"><input id="cvpInput" placeholder="搜索页面或操作：Enter 执行 · ↑↓ 选择 · Esc 关闭" autocomplete="off" /><div class="cvp-list" id="cvpList"></div></div>';
+    document.body.appendChild(panel);
+    input = panel.querySelector('#cvpInput');
+    listEl = panel.querySelector('#cvpList');
+    input.addEventListener('input', render);
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') { close(); return; }
+      if (event.key === 'ArrowDown') { event.preventDefault(); move(1); return; }
+      if (event.key === 'ArrowUp') { event.preventDefault(); move(-1); return; }
+      if (event.key === 'Enter') { event.preventDefault(); run(); }
+    });
+    panel.addEventListener('mousedown', (event) => { if (event.target === panel) close(); });
+  }
+
+  function open() {
+    build();
+    panel.classList.add('show');
+    input.value = '';
+    render();
+    input.focus();
+  }
+
+  function close() {
+    if (panel) panel.classList.remove('show');
+  }
+
+  document.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      open();
+      return;
+    }
+    // 面板打开时 Esc 一律关闭，不依赖焦点是否落在输入框
+    if (event.key === 'Escape' && panel && panel.classList.contains('show')) close();
+  });
+})();
+

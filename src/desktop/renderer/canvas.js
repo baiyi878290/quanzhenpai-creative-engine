@@ -6452,6 +6452,7 @@
   }
 
   function startConnect(event, node) {
+    if (event.button !== 0) return;
     event.stopPropagation();
     event.preventDefault();
     const temp = $('cvTemp');
@@ -6513,6 +6514,12 @@
   /* ── 拖动 / 多选 / 吸附 ── */
   function onNodeMouseDown(event, node) {
     event.stopPropagation();
+    // 右键只做选中（菜单由 contextmenu 负责），不进入拖拽；其余非左键一律忽略
+    if (event.button === 2) {
+      if (!cv.sel.has(node.id)) selectOnly(node.id);
+      return;
+    }
+    if (event.button !== 0) return;
     if (event.shiftKey) {
       if (cv.sel.has(node.id)) cv.sel.delete(node.id);
       else cv.sel.add(node.id);
@@ -6621,13 +6628,13 @@
   }
 
   function startDrag(event, node, el) {
+    if (event.button !== 0) return;
     event.preventDefault();
     if (!cv.sel.has(node.id)) selectOnly(node.id);
     if (node.locked) {
       toast('节点已锁定，右键可解锁');
       return;
-    }
-    const startX = event.clientX;
+    }    const startX = event.clientX;
     const startY = event.clientY;
     const picked = cv.nodes.filter((n) => cv.sel.has(n.id) && !n.locked);
     const origin = new Map(picked.map((n) => [n.id, { x: n.x, y: n.y }]));
@@ -6665,6 +6672,7 @@
   }
 
   function startResize(event, node, el) {
+    if (event.button !== 0) return;
     event.stopPropagation();
     event.preventDefault();
     if (node.locked) return toast('节点已锁定，右键可解锁');
@@ -6703,12 +6711,20 @@
     view.addEventListener('mousedown', (e) => {
       if (e.target.closest('.cv-node') || e.target.closest('#cvImgEditorCard,#cvTextEditorCard,#cvVideoEditorCard') || e.target.closest('.cv-bar') || e.target.closest('.cv-gen') || e.target.closest('.cv-menu') || e.target.closest('.cv-mini')) return;
 
-      if (e.shiftKey) {
+      // 右键空白：只呼出画布菜单，不参与平移 / 框选
+      if (e.button === 2) {
+        e.preventDefault();
+        openCanvasMenu(e.clientX, e.clientY);
+        return;
+      }
+      if (e.button !== 0 && e.button !== 1) return;
+      // 框选只认 Shift+左键
+      if (e.shiftKey && e.button === 0) {
         startMarquee(e);
         return;
       }
-      const editorCard = document.querySelector('#cvImgEditorCard.show,#cvTextEditorCard.show,#cvVideoEditorCard.show');
-      if (e.button === 0 && editorCard) {
+      // 左键/中键点空白：先取消选择，再进入平移（中键平移是画布通用习惯）
+      if (cv.sel.size) {
         cv.sel.clear();
         applySelection();
       }
@@ -6847,6 +6863,7 @@
   let menuTarget = null;
   function openMenu(x, y) {
     const menu = $('cvMenu');
+    closeCanvasMenu();
     menuTarget = [...cv.sel][0] || null;
     const target = cv.nodes.find((n) => n.id === menuTarget);
     const lockBtn = menu.querySelector('button[data-act="lock"]');
@@ -6864,6 +6881,68 @@
 
   function closeMenu() {
     $('cvMenu').classList.remove('show');
+  }
+
+  /* ── 画布空白右键菜单：新建 / 粘贴 / 全选 / 整理 / 适应 / 设置 / 快捷键 ── */
+  let canvasMenuPoint = { x: 0, y: 0 };
+
+  function openCanvasMenu(x, y) {
+    const menu = $('cvCanvasMenu');
+    if (!menu) return;
+    closeMenu();
+    canvasMenuPoint = { x, y };
+    menu.style.left = x + 'px';
+    menu.style.top = y + 'px';
+    menu.classList.add('show');
+  }
+
+  function closeCanvasMenu() {
+    const menu = $('cvCanvasMenu');
+    if (menu) menu.classList.remove('show');
+  }
+
+  function bindCanvasMenu() {
+    const menu = $('cvCanvasMenu');
+    if (!menu) return;
+    // 菜单内的按下不再冒泡到 document，否则会被「点外部关闭」立刻关掉
+    menu.addEventListener('mousedown', (e) => e.stopPropagation());
+    menu.addEventListener('click', (e) => {
+      const act = e.target.dataset ? e.target.dataset.canvasAct : null;
+      if (!act) return;
+      closeCanvasMenu();
+      if (act === 'newnode') {
+        const box = wd().getBoundingClientRect();
+        const created = addNode({
+          id: uuid(),
+          type: 'image',
+          title: '新镜头',
+          ratio: '16:9',
+          x: Math.round((canvasMenuPoint.x - box.left - cv.view.x) / cv.view.k - 140),
+          y: Math.round((canvasMenuPoint.y - box.top - cv.view.y) / cv.view.k - 96),
+          w: 280,
+        });
+        if (created) selectOnly(created.id);
+      } else if (act === 'paste') {
+        pasteClipboard();
+      } else if (act === 'all') {
+        if (!cv.nodes.length) return toast('画布上还没有节点');
+        cv.sel = new Set(cv.nodes.map((n) => n.id));
+        applySelection();
+      } else if (act === 'arrange') {
+        arrange('grid');
+      } else if (act === 'fit') {
+        fit();
+      } else if (act === 'settings') {
+        openCanvasSettingsPanel();
+      } else if (act === 'shortcuts') {
+        openShortcutsPanel();
+      }
+    });
+    document.addEventListener('mousedown', (e) => {
+      // 右键按下本身就是「在哪里打开菜单」，不参与关闭；左键/中键点外部才关
+      if (e.button === 2) return;
+      if (!e.target.closest('#cvCanvasMenu')) closeCanvasMenu();
+    });
   }
 
   function bindMenu() {
@@ -15633,6 +15712,7 @@
     pageObserver.observe($('page-canvas'), { attributes: true, attributeFilter: ['class'] });
     bindViewport();
     bindMenu();
+    bindCanvasMenu();
     document.addEventListener('mousedown', (e) => {
       if (!e.target.closest('.cv-img-pop') && !e.target.closest('.cv-img-pop-btn')) closeImageNodePopovers();
     });
@@ -16445,6 +16525,8 @@
     });
 
     $('cvMini').addEventListener('mousedown', (e) => {
+      // 小地图只响应左键/中键，右键留给画布菜单
+      if (e.button !== 0 && e.button !== 1) return;
       e.stopPropagation();
       const t = cv.miniT;
       if (!t) return;

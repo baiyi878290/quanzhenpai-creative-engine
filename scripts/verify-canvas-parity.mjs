@@ -2090,6 +2090,91 @@ async function main() {
       JSON.stringify({ status: redrawStatus.slice(0, 70), files: redrawFiles }));
     await cdp.evaluate(`document.getElementById('cvImageClose').click(); true`);
 
+    /* ── 鼠标交互：左右键隔离 / 空白右键菜单 / 空白取消选择 ── */
+    await cdp.evaluate(`(() => {
+      const nav = document.querySelector('.nav-item[data-page="canvas"]');
+      if (nav) nav.click();
+      return Boolean(nav);
+    })()`);
+    await sleep(900);
+    const mouseGeo = await cdp.evaluate(`(() => {
+      const view = document.getElementById('cvViewport');
+      const r = view.getBoundingClientRect();
+      return {
+        size: [Math.round(r.width), Math.round(r.height)],
+        blank: [Math.round(r.left + r.width - 140), Math.round(r.top + 140)],
+      };
+    })()`);
+    const rightDrag = await cdp.evaluate(`(async () => {
+      const el = document.querySelector('.cv-node');
+      const r = el.getBoundingClientRect();
+      const before = { left: parseFloat(el.style.left), top: parseFloat(el.style.top) };
+      const x = Math.round(r.left + r.width / 2);
+      const y = Math.round(r.top + r.height / 2);
+      el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window, button: 2, buttons: 2, clientX: x, clientY: y }));
+      document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, button: 2, buttons: 2, clientX: x + 80, clientY: y + 40 }));
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 2, buttons: 0, clientX: x + 80, clientY: y + 40 }));
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      return { before, after: { left: parseFloat(el.style.left), top: parseFloat(el.style.top) } };
+    })()`);
+    check('右键按住拖动节点不再移动节点（按钮隔离）',
+      rightDrag.after.left === rightDrag.before.left && rightDrag.after.top === rightDrag.before.top,
+      JSON.stringify(rightDrag));
+
+    const canvasMenuState = await cdp.evaluate(`(async () => {
+      const view = document.getElementById('cvViewport');
+      const menu = document.getElementById('cvCanvasMenu');
+      const transform0 = document.getElementById('cvWorld').style.transform;
+      view.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window, button: 2, buttons: 2, clientX: ${mouseGeo.blank[0]}, clientY: ${mouseGeo.blank[1]} }));
+      const open = menu.classList.contains('show');
+      const labels = [...menu.querySelectorAll('button')].map((b) => b.textContent.trim());
+      document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, button: 2, buttons: 2, clientX: ${mouseGeo.blank[0] + 120}, clientY: ${mouseGeo.blank[1] + 60} }));
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 2, buttons: 0, clientX: ${mouseGeo.blank[0] + 120}, clientY: ${mouseGeo.blank[1] + 60} }));
+      await new Promise((resolve) => setTimeout(resolve, 90));
+      return { open, labels, transform0, transform1: document.getElementById('cvWorld').style.transform };
+    })()`);
+    check('右键空白呼出画布菜单且不再平移画布',
+      mouseGeo.size[0] > 0 && canvasMenuState.open && canvasMenuState.labels.includes('整理画布')
+      && canvasMenuState.labels.includes('在此新建图片节点')
+      && canvasMenuState.transform0 === canvasMenuState.transform1,
+      JSON.stringify({
+        open: canvasMenuState.open, count: canvasMenuState.labels.length,
+        moved: canvasMenuState.transform0 !== canvasMenuState.transform1,
+      }));
+    await cdp.evaluate(`document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); true`);
+    await sleep(250);
+    const canvasMenuClosed = await cdp.evaluate(`document.getElementById('cvCanvasMenu').classList.contains('show')`);
+    check('画布菜单点外部自动关闭', canvasMenuClosed === false, `open=${canvasMenuClosed}`);
+
+    const shiftRight = await cdp.evaluate(`(async () => {
+      const view = document.getElementById('cvViewport');
+      view.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window, button: 2, buttons: 2, shiftKey: true, clientX: ${mouseGeo.blank[0]}, clientY: ${mouseGeo.blank[1]} }));
+      const marquee = document.querySelectorAll('.cv-marquee').length;
+      const menu = document.getElementById('cvCanvasMenu').classList.contains('show');
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 2, buttons: 0, shiftKey: true, clientX: ${mouseGeo.blank[0]}, clientY: ${mouseGeo.blank[1]} }));
+      return { marquee, menu };
+    })()`);
+    check('Shift+右键空白不再触发框选（只弹画布菜单）',
+      shiftRight.marquee === 0 && shiftRight.menu === true, JSON.stringify(shiftRight));
+    await cdp.evaluate(`document.getElementById('cvCanvasMenu').classList.remove('show'); true`);
+
+    const deselectState = await cdp.evaluate(`(async () => {
+      const el = document.querySelector('.cv-node');
+      const r = el.getBoundingClientRect();
+      el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window, button: 0, buttons: 1, clientX: Math.round(r.left + 20), clientY: Math.round(r.top + 20) }));
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, buttons: 0, clientX: Math.round(r.left + 20), clientY: Math.round(r.top + 20) }));
+      // 模拟「没有编辑器卡片」的状态，验证空白单击本身就会取消选择
+      document.querySelectorAll('#cvImgEditorCard.show,#cvTextEditorCard.show,#cvVideoEditorCard.show').forEach((card) => card.classList.remove('show'));
+      const before = document.querySelectorAll('.cv-node.sel').length;
+      const view = document.getElementById('cvViewport');
+      view.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window, button: 0, buttons: 1, clientX: ${mouseGeo.blank[0]}, clientY: ${mouseGeo.blank[1]} }));
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, buttons: 0, clientX: ${mouseGeo.blank[0]}, clientY: ${mouseGeo.blank[1]} }));
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      return { before, after: document.querySelectorAll('.cv-node.sel').length };
+    })()`);
+    check('无编辑器卡片时左键单击空白也会取消选择',
+      deselectState.before === 1 && deselectState.after === 0, JSON.stringify(deselectState));
+
     check('无渲染脚本异常', cdp.errors.length === 0, cdp.errors.slice(0, 2).join(' / '));
   } finally {
     if (cdp) {

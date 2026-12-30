@@ -12,6 +12,15 @@ import DOMPurify from 'dompurify';
   const host = window.mcodexAssistantHost || {};
   const query = new URLSearchParams(window.location.search);
   const detached = query.get('assistant') === 'detached';
+  // 浮窗品牌名跟随「设置 → 桌面精灵」的名字，读不到时用默认 全崽
+  let personaName = '全崽';
+
+  function syncBrand() {
+    const name = $('assistantBrandName');
+    if (name) name.textContent = personaName;
+    const brand = $('assistantBrand');
+    if (brand) brand.setAttribute('aria-label', personaName);
+  }
   const DEFAULT_SETTINGS = {
     version: 1,
     activeSessionId: '',
@@ -601,6 +610,22 @@ import DOMPurify from 'dompurify';
     requestAnimationFrame(updateBackBottom);
   }
 
+  /** 浮窗欢迎语：对齐参考 UI 的三段气泡，名字跟随桌面精灵配置 */
+  function welcomeBubbles() {
+    const wrap = element('div', 'assistant-welcome');
+    const now = new Date();
+    const week = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'][now.getDay()];
+    const clock = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    wrap.append(element('div', 'assistant-welcome-time', `${week} ${clock}`));
+    const lines = [
+      `嗨，我是${personaName}，你的 24 小时创作搭子！`,
+      '想做什么直接告诉我：写剧本、剪片子、改代码、查资料，我都接得住。你专心做你的，有进展或需要你拿主意时我再回来找你。',
+      `任何时候双击桌面上的${personaName}都能把我叫出来；名字和问候语可以在 设置 → 桌面精灵 里随时改。`,
+    ];
+    for (const line of lines) wrap.append(element('div', 'assistant-welcome-bubble', line));
+    return wrap;
+  }
+
   function renderMessages(forceBottom = false) {
     const box = $('assistantMessages');
     const stick = forceBottom || nearBottom();
@@ -610,12 +635,16 @@ import DOMPurify from 'dompurify';
       error.append(element('strong', '', '助手暂时不可用'), document.createTextNode(state.apiError));
       box.appendChild(error);
     } else if (!state.active || !state.active.messages.length) {
-      const empty = element('div', 'assistant-empty');
-      empty.append(
-        element('strong', '', state.active ? state.active.title : '开始一个新会话'),
-        document.createTextNode('询问问题、描述创作任务，或输入 @ 引用当前项目节点与素材。工具运行后，可通过“查看执行过程”展开“已执行命令”核对参数、输出与耗时。'),
-      );
-      box.appendChild(empty);
+      if (detached) {
+        box.appendChild(welcomeBubbles());
+      } else {
+        const empty = element('div', 'assistant-empty');
+        empty.append(
+          element('strong', '', state.active ? state.active.title : '开始一个新会话'),
+          document.createTextNode('询问问题、描述创作任务，或输入 @ 引用当前项目节点与素材。工具运行后，可通过“查看执行过程”展开“已执行命令”核对参数、输出与耗时。'),
+        );
+        box.appendChild(empty);
+      }
     } else {
       state.active.messages.forEach((message) => box.appendChild(buildMessage(message)));
     }
@@ -2005,7 +2034,18 @@ import DOMPurify from 'dompurify';
 
   async function init() {
     bind();
-    if (detached) toggle(true);
+    if (detached) {
+      toggle(true);
+      syncBrand();
+      if (window.studio && window.studio.pet && typeof window.studio.pet.config === 'function') {
+        window.studio.pet.config().then((config) => {
+          const name = config && typeof config.name === 'string' ? config.name.trim() : '';
+          if (name) personaName = name;
+          syncBrand();
+          if (!state.active || !state.active.messages.length) renderMessages();
+        }).catch(() => { /* 读不到精灵配置时沿用默认名 */ });
+      }
+    }
     try {
       const localWidth = localStorage.getItem('assistantPanelWidth');
       if (localWidth) applyPanelWidth(Number(localWidth), false);

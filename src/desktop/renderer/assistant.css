@@ -1442,6 +1442,224 @@ body.assistant-detached #assistantFloat {
   display: none;
 }
 
+/* ── 独立浮窗：对齐「全崽」小助手 UI（固定深色，不跟随皮肤）── */
+body.assistant-detached {
+  background: #0e0e10;
+}
+
+body.assistant-detached .agent-panel.assistant-panel {
+  background: #0e0e10;
+}
+
+body.assistant-detached .assistant-header {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) 30px;
+  align-items: center;
+  gap: 6px;
+  min-height: 56px;
+  padding: 10px 12px;
+  border-bottom: 1px solid #1c1c1f;
+  background: #0e0e10;
+}
+
+body.assistant-detached .assistant-heading,
+body.assistant-detached #assistantHistory,
+body.assistant-detached #assistantBrowser,
+body.assistant-detached #assistantSettings,
+body.assistant-detached .assistant-session-bar {
+  display: none;
+}
+
+body.assistant-detached .assistant-header-actions {
+  display: contents;
+}
+
+body.assistant-detached #assistantNew {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: start;
+}
+
+body.assistant-detached #assistantClose {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+}
+
+.assistant-brand {
+  display: none;
+}
+
+body.assistant-detached .assistant-brand {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.assistant-brand-avatar {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 50%;
+  background: #1a1a1d;
+  object-fit: contain;
+}
+
+.assistant-brand-name {
+  overflow: hidden;
+  color: #f2f2f4;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.assistant-detached .assistant-messages {
+  padding: 14px 14px 6px;
+}
+
+body.assistant-detached .assistant-message {
+  gap: 0;
+  margin-bottom: 12px;
+}
+
+body.assistant-detached .assistant-message-meta {
+  display: none;
+}
+
+body.assistant-detached .assistant-bubble {
+  width: fit-content;
+  max-width: 90%;
+  padding: 10px 14px;
+  border: 1px solid #202024;
+  border-radius: 16px;
+  background: #19191c;
+  color: #ececee;
+  font-size: 13.5px;
+  line-height: 1.62;
+}
+
+body.assistant-detached .assistant-message.user .assistant-bubble {
+  border-color: #26262b;
+  background: #232328;
+}
+
+body.assistant-detached .assistant-message.system .assistant-bubble {
+  color: #8a8a90;
+}
+
+body.assistant-detached .assistant-message.error .assistant-bubble {
+  border-color: #5a2a2a;
+  background: #2a1616;
+}
+
+/* 浮窗欢迎语：与参考 UI 一致的三段气泡 */
+.assistant-welcome {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 22px 2px 8px;
+}
+
+.assistant-welcome-time {
+  margin-bottom: 4px;
+  color: #77777d;
+  font-size: 12px;
+  text-align: center;
+}
+
+.assistant-welcome-bubble {
+  width: fit-content;
+  max-width: 90%;
+  padding: 10px 14px;
+  border: 1px solid #202024;
+  border-radius: 16px;
+  background: #19191c;
+  color: #ececee;
+  font-size: 13.5px;
+  line-height: 1.62;
+}
+
+/* 输入区：参考图的圆角药丸（单行：＋ / 输入 / 发送） */
+body.assistant-detached .assistant-composer {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) 62px;
+  grid-template-areas:
+    'chips chips chips'
+    'attach input send';
+  align-items: center;
+  gap: 4px 8px;
+  margin: 6px 12px 12px;
+  padding: 8px 10px;
+  border: 1px solid #26262a;
+  border-radius: 22px;
+  background: #141416;
+}
+
+body.assistant-detached .assistant-chips {
+  grid-area: chips;
+}
+
+body.assistant-detached .assistant-controls,
+body.assistant-detached .assistant-control-row {
+  display: contents;
+}
+
+body.assistant-detached #assistantAttach {
+  grid-area: attach;
+}
+
+body.assistant-detached #assistantInput {
+  grid-area: input;
+  height: 40px;
+  min-height: 40px;
+  max-height: 110px;
+  padding: 8px 2px;
+  border: 0;
+  background: transparent;
+  color: #f1f1f3;
+  font-size: 13.5px;
+}
+
+body.assistant-detached #assistantInput:focus {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+body.assistant-detached #assistantInput::placeholder {
+  color: #6c6c72;
+}
+
+body.assistant-detached .assistant-input-hint,
+body.assistant-detached .assistant-select-wrap {
+  display: none;
+}
+
+body.assistant-detached .assistant-controls {
+  margin-top: 0;
+}
+
+body.assistant-detached .assistant-tool-btn {
+  border-color: #2a2a2f;
+  border-radius: 10px;
+  background: #19191c;
+  color: #cfcfd4;
+}
+
+body.assistant-detached .assistant-send {
+  grid-area: send;
+}
+
+body.assistant-detached .assistant-send {
+  min-width: 62px;
+  height: 30px;
+  border-radius: 15px;
+}
+
 @media (max-width: 1360px) {
   body.agent-open {
     grid-template-columns: 184px minmax(0, 1fr) var(--assistant-width);

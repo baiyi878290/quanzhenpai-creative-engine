@@ -323,9 +323,9 @@
     "id": "v-edit-replace",
     "group": "全部功能·视频编辑",
     "name": "元素替换",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:128（CV_CLOUD_OPS.replace：requirePrompt，走图生图）、7653（runCloudImageOp）；src/desktop/renderer/studio.html:2865（#cvCloudPanel 提示词内联输入）；src/desktop/main.ts:2793（editImageFile → images/edits）",
-    "note": "图片侧按「把 A 换成 B」提示词走图生图实现，替换精度由后端模型决定；视频元素替换仍为零"
+    "status": "一致",
+    "evidence": "视频侧新增：scripts/media/video_region.py（--action replace：替换图按区域缩放 + 羽化 alpha 逐帧合成，ffmpeg 回写原音轨）；src/desktop/main.ts:3563（video:ops 的 elementReplace 分支，校验区域 ≥8px 与替换图存在，调 spawnPython → video_region.py）；src/desktop/renderer/canvas.js:9350（runVideoElementReplace：复用去字幕框选坐标 + 画布图片选择器）；src/desktop/renderer/studio.html:4026（#vdRunElementReplace）；scripts/verify-video-region.mjs（真跑断言：产物存在、时长未截断、音轨保留、接线完整）。图片侧沿用：canvas.js:128（CV_CLOUD_OPS.replace）、runCloudImageOp",
+    "note": "图片侧仍按「把 A 换成 B」提示词走图生图；视频侧已补本地实现：框选区域后选一张画布图片，逐帧贴入并按羽化 alpha 合成，输出 H.264 + 原音轨，全程本机 OpenCV + FFmpeg。边界：适合固定机位、区域大小稳定的替换（换招牌/换海报/换道具）；被替换物有大幅透视变化或随镜头移动时需要逐段处理"
   },
   {
     "id": "v-edit-mocap",
@@ -363,9 +363,9 @@
     "id": "v-edit-objremove",
     "group": "全部功能·视频编辑",
     "name": "主体消除",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:128（CV_CLOUD_OPS.remove：掩膜 + inpaint 提示词）、7653（runCloudImageOp）、8491/8576（掩膜黑白 PNG 落盘）；src/desktop/renderer/studio.html:2865（#cvCloudPanel 掩膜行）；src/desktop/main.ts:2793（editImageFile 带 mask 到 images/edits）",
-    "note": "图片侧：涂抹掩膜（或勾选交给后端）后走 inpaint 移除主体并补背景，效果依后端能力；视频主体消除仍为零"
+    "status": "一致",
+    "evidence": "视频侧新增：scripts/media/video_region.py（--action remove：均匀采样帧做区域逐像素时域中值得到背景，逐帧按差异阈值 + 羽化 alpha 回填，静止区域保留原始细节，ffmpeg 回写原音轨）；src/desktop/main.ts:3563（video:ops 的 objectRemove 分支）；src/desktop/renderer/canvas.js:9344（runVideoObjectRemove）；src/desktop/renderer/studio.html:4025（#vdRunObjectRemove）；scripts/verify-video-region.mjs（真跑断言：退出码 0、产物存在、时长 1.60s → 1.60s 未被截断、音轨保留、画面均值确实变化）。图片侧沿用：canvas.js:128（CV_CLOUD_OPS.remove）、掩膜黑白 PNG 落盘",
+    "note": "图片侧仍是「涂抹掩膜 + inpaint」；视频侧已补本地实现：框选主体区域后逐帧用时域中值重建背景回填，静止像素不参与替换以免整块发糊，输出 H.264 + 原音轨。边界：固定机位、背景基本静止时效果最好；镜头运动、主体长期覆盖同一像素（长时间静止挡背景）或强遮挡交替时会有残留，需分段处理"
   },
   {
     "id": "v-edit-cut",

@@ -9084,6 +9084,7 @@
   let videoRunning = false;
   const videoRunButtonIds = ['vdRunTrim', 'vdRunSpeed', 'vdRunGrade', 'vdRunRemoveSub', 'vdRunAudio', 'vdRunTransition',
     'vdRunCrop', 'vdRunShot', 'vdRunUpscale', 'vdRunChroma', 'vdRunCard', 'vdRunAudioSpeed', 'vdRunSplit', 'vdCutDetect',
+    'vdRunObjectRemove', 'vdRunElementReplace',
     'vdCutSpeech', 'vdCutApply', 'vdWaveLoad', 'vdWaveApply'];
 
   function updateVideoRunButtons() {
@@ -9335,6 +9336,42 @@
   }
 
   /** 视频超分：本地 lanczos 重采样 + 锐化，不做 AI 超分 */
+  /** 区域级本地处理（主体消除 / 元素替换）共用的框选校验 */
+  function videoRegionInput() {
+    const ids = ['vdX', 'vdY', 'vdW', 'vdH'];
+    const texts = ids.map((id) => $(id).value.trim());
+    const values = texts.map(Number);
+    if (texts.some((text) => !text) || values.some((value) => !Number.isFinite(value) || !Number.isInteger(value))) return null;
+    const [x, y, w, h] = values;
+    if (x < 0 || y < 0 || w < 8 || h < 8) return null;
+    return { x, y, w, h };
+  }
+
+  /** 主体消除：逐帧按区域做时域中值背景重建，静止区域保留原始细节 */
+  function runVideoObjectRemove() {
+    const region = videoRegionInput();
+    if (!region) return videoInputError('主体消除需要先框选区域：X/Y ≥ 0，宽高 ≥ 8 像素');
+    return runVideoOp('objectRemove', '主体消除', { region });
+  }
+
+  /** 元素替换：框选区域贴入选中的图片，边缘羽化后逐帧合成 */
+  function runVideoElementReplace() {
+    const region = videoRegionInput();
+    if (!region) return videoInputError('元素替换需要先框选区域：X/Y ≥ 0，宽高 ≥ 8 像素');
+    const images = cv.nodes.filter((item) => item.type === 'image' && item.src);
+    if (!images.length) return videoInputError('画布上没有可用的替换图片，先添加一张图片节点');
+    openRefPicker('选择替换用的图片（贴进框选区域）', images.map((item, index) => ({
+      kind: 'image',
+      path: item.src,
+      label: item.title || `图片节点 ${index + 1}`,
+      node: item,
+    })), (picked) => {
+      const node = picked && picked.node;
+      if (!node) return;
+      void runVideoOp('elementReplace', '元素替换', { region, image: nodeFilePath(node) });
+    });
+  }
+
   function runVideoUpscale() {
     const factor = Number($('vdUpFactor').value);
     if (factor !== 2 && factor !== 4) return videoInputError('请选择放大倍数（2× / 4×）');
@@ -15766,6 +15803,8 @@
     $('vdRunCrop').onclick = runVideoCrop;
     $('vdRunShot').onclick = runVideoShot;
     $('vdRunUpscale').onclick = runVideoUpscale;
+    if ($('vdRunObjectRemove')) $('vdRunObjectRemove').onclick = runVideoObjectRemove;
+    if ($('vdRunElementReplace')) $('vdRunElementReplace').onclick = runVideoElementReplace;
     $('vdRunChroma').onclick = runVideoChroma;
     $('vdRunCard').onclick = runVideoCard;
     $('vdRunAudioSpeed').onclick = runAudioSpeed;

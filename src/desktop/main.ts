@@ -3537,7 +3537,7 @@ ipcMain.handle(
     _event,
     payload: {
       id: string;
-      action: 'trim' | 'speed' | 'grade' | 'transition' | 'extractAudio' | 'removeSub';
+      action: 'trim' | 'speed' | 'grade' | 'transition' | 'extractAudio' | 'removeSub' | 'objectRemove' | 'elementReplace';
       file: string;
       file2?: string;
       start?: number;
@@ -3545,9 +3545,11 @@ ipcMain.handle(
       factor?: number;
       preset?: string;
       region?: { x: number; y: number; w: number; h: number };
+      image?: string;
+      samples?: number;
     },
   ) => {
-    const actions = ['trim', 'speed', 'grade', 'transition', 'extractAudio', 'removeSub'];
+    const actions = ['trim', 'speed', 'grade', 'transition', 'extractAudio', 'removeSub', 'objectRemove', 'elementReplace'];
     if (!actions.includes(payload.action)) return { ok: false, error: '未知视频操作' };
     if (!payload.file || !fs.existsSync(payload.file)) return { ok: false, error: '源视频不存在' };
     const dir = store().dir(payload.id);
@@ -3558,6 +3560,35 @@ ipcMain.handle(
     const target = path.join(outDir, name);
     const args: string[] = ['-y'];
     try {
+      // 区域级本地处理：逐帧按区域做时域中值重建（主体消除）或贴图合成（元素替换）
+      if (payload.action === 'objectRemove' || payload.action === 'elementReplace') {
+        const r = payload.region;
+        if (!r || !Number.isFinite(r.w) || !Number.isFinite(r.h) || r.w < 8 || r.h < 8) {
+          return { ok: false, error: '请先框选要处理的主体区域（宽高需 ≥ 8 像素）' };
+        }
+        if (payload.action === 'elementReplace') {
+          if (!payload.image || !fs.existsSync(payload.image)) {
+            return { ok: false, error: '元素替换需要先选一张替换用的图片' };
+          }
+        }
+        const regionArgs = [
+          '--action', payload.action === 'objectRemove' ? 'remove' : 'replace',
+          '--in', payload.file,
+          '--out', target,
+          '--x', String(Math.max(0, Math.round(r.x))),
+          '--y', String(Math.max(0, Math.round(r.y))),
+          '--w', String(Math.max(8, Math.round(r.w))),
+          '--h', String(Math.max(8, Math.round(r.h))),
+          '--samples', String(Math.max(5, Math.min(60, Math.round(Number(payload.samples) || 25)))),
+        ];
+        if (payload.action === 'elementReplace') regionArgs.push('--image', payload.image as string);
+        const regionRun = await spawnPython(mediaScript('video_region.py'), regionArgs, 'app:log', { send: () => {} });
+        if (!regionRun.ok || !fs.existsSync(target)) {
+          return { ok: false, error: regionRun.output.slice(-300) || '本地视频区域处理失败' };
+        }
+        store().touch(payload.id);
+        return { ok: true, name, path: `file:///${target.replace(/\\/g, '/')}` };
+      }
       if (payload.action === 'trim') {
         const start = Math.max(0, Number(payload.start) || 0);
         const end = Number(payload.end) || 0;

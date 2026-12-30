@@ -4018,6 +4018,17 @@
             </div>
 
             <div style="border-top:1px solid var(--border);margin-top:4px;padding-top:6px">
+              <div class="cv-set-row"><span>区域级处理（复用去字幕的框选坐标）</span>
+                <span style="font-size:10.5px;color:var(--muted)">X / Y / 宽 / 高 见上方「去字幕」输入框</span>
+              </div>
+              <div style="font-size:10.5px;color:var(--muted)">主体消除：按区域逐帧做时域中值背景重建，静止区域保留原始细节；元素替换：把选中的画布图片贴进该区域并羽化边缘。两者均为本机 OpenCV + FFmpeg，不联网、不用模型。</div>
+              <div style="display:flex;justify-content:flex-end;gap:6px;margin:6px 0 8px">
+                <button class="btn" id="vdRunObjectRemove">主体消除并生成新节点</button>
+                <button class="btn" id="vdRunElementReplace">元素替换并生成新节点</button>
+              </div>
+            </div>
+
+            <div style="border-top:1px solid var(--border);margin-top:4px;padding-top:6px">
               <div class="cv-set-row"><span>创意片头（本地标题卡）</span>
                 <span style="display:flex;align-items:center;gap:6px">
                   <select id="vdCardTheme" style="width:104px">

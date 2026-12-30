@@ -1951,7 +1951,7 @@ const SKINS = [
   { id: 'noir', name: '黑白高对比', hint: '纯黑纯白 + 单点高光', mode: 'dark', sw: ['#000000', '#1c1c1c', '#e2e2e2'] },
   { id: 'mono', name: '极简明快', hint: '白底 + 细边框 + 大圆角', mode: 'light', sw: ['#ffffff', '#f5f5f3', '#111110'] },
   { id: 'paper', name: '米黄纸感', hint: '暖白 + 墨黑 + 朱红', mode: 'light', sw: ['#fffdf8', '#f6f1e6', '#b24a2e'] },
-  { id: 'cinema', name: '影院午夜', hint: '近黑 + 冷银幕光', mode: 'dark', sw: ['#05070a', '#131925', '#c4d6f0'] },
+  { id: 'cinema', name: '影院午夜', hint: '近黑 + 冷银幕光', mode: 'dark', sw: ['#05070a', '#131925', '#e2ecff'] },
   { id: 'amber', name: '琥珀夜戏', hint: '深棕红 + 暖橙调', mode: 'dark', sw: ['#0b0604', '#281910', '#ffa85c'] },
   { id: 'mint', name: '薄荷清晓', hint: '浅青绿 + 墨绿描边', mode: 'light', sw: ['#fdfefd', '#eef5f2', '#2e7c6e'] },
 ];

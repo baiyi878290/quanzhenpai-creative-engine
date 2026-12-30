@@ -1951,12 +1951,17 @@
   :root[data-skin="mono"] .tpl .badge{background:#fff;border-color:#dcdcd6;color:#33332f}
   :root[data-skin="paper"] .tpl .badge{background:#fffdf8;border-color:#e4c4b6;color:#8c3a22}
   /* ── 扩展皮肤：影院午夜（冷银幕）/ 琥珀夜戏（暖橙）/ 薄荷清晓（浅青绿）── */
-  :root[data-skin="cinema"]{--tint:196,214,240;--tint-2:90,120,180;
-    --gold:#c4d6f0;--gold-strong:#93a9c8;--gold-line:#3a4557;--gold-line-soft:#2c3542;--gold-ink:#e6eefc;
-    --accent:#c4d6f0;--accent-ink:#e6eefc;--accent-soft:#141b26;--accent-line:#3a4557;--accent-line-soft:#2c3542;
-    --cv-accent:#c4d6f0;--cv-accent-soft:#141b26;--bg:#05070a;--main:#070a0f;
+  :root[data-skin="cinema"]{--tint:228,238,255;--tint-2:120,155,220;
+    --gold:#e2ecff;--gold-strong:#b9cae4;--gold-line:#4e5c72;--gold-line-soft:#3b4759;--gold-ink:#f4f8ff;
+    --accent:#e2ecff;--accent-ink:#f4f8ff;--accent-soft:#1a2432;--accent-line:#4e5c72;--accent-line-soft:#3b4759;
+    --cv-accent:#e2ecff;--cv-accent-soft:#1a2432;--bg:#05070a;--main:#070a0f;
     --panel:rgba(14,19,27,.78);--card:rgba(19,25,35,.66);--card-hi:rgba(28,36,49,.76);
     --border:rgba(196,214,240,.10);--line:rgba(196,214,240,.07);--r-card:12px}
+  /* 冷皮下徽标不能沿用暖棕底，否则一块暖色补丁 */
+  :root[data-skin="cinema"] .tpl .badge{background:rgba(16,22,32,.72);border-color:rgba(var(--tint),.36)}
+  /* 冷银在近黑底上易发灰，符号与描边单独提一档 */
+  :root[data-skin="cinema"] .tpl-glyph{color:rgba(var(--tint),.84)}
+  :root[data-skin="cinema"] .tpl{border-color:rgba(var(--tint),.14)}
 
   :root[data-skin="amber"]{--tint:255,168,92;--tint-2:200,80,60;
     --gold:#ffa85c;--gold-strong:#d1863f;--gold-line:#553a22;--gold-line-soft:#3f2c1a;--gold-ink:#ffd9b0;

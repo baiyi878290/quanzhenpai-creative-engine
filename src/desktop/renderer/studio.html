@@ -510,14 +510,24 @@
   .cv-group-frame{position:absolute;border:1px dashed #6a5b3c;border-radius:12px;z-index:0}
   .cv-guides i{position:absolute;background:var(--cv-guide);opacity:.9;z-index: var(--z-max)}
   .cv-rail{position:absolute;left:12px;top:64px;display:flex;flex-direction:column;gap: var(--space-1);padding: var(--space-3);background:var(--cv-panel-veil);border:1px solid var(--cv-border);border-radius:14px;backdrop-filter:blur(6px);z-index:6}
-  .cv-topbar{position:absolute;left:0;right:0;top:0;height:46px;display:flex;align-items:center;gap:10px;padding:0 14px;background:var(--cv-panel-veil);border-bottom:1px solid var(--cv-border);z-index: var(--z-bar)}
+  .cv-topbar{position:absolute;left:0;right:0;top:0;height:46px;min-height:46px;display:flex;align-items:center;gap:10px;padding:0 14px;background:var(--cv-panel-veil);border-bottom:1px solid var(--cv-border);z-index: var(--z-bar);overflow:hidden}
   .cv-tb-home{width:24px;height:24px;border-radius:6px;color:var(--cv-text-dim);font-size: var(--fs-base)}
   .cv-tb-home:hover{background:var(--gray-700);color:var(--gray-0)}
   .cv-tb-title{font-size: var(--fs-base);color:var(--cv-text);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:text}
-  .cv-tb-btn{font-size: var(--fs-sm);color:var(--cv-text-dim);padding: var(--space-2) var(--space-4);border-radius:6px}
+  .cv-tb-btn{font-size: var(--fs-sm);color:var(--cv-text-dim);padding: var(--space-2) var(--space-4);border-radius:6px;white-space:nowrap;flex:0 0 auto}
   .cv-tb-btn:hover{background:var(--gray-700);color:var(--gray-0)}
-  .cv-tb-count,.cv-tb-saved{font-size: var(--fs-xs);color:var(--gray-400)}
-  .cv-tb-right{margin-left:auto;display:flex;align-items:center;gap: var(--space-2)}
+  .cv-tb-count,.cv-tb-saved{font-size: var(--fs-xs);color:var(--gray-400);white-space:nowrap;flex:0 0 auto}
+  .cv-tb-right{margin-left:auto;display:flex;align-items:center;gap: var(--space-2);min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+  .cv-tb-right::-webkit-scrollbar{display:none}
+  /* 窄视口：低频入口先让位，避免顶栏把按钮挤到视口外被裁掉；右侧按钮组本身可横向滚动 */
+  @media (max-width: 900px){
+    #cvTbAssets,#cvTutorial,#cvNodeCount,#cvSaved{display:none}
+    .cv-tb-title{max-width:140px}
+  }
+  @media (max-width: 620px){
+    #cvAllCanvasBtn,#cvNewCanvasBtn{display:none}
+    .cv-tb-title{max-width:84px}
+  }
   .cv-more-pop{left:56px;top:300px}
   /* 项目菜单 / 全部画布 / 二次确认 */
   .cv-proj-pop{left:44px;right:auto;top:44px;min-width:176px}
@@ -542,6 +552,20 @@
   .cv-rb:hover{background:var(--gray-700);color:var(--gray-50)}
   .cv-rb.active{background:var(--cv-accent-soft);color:var(--cv-accent-ink);box-shadow:inset 0 0 0 1px var(--gold-line-soft)}
   .cv-rail-sep{height:1px;background:var(--gray-650);margin:4px 6px}
+  /* 左侧工具栏：窄高窗口可滚动，文字统一省略号，浅色主题下换成深灰保证可读 */
+  .cv-rail{max-height:calc(100vh - 116px);overflow-y:auto;overflow-x:hidden;scrollbar-width:none}
+  .cv-rail::-webkit-scrollbar{display:none}
+  .cv-rail-hint{font-size: var(--fs-2xs);color:var(--cv-text-dim);text-align:center;line-height:1.25;padding:2px 2px 4px;cursor:default;user-select:none}
+  .cv-rb:hover{color:var(--cv-text);background:var(--ctl-hover)}
+  .cv-rb span{font-size: var(--fs-2xs);line-height:1;max-width:40px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #cvUpload{display:none}
+  #cvAddMenu{min-width:180px;max-height:70vh;overflow-y:auto}
+  #cvAddMenu .cv-add-group{font-size: var(--fs-2xs);color:var(--cv-text-dim);padding:4px 8px 2px}
+  #cvAddMenu .cv-add-group+.cv-add-group{border-top:1px solid var(--cv-border);margin-top:2px;padding-top:6px}
+  :root[data-theme="light"] .cv-rb{color:#55554f}
+  :root[data-theme="light"] .cv-rb:hover{color:#1f1f1c;background:rgba(0,0,0,.06)}
+  :root[data-theme="light"] .cv-rail-hint{color:#6b6b64}
+  :root[data-theme="light"] #cvAddMenu .cv-add-group{color:#6b6b64}
   .cv-topright{position:absolute;right:14px;top:12px;display:flex;flex-direction:column;align-items:flex-end;gap: var(--space-4);z-index:6}
   .cv-ctrl{display:flex;align-items:center;gap: var(--space-3);background:var(--cv-panel-veil);border:1px solid var(--cv-border);border-radius:10px;padding: var(--space-2) var(--space-4);font-size: var(--fs-sm);color:var(--gray-200)}
   .cv-mini-btn{height:22px;padding:0 8px;border-radius:6px;color:var(--gray-200);font-size: var(--fs-sm)}
@@ -2801,7 +2825,7 @@
         <div class="cv-mini" id="cvMini">
           <canvas id="cvMiniCanvas" width="176" height="108"></canvas>
         </div>
-        <div class="cv-empty" id="cvEmpty">左侧工具栏添加内容，或在下方输入提示词直接生成</div>
+        <div class="cv-empty" id="cvEmpty">双击空白处可添加节点（或右键空白打开画布菜单）；也可在下方输入提示词直接生成</div>
 
         <div class="cv-topbar">
           <button class="cv-tb-home" id="cvHome" title="返回首页">◀</button>
@@ -2845,6 +2869,8 @@
 
         <!-- 左侧工具轨 -->
         <div class="cv-rail">
+          <div class="cv-rail-hint" id="cvRailHint" title="鼠标左键双击画布空白处即可弹出下拉菜单，从中选择需要放置的节点">双击空白<br>添加节点</div>
+          <div class="cv-rail-sep"></div>
           <button class="cv-rb" id="cvAddText" title="文本">T<span>文本</span></button>
           <button class="cv-rb" id="cvAddScript" title="脚本节点：每行一个镜头">≣<span>脚本</span></button>
           <button class="cv-rb" id="cvAddDirector" title="导演台节点：保存机位">◈<span>导演台</span></button>
@@ -3028,6 +3054,28 @@
           <div class="sep"></div>
           <button data-canvas-act="settings">画布设置…</button>
           <button data-canvas-act="shortcuts">快捷键</button>
+        </div>
+
+        <!-- 添加节点菜单：双击画布空白处呼出，位置跟随鼠标 -->
+        <div class="cv-menu" id="cvAddMenu" aria-label="添加节点">
+          <div class="cv-add-group">内容</div>
+          <button data-add="text">文本</button>
+          <button data-add="script">脚本（每行一个镜头）</button>
+          <button data-add="image">图片（导入本地）</button>
+          <button data-add="imageGen">图片生成</button>
+          <button data-add="video">视频（导入本地）</button>
+          <button data-add="videoGen">视频生成</button>
+          <button data-add="audio">音频</button>
+          <button data-add="tts">配音（本地语音生成）</button>
+          <div class="cv-add-group">导演</div>
+          <button data-add="director">导演台（机位）</button>
+          <button data-add="subject">主体</button>
+          <button data-add="3d">3D 导演台</button>
+          <button data-add="timeline">时间线</button>
+          <div class="cv-add-group">工具</div>
+          <button data-add="comfy">工作流模板</button>
+          <button data-add="library">资产库</button>
+          <button data-add="capture">录屏</button>
         </div>
 
         <!-- 生成历史等内容选择器 -->

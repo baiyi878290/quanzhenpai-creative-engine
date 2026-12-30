@@ -6762,19 +6762,9 @@
     }, { passive: false });
 
     view.addEventListener('dblclick', (e) => {
-      if (e.target.closest('.cv-node') || e.target.closest('#cvImgEditorCard,#cvTextEditorCard,#cvVideoEditorCard') || e.target.closest('.cv-bar') || e.target.closest('.cv-gen')) return;
-      const box = wd().getBoundingClientRect();
-      const point = { x: (e.clientX - box.left) / cv.view.k, y: (e.clientY - box.top) / cv.view.k };
-      const node = addNode({
-        id: uuid(),
-        type: 'image',
-        title: '新镜头',
-        ratio: '16:9',
-        x: Math.round(point.x - 140),
-        y: Math.round(point.y - 96),
-        w: 280,
-      });
-      if (node) selectOnly(node.id);
+      if (e.target.closest('.cv-node') || e.target.closest('#cvImgEditorCard,#cvTextEditorCard,#cvVideoEditorCard') || e.target.closest('.cv-bar') || e.target.closest('.cv-gen') || e.target.closest('.cv-menu')) return;
+      // 双击空白：在鼠标位置弹出「添加节点」菜单，按需选类型（不再固定建图片节点）
+      openAddMenu(e.clientX, e.clientY);
     });
 
     view.addEventListener('dragover', (e) => {
@@ -6914,6 +6904,49 @@
     if (menu) menu.classList.remove('show');
   }
 
+  /* ── 添加节点菜单：双击空白处呼出，位置跟随鼠标 ── */
+  function openAddMenu(x, y) {
+    const menu = $('cvAddMenu');
+    if (!menu) return;
+    closeMenu();
+    closeCanvasMenu();
+    placeMenu(menu, x, y);
+  }
+
+  function closeAddMenu() {
+    const menu = $('cvAddMenu');
+    if (menu) menu.classList.remove('show');
+  }
+
+  /** 菜单项复用左侧工具栏与顶栏已有的动作，不重复实现 */
+  function bindAddMenu() {
+    const menu = $('cvAddMenu');
+    if (!menu) return;
+    menu.addEventListener('mousedown', (e) => e.stopPropagation());
+    menu.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-add]');
+      if (!btn) return;
+      const kind = btn.dataset.add;
+      closeAddMenu();
+      if (kind === 'text') return addText();
+      if (kind === 'script') return addKind('script');
+      if (kind === 'image') return void addMedia();
+      if (kind === 'imageGen') return addKind('imageGen');
+      if (kind === 'video') return void addVideoNode();
+      if (kind === 'videoGen') return addKind('video');
+      if (kind === 'audio') return void addAudioNode();
+      if (kind === 'tts') return openTtsPanel();
+      if (kind === 'director') return addKind('director');
+      if (kind === 'subject') return addKind('subject');
+      if (kind === '3d') return open3D();
+      if (kind === 'timeline') return openCvTimeline();
+      if (kind === 'comfy') return $('cvComfy') ? $('cvComfy').click() : undefined;
+      if (kind === 'library') return openCvAssets();
+      if (kind === 'capture') return $('cvCapture') ? $('cvCapture').click() : undefined;
+      return undefined;
+    });
+  }
+
   function bindCanvasMenu() {
     const menu = $('cvCanvasMenu');
     if (!menu) return;
@@ -6955,6 +6988,7 @@
       // 右键按下本身就是「在哪里打开菜单」，不参与关闭；左键/中键点外部才关
       if (e.button === 2) return;
       if (!e.target.closest('#cvCanvasMenu')) closeCanvasMenu();
+      if (!e.target.closest('#cvAddMenu')) closeAddMenu();
     });
   }
 
@@ -15219,6 +15253,7 @@
     bindViewport();
     bindMenu();
     bindCanvasMenu();
+    bindAddMenu();
     document.addEventListener('mousedown', (e) => {
       if (!e.target.closest('.cv-img-pop') && !e.target.closest('.cv-img-pop-btn')) closeImageNodePopovers();
     });

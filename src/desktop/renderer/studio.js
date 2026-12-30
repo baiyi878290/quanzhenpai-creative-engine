@@ -3019,7 +3019,7 @@ $('sCvGenMode').addEventListener('change', () => {
    位置 x/y 属于运行时拖拽状态，仍留在 pet.json，不在这里出现。 */
 const PET_DEFAULTS = {
   enabled: true, size: 128, alwaysOnTop: true, pauseWhenHidden: true, contextMenu: true,
-  clickAction: 'greet', dblclickAction: 'main', name: '全帧精灵', greeting: '你好，我是全帧精灵',
+  clickAction: 'greet', dblclickAction: 'float', name: '全崽', greeting: '你好，我是全崽',
 };
 
 function petSettingsOf(info) {

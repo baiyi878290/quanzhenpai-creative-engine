@@ -385,7 +385,8 @@ function normalizePetSettings(raw: unknown, base: PetSettings = DEFAULT_PET_SETT
   if (source.clickAction === 'greet' || source.clickAction === 'assistant' || source.clickAction === 'none') {
     out.clickAction = source.clickAction;
   }
-  if (source.dblclickAction === 'main' || source.dblclickAction === 'assistant' || source.dblclickAction === 'none') {
+  if (source.dblclickAction === 'float' || source.dblclickAction === 'main'
+    || source.dblclickAction === 'assistant' || source.dblclickAction === 'none') {
     out.dblclickAction = source.dblclickAction;
   }
   if (typeof source.name === 'string' && source.name.trim()) out.name = source.name.trim().slice(0, 24);
@@ -633,17 +634,22 @@ function openPetSettings(): void {
   send('mcodex:settings:open', 'pet');
 }
 
+/** 桌面精灵 → 独立小助手窗口：不打断主界面，问候语作为草稿预填（不自动发送） */
+function openPetAssistantWindow(prompt?: string): void {
+  assistantWindows.float(null, assistantStore.getSettings().activeSessionId || '', prompt?.trim() || '');
+}
+
 /** 桌面精灵：透明置顶小窗，位置状态存 dataDir()/pet.json，配置在 settings.json 的 pet 字段 */
-const desktopPet = new DesktopPet(
-  path.join(dataDir(), 'pet.json'),
-  () => restoreWindow(),
-  () => readSettings().pet,
-  (patch) => {
+const desktopPet = new DesktopPet(path.join(dataDir(), 'pet.json'), {
+  openMain: () => restoreWindow(),
+  openAssistant: (prompt) => openPetAssistant(prompt),
+  openAssistantWindow: (prompt) => openPetAssistantWindow(prompt),
+  openSettings: () => openPetSettings(),
+  getConfig: () => readSettings().pet,
+  updateConfig: (patch) => {
     writeSettings({ pet: normalizePetSettings({ ...readSettings().pet, ...patch }) });
   },
-  (prompt) => openPetAssistant(prompt),
-  () => openPetSettings(),
-);
+});
 
 function applyAssistantPermission(permission: AssistantPermission): void {
   fileGrants.setAccessMode(permission === 'full' ? 'all' : 'granted');

@@ -307,7 +307,7 @@ async function main() {
       && CONFIG_KEYS.every((key) => petConfig[key] !== undefined)
       && [64, 128, 256, 512].includes(petConfig.size)
       && ['greet', 'assistant', 'none'].includes(petConfig.clickAction)
-      && ['main', 'assistant', 'none'].includes(petConfig.dblclickAction);
+      && ['float', 'main', 'assistant', 'none'].includes(petConfig.dblclickAction);
     check('pet:config 返回 9 个合法字段', configOk, JSON.stringify(petConfig));
 
     const dom = await studio.evaluate(`(() => {
@@ -390,6 +390,32 @@ async function main() {
     check('双击精灵打开助手并预填问候语（不自动发送）',
       Boolean(dialogue) && dialogue.panel && dialogue.text === '验证问候' && dialogue.value === '验证问候',
       JSON.stringify(dialogue));
+
+    // 双击行为 = 小助手窗口：应弹出独立的 detached 助手窗口，并带上问候语草稿
+    await savePet({ dblclickAction: 'float' });
+    await cdp.evaluate(`(() => {
+      document.getElementById('sprite').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, button: 0 }));
+      return true;
+    })()`);
+    let floatPage = null;
+    for (let i = 0; i < 30; i += 1) {
+      await sleep(300);
+      try {
+        const pages = await fetch(`http://127.0.0.1:${debugPort}/json/list`, { signal: AbortSignal.timeout(1000) }).then((res) => res.json());
+        floatPage = pages.find((item) => item.url.includes('assistant=detached'));
+        if (floatPage) break;
+      } catch { /* 窗口还在加载 */ }
+    }
+    let floatDraft = '';
+    if (floatPage) {
+      const floatClient = cdpClient(floatPage.webSocketDebuggerUrl);
+      await floatClient.ready;
+      await sleep(900);
+      floatDraft = await floatClient.evaluate(`document.getElementById('assistantInput') ? document.getElementById('assistantInput').value : ''`);
+      floatClient.close();
+    }
+    check('双击精灵弹出独立小助手窗口并预填问候语', Boolean(floatPage) && floatDraft === '验证问候',
+      `${floatPage ? '已弹出' : '未弹出'} / 草稿=${JSON.stringify(floatDraft)}`);
 
     // 落盘：设置写进 settings.json 的 pet 字段，重启后由 readSettings 读回
     await savePet({ name: '验证精灵', greeting: '设置页验证问候' });

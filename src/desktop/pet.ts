@@ -19,7 +19,7 @@ export const PET_ACTIONS: { key: string; label: string }[] = [
 
 /** 单击/双击可绑定的行为；none 表示不响应 */
 export type PetClickAction = 'greet' | 'assistant' | 'none';
-export type PetDblclickAction = 'main' | 'assistant' | 'none';
+export type PetDblclickAction = 'float' | 'main' | 'assistant' | 'none';
 
 /** 桌面精灵配置，持久化在 settings.json 的 pet 字段（与设置页同源） */
 export interface PetSettings {
@@ -41,9 +41,9 @@ export const DEFAULT_PET_SETTINGS: PetSettings = {
   pauseWhenHidden: true,
   contextMenu: true,
   clickAction: 'greet',
-  dblclickAction: 'main',
-  name: '全帧精灵',
-  greeting: '你好，我是全帧精灵',
+  dblclickAction: 'float',
+  name: '全崽',
+  greeting: '你好，我是全崽',
 };
 
 interface PetState {
@@ -54,6 +54,22 @@ interface PetState {
 }
 
 const DEFAULT_STATE: PetState = { enabled: false, size: 128, x: null, y: null };
+
+/** 主进程提供给精灵的外部能力，全部走回调，避免精灵反向依赖主进程模块 */
+export interface PetHost {
+  /** 打开主窗口 */
+  openMain: () => void;
+  /** 主窗口的助手面板：打开并预填文本 */
+  openAssistant: (prompt?: string) => void;
+  /** 独立的小助手窗口：不打断主界面，同样只预填不发送 */
+  openAssistantWindow: (prompt?: string) => void;
+  /** 打开设置中心的「桌面精灵」分区 */
+  openSettings: () => void;
+  /** 读当前配置（settings.json 的 pet 字段），每次现读保证与设置页同源 */
+  getConfig: () => PetSettings;
+  /** 只负责持久化配置；窗口效果由 DesktopPet 自己应用 */
+  updateConfig: (patch: Partial<PetSettings>) => void;
+}
 
 /**
  * 桌面精灵：透明置顶、无边框的小窗，加载 quanquan-pet-idle 系列素材。
@@ -69,22 +85,14 @@ export class DesktopPet {
 
   constructor(
     private readonly stateFile: string,
-    private readonly openMain: () => void,
-    /** 读当前配置（settings.json 的 pet 字段），每次现读保证与设置页同源 */
-    private readonly getConfig: () => PetSettings,
-    /** 只负责持久化配置；窗口效果由 DesktopPet 自己应用 */
-    private readonly updateConfig: (patch: Partial<PetSettings>) => void,
-    /** 对话入口：打开主窗口的助手面板并预填问候语，不自动发送 */
-    private readonly openAssistant: (prompt?: string) => void,
-    /** 打开设置中心的「桌面精灵」分区 */
-    private readonly openSettings: () => void,
+    private readonly host: PetHost,
   ) {
     this.state = this.read();
   }
 
   /** 读取配置并把非法值夹回默认，保证窗口尺寸永远合法 */
   private config(): PetSettings {
-    const raw = this.getConfig();
+    const raw = this.host.getConfig();
     const size = PET_SIZES.includes(raw.size as never) ? raw.size : DEFAULT_PET_SETTINGS.size;
     return { ...DEFAULT_PET_SETTINGS, ...raw, size };
   }
@@ -188,7 +196,7 @@ export class DesktopPet {
 
   /** 托盘/设置页切换显隐：先写回配置再应用，避免配置与窗口状态双源 */
   setEnabled(on: boolean): void {
-    this.updateConfig({ enabled: on });
+    this.host.updateConfig({ enabled: on });
     this.applySettings({ ...this.config(), enabled: on });
   }
 
@@ -220,12 +228,13 @@ export class DesktopPet {
         this.play('greet');
         this.say(config.greeting);
       } else if (config.clickAction === 'assistant') {
-        this.openAssistant(config.greeting);
+        this.host.openAssistant(config.greeting);
       }
       return;
     }
-    if (config.dblclickAction === 'main') this.openMain();
-    else if (config.dblclickAction === 'assistant') this.openAssistant(config.greeting);
+    if (config.dblclickAction === 'float') this.host.openAssistantWindow(config.greeting);
+    else if (config.dblclickAction === 'main') this.host.openMain();
+    else if (config.dblclickAction === 'assistant') this.host.openAssistant(config.greeting);
   }
 
   /** 头顶气泡：渲染层只负责显示与淡出 */
@@ -237,7 +246,7 @@ export class DesktopPet {
   setSize(next: number): void {
     const size = PET_SIZES.includes(next as never) ? next : DEFAULT_PET_SETTINGS.size;
     // 配置已是该尺寸时不再回写，避免设置页保存与菜单切换互相触发
-    if (this.config().size !== size) this.updateConfig({ size });
+    if (this.config().size !== size) this.host.updateConfig({ size });
     this.applySize(size);
   }
 
@@ -346,8 +355,9 @@ export class DesktopPet {
       { label: '无动作', value: 'none' },
     ];
     const dblclickItems: { label: string; value: PetDblclickAction }[] = [
+      { label: '小助手窗口', value: 'float' },
       { label: '打开主窗口', value: 'main' },
-      { label: '打开助手', value: 'assistant' },
+      { label: '主窗口助手', value: 'assistant' },
       { label: '无动作', value: 'none' },
     ];
     const menu = Menu.buildFromTemplate([
@@ -376,7 +386,7 @@ export class DesktopPet {
           label: item.label,
           type: 'radio' as const,
           checked: config.clickAction === item.value,
-          click: () => this.updateConfig({ clickAction: item.value }),
+          click: () => this.host.updateConfig({ clickAction: item.value }),
         })),
       },
       {
@@ -385,13 +395,13 @@ export class DesktopPet {
           label: item.label,
           type: 'radio' as const,
           checked: config.dblclickAction === item.value,
-          click: () => this.updateConfig({ dblclickAction: item.value }),
+          click: () => this.host.updateConfig({ dblclickAction: item.value }),
         })),
       },
       { type: 'separator' },
       { label: '回到右下角', click: () => this.resetPosition() },
-      { label: '桌面精灵设置…', click: () => this.openSettings() },
-      { label: '打开全帧引擎', click: () => this.openMain() },
+      { label: '桌面精灵设置…', click: () => this.host.openSettings() },
+      { label: '打开全帧引擎', click: () => this.host.openMain() },
       { label: '隐藏精灵', click: () => this.setEnabled(false) },
     ]);
     // 原生菜单弹出期间渲染进程消息被阻塞，先暂停帧播放，关闭后恢复
@@ -414,7 +424,7 @@ export class DesktopPet {
     ipcMain.on('pet:drag-start', () => this.startDrag());
     ipcMain.on('pet:drag-end', () => this.stopDrag());
     ipcMain.on('pet:menu', () => this.popupMenu());
-    ipcMain.on('pet:open', () => this.openMain());
+    ipcMain.on('pet:open', () => this.host.openMain());
     ipcMain.on('pet:hide', () => this.hide());
     ipcMain.on('pet:resize', (_event, size: number) => this.setSize(size));
     ipcMain.handle('pet:state', () => ({ size: this.state.size, visible: this.isVisible() }));

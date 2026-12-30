@@ -15,10 +15,13 @@ export class AssistantWindows {
 
   constructor(private preload: string, private renderer: string) {}
 
-  float(parent: BrowserWindow, sessionId: string): { ok: boolean; sessionId: string } {
+  /** 独立小助手窗口；parent 为空时不挂父窗口，避免主窗口收起时被一起隐藏 */
+  float(parent: BrowserWindow | null, sessionId: string, draft = ''): { ok: boolean; sessionId: string } {
     if (this.floating && !this.floating.isDestroyed()) {
+      this.floating.show();
       this.floating.focus();
       this.floating.webContents.send('mcodex:assistant:float-session', { sessionId });
+      if (draft) this.floating.webContents.send('mcodex:assistant:prefill', { text: draft });
       return { ok: true, sessionId };
     }
     const win = new BrowserWindow({
@@ -26,14 +29,16 @@ export class AssistantWindows {
       height: 760,
       minWidth: 340,
       minHeight: 420,
-      parent,
+      ...(parent ? { parent } : {}),
       title: '全帧引擎 AI 助手',
       backgroundColor: '#111111',
       webPreferences: { preload: this.preload, contextIsolation: true, nodeIntegration: false, sandbox: false },
     });
     this.floating = win;
     win.on('closed', () => { this.floating = null; });
-    void win.loadFile(this.renderer, { query: { assistant: 'detached', sessionId } });
+    void win.loadFile(this.renderer, { query: { assistant: 'detached', sessionId } }).then(() => {
+      if (draft && !win.isDestroyed()) win.webContents.send('mcodex:assistant:prefill', { text: draft });
+    });
     return { ok: true, sessionId };
   }
 

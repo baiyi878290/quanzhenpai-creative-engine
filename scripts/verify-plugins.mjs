@@ -11,6 +11,7 @@
  * 用法：node scripts/verify-plugins.mjs
  */
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 
@@ -77,6 +78,9 @@ function cdpClient(url) {
 async function main() {
   const debugPort = await freePort();
   const profile = path.join(PROFILE, String(debugPort));
+  // 数据根目录也隔离：插件清单读的是 integrations，不能写到用户的真实数据目录
+  const dataDir = path.join(PROFILE, `data-${debugPort}`);
+  fs.mkdirSync(dataDir, { recursive: true });
   const executable = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
   const child = spawn(executable, [
     ROOT,
@@ -84,7 +88,7 @@ async function main() {
     '--disable-renderer-backgrounding',
     `--user-data-dir=${profile}`,
     `--remote-debugging-port=${debugPort}`,
-  ], { cwd: ROOT, stdio: 'ignore', windowsHide: true });
+  ], { cwd: ROOT, stdio: 'ignore', windowsHide: true, env: { ...process.env, MCODEX_DATA_DIR: dataDir } });
 
   let cdp;
   try {

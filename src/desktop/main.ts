@@ -696,6 +696,7 @@ const box3dBridge = new Box3dBridge({
     return true;
   },
   userModelDir: () => path.join(dataDir(), 'models'),
+  dataDir: () => dataDir(),
   packDir: () => {
     // 打包态读 resources/models，开发态读代码库里的 assets/models
     const packaged = path.join(process.resourcesPath || '', 'models');

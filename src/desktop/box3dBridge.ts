@@ -13,6 +13,7 @@
 import { ipcMain } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Box3dStore } from './box3dStore.js';
 import { CH_BOX3D } from './bridge/channels.js';
 import { register, requireFields } from './bridge/router.js';
 
@@ -58,6 +59,8 @@ export interface Box3dBridgeDeps {
   userModelDir: () => string;
   /** 随包模型包目录（只读，未安装时目录不存在） */
   packDir: () => string;
+  /** 用户数据根目录（3D-BOX 集合落在 <dataDir>/box3d/boxes.json） */
+  dataDir: () => string;
 }
 
 interface Box3dModelEntry {
@@ -140,9 +143,14 @@ export class Box3dBridge {
 
   private readonly pending = new Map<number, { resolve: (result: Box3dResult) => void; timer: NodeJS.Timeout }>();
 
-  constructor(private readonly deps: Box3dBridgeDeps) {}
+  /** 3D-BOX 集合：数据在主进程，不进渲染层的请求往返 */
+  private readonly store: Box3dStore;
 
-  /** 注册回传监听与两个 invoke 通道；重复注册由 router 直接抛错 */
+  constructor(private readonly deps: Box3dBridgeDeps) {
+    this.store = new Box3dStore(deps.dataDir());
+  }
+
+  /** 注册回传监听与三个 invoke 通道；重复注册由 router 直接抛错 */
   install(): void {
     ipcMain.on(CH_BOX3D.reply, (_event, payload: { id?: number; result?: Box3dResult }) => {
       const id = Number(payload?.id);
@@ -157,6 +165,35 @@ export class Box3dBridge {
     register(CH_BOX3D.models, (_event, payload: { query?: string }) => this.models(payload?.query));
     register(CH_BOX3D.readModel, (_event, payload: { id?: string }) => this.readModel(String(payload?.id || '')));
     register(CH_BOX3D.saveModel, (_event, payload: { name?: string; base64?: string }) => this.saveModel(payload));
+    register(CH_BOX3D.box, (_event, payload: { op?: string; params?: Record<string, unknown> }) =>
+      this.handleBoxOp(String(payload?.op || ''), payload?.params || {}),
+    );
+  }
+
+  /**
+   * 3D-BOX 集合操作：只动主进程里的 boxes.json，与渲染层无关。
+   * request 与 CH_BOX3D.box 两条入口共用这一处，避免两套语义。
+   */
+  private handleBoxOp(op: string, params: Record<string, unknown> = {}): Box3dResult {
+    // 工具层用 boxId，渲染层习惯用 id，两种都认
+    const id = String(params.boxId ?? params.id ?? '');
+    switch (op) {
+      case 'box.list':
+        return this.store.list();
+      case 'box.create':
+        return this.store.create(
+          typeof params.name === 'string' ? params.name : undefined,
+          typeof params.preset === 'string' ? params.preset : undefined,
+        );
+      case 'box.rename':
+        return this.store.rename(id, typeof params.name === 'string' ? params.name : '');
+      case 'box.remove':
+        return this.store.remove(id);
+      case 'box.set':
+        return this.store.setActive(id);
+      default:
+        return { ok: false, error: `未知的 3D-BOX 集合操作：${op || '（空）'}` };
+    }
   }
 
   /**
@@ -166,6 +203,8 @@ export class Box3dBridge {
    */
   async request(op: string, params: Record<string, unknown> = {}, timeoutMs = TIMEOUT_MS): Promise<Box3dResult> {
     if (!op || typeof op !== 'string') return { ok: false, error: '缺少 3D 操作名' };
+    // box.* 管的是主进程里的集合，不需要渲染层，先拦下来免得白等 8 秒超时
+    if (op.startsWith('box.')) return this.handleBoxOp(op, params);
     // 背景位要的是本地文件字节，渲染层读不了盘：这里读好再带上 base64
     let payload = params;
     if (op === 'splat.load' && typeof params.file === 'string' && params.file.trim()) {

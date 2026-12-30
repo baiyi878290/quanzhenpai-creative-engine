@@ -42,6 +42,14 @@ const SCENE_OPS: Record<string, OpSpec> = {
   'node.focus': {
     risk: (params) => `将把 3D 视角推到节点 ${String(params.nodeId || '（未指定）')}`,
   },
+  // 3D-BOX 集合只改主进程里的盒子清单，不动场景内容，免确认
+  'box.list': {},
+  'box.create': {},
+  'box.set': {},
+  'box.rename': {},
+  'box.remove': {
+    risk: (params) => `将删除 3D-BOX ${String(params.boxId || '（未指定）')} 及其场景记录`,
+  },
 };
 
 const OP_NAMES = Object.keys(SCENE_OPS);
@@ -59,6 +67,8 @@ export const box3dTool: AgentTool = {
         'capture 只返回尺寸与状态，不含像素；需要图片节点时让用户在画布上点「截图到节点」。',
         'splat.load 给场景铺高斯泼溅背景（.splat 或 3DGS 的 .ply，file 传本机绝对路径），只影响观感；splat.clear 去掉背景。',
         'sequence.play 做运镜：keyframes 至少两帧，按顺序缓动到末帧，结束时视角精确停在末帧；总时长上限 7 秒，更长请拆成多段。',
+        'box.* 管 3D-BOX 集合：box.list 列现有盒子，box.create 新建并设为当前，box.rename / box.set / box.remove 改名、切换、删除；',
+        '集合由主进程落盘，关掉视口不会丢，也不影响画布节点。',
       ].join(''),
       parameters: {
         type: 'object',
@@ -70,7 +80,8 @@ export const box3dTool: AgentTool = {
               'state 读现状；open/close 开关视口；reset 视角复位；',
               'orbit 改 yaw/pitch（或用 dx/dy 增量）；zoom 改 dist（或用 factor 倍率）；pan 用 dx/dy 平移；',
               'camera.list 列机位；camera.set 用 id 切机位；node.list 列卡片；node.focus 用 nodeId 定位；',
-              'capture 截视口；rebuild 按当前画布重建。',
+              'capture 截视口；rebuild 按当前画布重建；',
+              'box.list 列 3D-BOX 集合；box.create 新建；box.rename 改名；box.set 切当前；box.remove 删除。',
             ].join(''),
           },
           params: {
@@ -85,6 +96,8 @@ export const box3dTool: AgentTool = {
               dy: { type: 'number', description: 'orbit 的增量转角 / pan 的垂直位移（像素）' },
               id: { type: 'string', description: 'camera.set：机位 id（先用 camera.list 取）' },
               nodeId: { type: 'string', description: 'node.focus：节点 id（先用 node.list 取）' },
+              name: { type: 'string', description: 'box.create / box.rename：盒子名称，1–40 字' },
+              boxId: { type: 'string', description: 'box.set / box.remove / box.rename：盒子 id（先用 box.list 取）' },
               file: { type: 'string', description: 'splat.load：本机 .splat / .ply 背景文件绝对路径' },
               scale: { type: 'number', description: 'splat.load：点尺寸倍率，默认 1' },
               keyframes: {

@@ -606,7 +606,7 @@
 
   /* ── 渲染 ── */
   function typeLabel(type) {
-    const map = { text: '文本', script: '脚本', director: '导演台', imageGen: '图片生成', image: '图片', video: '视频', audio: '音频', subject: '主体', table: '表格' };
+    const map = { text: '文本', script: '脚本', director: '导演台', box3d: '3D-BOX', imageGen: '图片生成', image: '图片', video: '视频', audio: '音频', subject: '主体', table: '表格' };
     return map[type] || '节点';
   }
 
@@ -748,6 +748,80 @@
     if (el) cv.sizes[node.id] = { w: el.offsetWidth, h: el.offsetHeight };
     drawEdges();
     positionEditorCards();
+  }
+
+  /* ── 3D-BOX 节点卡片：居中立方体图标 + 打开入口 + 三条建议描述 ── */
+  const BOX3D_TRIES = [
+    '预演一段城市街头的警匪追车戏',
+    '环绕香水瓶运镜，预演产品广告',
+    '用多个镜头预演古装庭院对峙戏',
+  ];
+
+  /** 内联 SVG：立方体 + 底座，深色描边，不引外部图片 */
+  function box3dIconSvg() {
+    return '<svg viewBox="0 0 56 56" width="48" height="48" fill="none" stroke="currentColor" '
+      + 'stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">'
+      + '<path d="M28 9.5 46 19.2v19.6L28 48.5 10 38.8V19.2z"/>'
+      + '<path d="M28 9.5v39M10 19.2l18 9.8 18-9.8"/>'
+      + '<path d="M7 51h42"/>'
+      + '</svg>';
+  }
+
+  function box3dNodeBody(node) {
+    const body = document.createElement('div');
+    body.className = 'cv-box3d';
+    const art = document.createElement('div');
+    art.className = 'cv-box3d-art';
+    art.innerHTML = box3dIconSvg();
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'cv-mini primary cv-box3d-open';
+    open.textContent = '打开 3D-BOX';
+    open.title = '在三维空间盒里打开这个 3D-BOX';
+    open.addEventListener('mousedown', (event) => event.stopPropagation());
+    open.onclick = (event) => {
+      event.stopPropagation();
+      void open3DForNode(node);
+    };
+    const tryTitle = document.createElement('div');
+    tryTitle.className = 'cv-text-try-title';
+    tryTitle.textContent = '尝试:';
+    const prompt = document.createElement('textarea');
+    prompt.className = 'cv-ta cv-box3d-prompt';
+    prompt.rows = 2;
+    prompt.placeholder = '描述要在 3D-BOX 里预演的镜头…';
+    prompt.value = node.prompt || '';
+    prompt.addEventListener('input', () => {
+      node.prompt = prompt.value;
+      scheduleSave();
+      clearTimeout(cv.textTimer);
+      cv.textTimer = setTimeout(pushHistory, 1200);
+    });
+    prompt.addEventListener('mousedown', (event) => event.stopPropagation());
+    body.append(art, open, tryTitle);
+    BOX3D_TRIES.forEach((text) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cv-text-try';
+      btn.textContent = text;
+      // 与文字节点的建议按钮一致：按下不落到节点拖拽上
+      btn.addEventListener('mousedown', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      });
+      btn.onclick = (event) => {
+        event.stopPropagation();
+        node.prompt = text;
+        prompt.value = text;
+        prompt.focus();
+        prompt.setSelectionRange(text.length, text.length);
+        scheduleSave();
+        toast('已填入建议描述');
+      };
+      body.appendChild(btn);
+    });
+    body.appendChild(prompt);
+    return body;
   }
 
   function renderNode(node) {
@@ -897,6 +971,8 @@
       row.append(open, box);
       foot.appendChild(row);
       el.append(badge, summary, note, foot);
+    } else if (node.type === 'box3d') {
+      el.appendChild(box3dNodeBody(node));
     } else if (node.type === 'subject' && !node.src) {
       const hint = document.createElement('div');
       hint.className = 'ph';
@@ -7042,6 +7118,7 @@
       if (kind === 'audio') return void addAudioNode();
       if (kind === 'tts') return openTtsPanel();
       if (kind === 'director') return addKind('director');
+      if (kind === 'box3d') return addKind('box3d');
       if (kind === 'subject') return addKind('subject');
       if (kind === '3d') return open3D();
       if (kind === 'timeline') return openCvTimeline();
@@ -7549,6 +7626,10 @@
     } else if (kind === 'director') {
       const spot = freeSpot(300, 190);
       addNode({ id: uuid(), type: 'director', title: '导演台', camera: { pan: 0, tilt: 0, zoom: 100 }, x: spot.x, y: spot.y, w: 300 });
+    } else if (kind === 'box3d') {
+      const spot = freeSpot(280, 300);
+      const node = addNode({ id: uuid(), type: 'box3d', title: '3D-BOX', boxId: '', prompt: '', x: spot.x, y: spot.y, w: 280 });
+      if (node) selectOnly(node.id);
     } else if (kind === 'subject') {
       const spot = freeSpot(260, 220);
       addNode({ id: uuid(), type: 'subject', name: '角色', anchor: '', x: spot.x, y: spot.y, w: 260 });
@@ -15233,6 +15314,9 @@
     const canvas = $('cv3DCanvas');
     if (!canvas) return;
     box3dCamList();
+    // 集合在主进程：先按缓存画出下拉与全部盒子列表，再回补一次，不阻塞浮层打开
+    box3dPaintBoxChrome();
+    void box3dSyncBoxes().then((data) => { if (data) box3dPaintBoxChrome(); });
     stage.classList.add('show');
     try {
       if (!window.QFrame3D) throw new Error('3D 模块未构建，请先运行 npm run build:app');
@@ -15240,7 +15324,7 @@
       window.QFrame3D.setProvider(box3dProvider);
       const info = window.QFrame3D.open(src);
       box3d = { canvas, cameras: src.cameras, camNode: src.camNode };
-      $('cv3DInfo').textContent = `节点 ${info.cardCount} 个 · 机位 ${info.cameraCount} 个 · 为画布空间的三维预览，不是第三方 3D 建模`;
+      $('cv3DInfo').textContent = box3dInfoText(info);
       $('cv3DStatus').textContent = '拖拽环绕 · 滚轮缩放 · 右键 / 空格平移 · 单击卡片选中 · Esc 退出';
     } catch (err) {
       box3d = null;
@@ -15256,6 +15340,8 @@
     if (!stage || !stage.classList.contains('show')) return false;
     if (window.QFrame3D) window.QFrame3D.close();
     box3d = null;
+    box3dSource = { id: '', name: '' };
+    if ($('cv3DBoxList')) $('cv3DBoxList').hidden = true;
     stage.classList.remove('show');
     return true;
   }
@@ -15263,6 +15349,278 @@
   function reset3DView() {
     if (!box3d || !window.QFrame3D) return;
     window.QFrame3D.reset();
+  }
+
+  /* ── 3D-BOX 多盒管理 ──
+     集合（id / 名称 / 当前用哪个）落在主进程 boxes.json，画布只做界面与场景重建。 */
+  const BOX3D_MISSING_TIP = '资源交接信息缺失或已过期，请返回 3D-BOX 重新导出';
+  let box3dBoxes = [];
+  let box3dActiveId = '';
+  /** 本次打开的来源节点：有值时在信息栏前缀显示「打开来源 3D-BOX：{name}」 */
+  let box3dSource = { id: '', name: '' };
+
+  function box3dBoxApi() {
+    const ns = window.studio && window.studio.box3d;
+    return ns && ns.box ? ns.box : null;
+  }
+
+  /** 读集合；通道不存在（旧 preload）或读失败都返回 null，由调用方决定怎么退 */
+  async function box3dSyncBoxes() {
+    const api3d = box3dBoxApi();
+    if (!api3d || typeof api3d.list !== 'function') return null;
+    try {
+      const data = await api3d.list();
+      if (!data || !data.ok) return null;
+      box3dBoxes = Array.isArray(data.boxes) ? data.boxes : [];
+      box3dActiveId = typeof data.activeId === 'string' ? data.activeId : '';
+      return data;
+    } catch {
+      return null;
+    }
+  }
+
+  function box3dBoxById(id) {
+    return box3dBoxes.find((box) => box.id === id) || null;
+  }
+
+  function box3dBoxName(id) {
+    const box = box3dBoxById(id);
+    return box ? box.name : '';
+  }
+
+  /** 当前盒子：activeId 有效时用它，否则退回第一个 */
+  function box3dCurrentId() {
+    if (box3dActiveId && box3dBoxById(box3dActiveId)) return box3dActiveId;
+    return box3dBoxes[0] ? box3dBoxes[0].id : '';
+  }
+
+  /** 画布上有多少个 box3d 节点指向这个盒子 */
+  function box3dRefCount(id) {
+    return cv.nodes.filter((node) => node && node.type === 'box3d' && node.boxId === id).length;
+  }
+
+  function box3dTimeText(value) {
+    const date = value ? new Date(value) : null;
+    if (!date || Number.isNaN(date.getTime())) return '时间未知';
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+
+  function box3dInfoText(info) {
+    const cards = info && Number.isFinite(info.cardCount) ? info.cardCount : 0;
+    const cameras = info && Number.isFinite(info.cameraCount) ? info.cameraCount : 0;
+    const base = `节点 ${cards} 个 · 机位 ${cameras} 个 · 为画布空间的三维预览，不是第三方 3D 建模`;
+    return box3dSource.id ? `打开来源 3D-BOX：${box3dSource.name || '3D-BOX'} · ${base}` : base;
+  }
+
+  function box3dPaintBoxSelect() {
+    const sel = $('cv3DBoxSel');
+    if (!sel) return;
+    sel.textContent = '';
+    if (!box3dBoxes.length) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = '暂无 3D-BOX';
+      sel.appendChild(opt);
+      sel.disabled = true;
+      return;
+    }
+    sel.disabled = false;
+    box3dBoxes.forEach((box) => {
+      const opt = document.createElement('option');
+      opt.value = box.id;
+      opt.textContent = box.name;
+      sel.appendChild(opt);
+    });
+    sel.value = box3dCurrentId();
+  }
+
+  function box3dPaintBoxList() {
+    const panel = $('cv3DBoxList');
+    if (!panel) return;
+    panel.textContent = '';
+    const head = document.createElement('div');
+    head.className = 'cv-3d-box-head';
+    const title = document.createElement('b');
+    title.textContent = '全部 3D-BOX';
+    const note = document.createElement('span');
+    note.className = 'cv-3d-box-note';
+    note.textContent = `${box3dBoxes.length} 个 · 当前 ${box3dBoxName(box3dCurrentId()) || '无'}`;
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'cv-3d-box-close';
+    close.textContent = '✕';
+    close.title = '收起';
+    close.onclick = () => { panel.hidden = true; };
+    head.append(title, note, close);
+    panel.appendChild(head);
+
+    const body = document.createElement('div');
+    body.className = 'cv-3d-box-body';
+    if (!box3dBoxes.length) {
+      const empty = document.createElement('div');
+      empty.className = 'cv-3d-box-empty';
+      empty.textContent = '还没有 3D-BOX，点「创建新 3D-BOX」新建一个';
+      body.appendChild(empty);
+    }
+    box3dBoxes.forEach((box) => {
+      const row = document.createElement('div');
+      row.className = 'cv-3d-box-row' + (box.id === box3dCurrentId() ? ' on' : '');
+      row.dataset.boxId = box.id;
+      const name = document.createElement('span');
+      name.className = 'cv-3d-box-name';
+      name.textContent = box.name;
+      const time = document.createElement('span');
+      time.className = 'cv-3d-box-time';
+      time.textContent = box3dTimeText(box.updatedAt || box.createdAt);
+      const refs = document.createElement('span');
+      refs.className = 'cv-3d-box-ref';
+      refs.textContent = `${box3dRefCount(box.id)} 个节点`;
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'cv-3d-box-del';
+      del.textContent = '✕';
+      del.title = '删除该 3D-BOX';
+      del.onclick = (event) => {
+        event.stopPropagation();
+        box3dRemoveBox(box.id, box.name);
+      };
+      row.append(name, time, refs, del);
+      row.onclick = () => { void box3dUseBox(box.id); };
+      body.appendChild(row);
+    });
+    panel.appendChild(body);
+  }
+
+  function box3dPaintBoxChrome() {
+    box3dPaintBoxSelect();
+    box3dPaintBoxList();
+  }
+
+  /** 切盒后重建场景：开着的走 rebuild（保留视角），关着的直接按新盒打开 */
+  function box3dRebuild() {
+    const opened = Boolean($('cv3DView') && $('cv3DView').classList.contains('show')
+      && window.QFrame3D && window.QFrame3D.state && window.QFrame3D.state.open && box3d);
+    if (!opened) return open3D();
+    const res = window.QFrame3D.dispatch('rebuild');
+    if (!res || !res.ok) return open3D();
+    $('cv3DInfo').textContent = box3dInfoText(res);
+    return undefined;
+  }
+
+  /** 切换当前 3D-BOX：主进程记当前盒子，画布这侧立刻重建 */
+  async function box3dUseBox(id) {
+    if (!id) return;
+    const api3d = box3dBoxApi();
+    if (api3d && typeof api3d.setActive === 'function') {
+      const res = await api3d.setActive(id);
+      if (!res || !res.ok) toast((res && res.error) || '切换 3D-BOX 失败');
+    }
+    box3dActiveId = id;
+    if (box3dSource.id) box3dSource = { id: box3dSource.id, name: box3dBoxName(id) || box3dSource.name };
+    box3dPaintBoxChrome();
+    box3dRebuild();
+  }
+
+  /**
+   * 打开 3D-BOX：来自 box3d 节点时先认领它的盒子，没有就新建一个并写回节点 boxId。
+   * 读不到集合（旧 preload）时退回原来的单盒打开方式，不拦用户。
+   */
+  async function open3DForNode(node) {
+    const target = node && node.type === 'box3d' ? node : null;
+    const data = await box3dSyncBoxes();
+    if (!data) {
+      box3dSource = { id: '', name: '' };
+      return open3D();
+    }
+    const api3d = box3dBoxApi();
+    let boxId = target ? String(target.boxId || '') : '';
+    // 节点指向已被删除的盒子：如实提示，不静默新建一个把引用糊过去
+    if (boxId && !box3dBoxById(boxId)) return toast(BOX3D_MISSING_TIP);
+    if (!boxId) {
+      boxId = box3dCurrentId();
+      if (!boxId && api3d && typeof api3d.create === 'function') {
+        const made = await api3d.create();
+        if (made && made.ok && made.box) {
+          boxId = made.box.id;
+          await box3dSyncBoxes();
+        }
+      }
+      if (boxId && target) {
+        target.boxId = boxId;
+        scheduleSave();
+      }
+    }
+    if (!boxId) return toast('没有可用的 3D-BOX，请先创建');
+    if (api3d && typeof api3d.setActive === 'function') {
+      const res = await api3d.setActive(boxId);
+      if (!res || !res.ok) toast((res && res.error) || '切换 3D-BOX 失败');
+    }
+    box3dActiveId = boxId;
+    box3dSource = target
+      ? { id: target.id, name: box3dBoxName(boxId) || target.title || '3D-BOX' }
+      : { id: '', name: '' };
+    box3dPaintBoxChrome();
+    open3D();
+    return undefined;
+  }
+
+  async function box3dCreateBox() {
+    const api3d = box3dBoxApi();
+    if (!api3d || typeof api3d.create !== 'function') return toast('3D-BOX 集合通道不可用');
+    const res = await api3d.create();
+    if (!res || !res.ok || !res.box) return toast((res && res.error) || '创建 3D-BOX 失败');
+    await box3dSyncBoxes();
+    await box3dUseBox(res.box.id);
+    const label = String(res.box.name || '').replace(/^3D-BOX\s*/i, '') || String(box3dBoxes.length);
+    toast(`已创建 3D-BOX ${label}`);
+    return undefined;
+  }
+
+  /** 删除一个 3D-BOX：画布上引用它的节点会失去入口，必须二次确认 */
+  function box3dRemoveBox(id, nameIn) {
+    const name = nameIn || box3dBoxName(id) || '3D-BOX';
+    const used = box3dRefCount(id);
+    openConfirm({
+      title: '删除 3D-BOX',
+      message: `将删除 3D-BOX「${name}」${used ? `，画布上有 ${used} 个节点引用它` : ''}。删除后画布上引用它的节点将无法打开。确定删除吗？`,
+      okText: '确认删除',
+      onOk: async () => {
+        const api3d = box3dBoxApi();
+        if (!api3d || typeof api3d.remove !== 'function') return toast('3D-BOX 集合通道不可用');
+        const res = await api3d.remove(id);
+        if (!res || !res.ok) return toast((res && res.error) || '删除 3D-BOX 失败');
+        await box3dSyncBoxes();
+        const next = box3dCurrentId();
+        if (next) await box3dUseBox(next);
+        else {
+          box3dActiveId = '';
+          box3dPaintBoxChrome();
+        }
+        toast(used ? BOX3D_MISSING_TIP : `已删除 ${/^3D-BOX/i.test(name) ? name : `3D-BOX ${name}`}`);
+        return undefined;
+      },
+    });
+  }
+
+  async function box3dDeleteCurrentBox() {
+    const data = await box3dSyncBoxes();
+    if (!data) return toast('3D-BOX 集合通道不可用');
+    box3dPaintBoxChrome();
+    const id = box3dCurrentId();
+    if (!id) return toast('当前没有可删除的 3D-BOX');
+    box3dRemoveBox(id);
+    return undefined;
+  }
+
+  function box3dToggleList() {
+    const panel = $('cv3DBoxList');
+    if (!panel) return;
+    const willShow = panel.hidden;
+    panel.hidden = !willShow;
+    if (!willShow) return;
+    box3dPaintBoxList();
+    void box3dSyncBoxes().then(() => box3dPaintBoxChrome());
   }
 
   /** 3D 视口截图：渲染层出 PNG，可落成图片节点或存进项目素材 */
@@ -16294,6 +16652,10 @@
     if ($('cv3DReset')) $('cv3DReset').onclick = reset3DView;
     if ($('cv3DShot')) $('cv3DShot').onclick = () => void box3dCapture('node');
     if ($('cv3DSave')) $('cv3DSave').onclick = () => void box3dCapture('asset');
+    if ($('cv3DBoxSel')) $('cv3DBoxSel').onchange = () => void box3dUseBox($('cv3DBoxSel').value);
+    if ($('cv3DBoxCreate')) $('cv3DBoxCreate').onclick = () => void box3dCreateBox();
+    if ($('cv3DBoxAll')) $('cv3DBoxAll').onclick = box3dToggleList;
+    if ($('cv3DBoxDelete')) $('cv3DBoxDelete').onclick = () => void box3dDeleteCurrentBox();
     if ($('cv3DCam')) {
       $('cv3DCam').onchange = () => {
         // 换机位：视锥随所选机位重画

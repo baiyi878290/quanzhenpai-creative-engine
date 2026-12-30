@@ -14,7 +14,9 @@
  *    GLB 导出（>10KB）、打组与删除；
  * 8. 模型库与云建模：model.list/add/remove、模型包 GLB 结构自洽与抽样加载、
  *    gen3d 未配置拒绝与 mock 全链路、高斯泼溅背景位两种格式；
- *    全程无渲染脚本异常。
+ * 9. 3D-BOX 节点与多盒管理：卡片元素与三条建议词、建议词写入 prompt、
+ *    空集合自动建盒并写回 boxId、组集合下拉 / 创建 / 全部列表 / 删除 / 切换落盘、
+ *    删除被引用盒与 boxId 失效时的统一提示；全程无渲染脚本异常。
  *
  * 用法：node scripts/verify-box3d.mjs
  */
@@ -116,6 +118,10 @@ async function main() {
 
   let cdp;
   const projects = [];
+  /** 3D-BOX 集合文件：门禁改造过就还原，测试不在数据目录留痕 */
+  let boxesFile = '';
+  let boxesBackup = null;
+  let boxesTouched = false;
   try {
     let wsUrl = '';
     for (let i = 0; i < 60; i += 1) {
@@ -948,9 +954,333 @@ async function main() {
     check('坏泼溅文件如实报错', Boolean(splatRun.bad?.ok === false && /不是 32 的倍数/.test(String(splatRun.bad.error || ''))),
       JSON.stringify({ error: splatRun.bad?.error }));
 
+    /* ── 3D-BOX 节点与多盒管理：卡片 / 建议词 / 集合下拉 / 增删切换 / 失效引用 ── */
+    // 集合落在 dataDir/box3d/boxes.json：先留一份原件，门禁结束原样写回，不污染用户数据
+    boxesFile = path.join(dataDir, 'box3d', 'boxes.json');
+    boxesBackup = fs.existsSync(boxesFile) ? fs.readFileSync(boxesFile) : null;
+    boxesTouched = true;
+    const boxesOnDisk = () => {
+      if (!fs.existsSync(boxesFile)) return { version: 1, activeId: '', boxes: [] };
+      return JSON.parse(fs.readFileSync(boxesFile, 'utf8'));
+    };
+    // 上一组用例把浮层留在了打开态：先关掉，从「未开窗 + 空集合」的干净前提开始
+    await cdp.evaluate(`(() => { window.mcodexCanvas.close3D(); return true; })()`);
+    await sleep(400);
+
+    // box.* 是「工具声明 + 主进程处理器」两段：任一段缺项，助手都会拿到未知操作
+    const toolSource = fs.readFileSync(path.join(ROOT, 'src', 'tools', 'box3d.ts'), 'utf8');
+    const BOX_OPS = ['box.list', 'box.create', 'box.set', 'box.rename', 'box.remove'];
+    const declaredBoxOps = BOX_OPS.filter((op) => toolSource.includes("'" + op + "'"));
+    check('box.* 集合 op 在 box3d 工具声明里齐全',
+      declaredBoxOps.length === BOX_OPS.length, `${declaredBoxOps.length}/${BOX_OPS.length}`);
+
+    const boxSurface = await cdp.evaluate(`(async () => {
+      const api3d = window.studio && window.studio.box3d ? window.studio.box3d.box : null;
+      const methods = api3d ? ['list', 'create', 'rename', 'remove', 'setActive'].filter((key) => typeof api3d[key] === 'function') : [];
+      if (methods.length !== 5) return { methods };
+      const empty = await api3d.list();
+      const made = await api3d.create('verify-toolbox');
+      const renamed = await api3d.rename(made.box.id, 'verify-toolbox-renamed');
+      const renamedName = ((await api3d.list()).boxes.find((box) => box.id === made.box.id) || {}).name || '';
+      const activated = await api3d.setActive(made.box.id);
+      const removed = await api3d.remove(made.box.id);
+      const after = await api3d.list();
+      const bogus = await api3d.setActive('box-not-exist');
+      return {
+        methods, empty, made, renamed, renamedName, activated, removed,
+        count: (after.boxes || []).length,
+        activeId: after.activeId,
+        bogus: { ok: bogus.ok, error: bogus.error },
+      };
+    })()`);
+    check('box.* 集合 op 主进程处理器全部可达（建/改名/切/删/列）',
+      Boolean(boxSurface.methods.length === 5 && boxSurface.empty?.ok === true && boxSurface.made?.ok
+        && boxSurface.renamed?.ok && boxSurface.renamedName === 'verify-toolbox-renamed'
+        && boxSurface.activated?.ok && boxSurface.removed?.ok
+        && boxSurface.count === 0 && boxSurface.activeId === ''
+        && boxSurface.bogus.ok === false && /没有找到 3D-BOX/.test(String(boxSurface.bogus.error || ''))),
+      JSON.stringify({ methods: boxSurface.methods, made: boxSurface.made?.box?.name, renamed: boxSurface.renamedName, left: boxSurface.count, bogus: boxSurface.bogus }));
+
+    const nodeCard = await cdp.evaluate(`(() => {
+      // 走用户同一条入口：双击画布空白呼出「添加节点」，再点 3D-BOX
+      const view = document.getElementById('cvViewport');
+      const rect = view.getBoundingClientRect();
+      view.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }));
+      const menu = document.getElementById('cvAddMenu');
+      const entry = menu.querySelector('button[data-add="box3d"]');
+      const menuOpen = menu.classList.contains('show');
+      const label = entry ? entry.textContent.trim() : '';
+      if (entry) entry.click();
+      const box = document.querySelector('.cv-node .cv-box3d');
+      if (!box) return { menuOpen, label, found: false };
+      const card = box.closest('.cv-node');
+      const open = box.querySelector('.cv-box3d-open');
+      const title = box.querySelector('.cv-text-try-title');
+      const tries = [...box.querySelectorAll('.cv-text-try')].map((el) => el.textContent.trim());
+      // 端口挂在节点卡片上（不在节点正文里）：一进一出两个 cv-port
+      const ports = card ? [...card.querySelectorAll('.cv-port')].map((el) => el.className) : [];
+      return {
+        menuOpen, label, found: true,
+        nodeId: card ? card.dataset.id : '',
+        type: card ? card.querySelector('.hd .ty').textContent.trim() : '',
+        svg: Boolean(box.querySelector('.cv-box3d-art svg')),
+        openText: open ? open.textContent.trim() : '',
+        tryTitle: title ? title.textContent.trim() : '',
+        tries,
+        textarea: Boolean(box.querySelector('textarea.cv-box3d-prompt')),
+        ports: ports.length,
+        portsIn: ports.filter((name) => /(^|\\s)in(\\s|$)/.test(name)).length,
+        portsOut: ports.filter((name) => /(^|\\s)out(\\s|$)/.test(name)).length,
+      };
+    })()`);
+    check('添加节点菜单可创建 3D-BOX 节点',
+      Boolean(nodeCard.menuOpen && nodeCard.label === '3D-BOX' && nodeCard.found && nodeCard.type === '3D-BOX'),
+      JSON.stringify({ menu: nodeCard.menuOpen, label: nodeCard.label, type: nodeCard.type, id: nodeCard.nodeId }));
+    check('3D-BOX 节点卡片元素齐全（图标 / 主按钮 / 尝试标题 / 建议 / 输入框 / 双端口）',
+      Boolean(nodeCard.svg && nodeCard.openText === '打开 3D-BOX' && nodeCard.tryTitle === '尝试:'
+        && nodeCard.tries.length === 3 && nodeCard.textarea
+        && nodeCard.ports === 2 && nodeCard.portsIn === 1 && nodeCard.portsOut === 1),
+      JSON.stringify({ svg: nodeCard.svg, open: nodeCard.openText, title: nodeCard.tryTitle, tries: nodeCard.tries.length, ports: `${nodeCard.portsIn}in/${nodeCard.portsOut}out` }));
+
+    const SUGGESTIONS = ['预演一段城市街头的警匪追车戏', '环绕香水瓶运镜，预演产品广告', '用多个镜头预演古装庭院对峙戏'];
+    check('3D-BOX 节点三条建议词逐字一致',
+      JSON.stringify(nodeCard.tries) === JSON.stringify(SUGGESTIONS), nodeCard.tries.join(' / '));
+
+    const SUGGEST = SUGGESTIONS[1];
+    const suggestion = await cdp.evaluate(`(() => {
+      const box = document.querySelector('.cv-node .cv-box3d');
+      const btn = [...box.querySelectorAll('.cv-text-try')].find((el) => el.textContent.trim() === ${JSON.stringify(SUGGEST)});
+      if (btn) btn.click();
+      const ta = box.querySelector('textarea.cv-box3d-prompt');
+      return { clicked: Boolean(btn), value: ta ? ta.value : '', toast: document.getElementById('toast').textContent.trim() };
+    })()`);
+    check('点建议按钮把文案写进节点 prompt 并提示已填入建议描述',
+      Boolean(suggestion.clicked && suggestion.value === SUGGEST && suggestion.toast === '已填入建议描述'),
+      JSON.stringify({ value: suggestion.value, toast: suggestion.toast }));
+
+    // 自动保存有节流：读回磁盘才说明文案真的写进了节点数据，而不只是改了 textarea
+    await sleep(2400);
+    const nodeSaved = await cdp.evaluate(`(async () => {
+      const data = await api.canvasLoad(${JSON.stringify(project.id)});
+      const nodes = (data && (data.data?.nodes || data.nodes)) || [];
+      return nodes.find((item) => item.id === ${JSON.stringify(nodeCard.nodeId)}) || null;
+    })()`);
+    check('建议词与空 boxId 随自动保存落盘',
+      Boolean(nodeSaved && nodeSaved.type === 'box3d' && nodeSaved.prompt === SUGGEST && nodeSaved.boxId === ''),
+      JSON.stringify({ type: nodeSaved?.type, prompt: nodeSaved?.prompt, boxId: nodeSaved?.boxId }));
+
+    // 集合为空时从卡片入口打开：必须自动建盒并写回节点，而不是只在内存里开个窗
+    const autoBox = await cdp.evaluate(`(async () => {
+      const open = document.querySelector('.cv-node .cv-box3d .cv-box3d-open');
+      if (open) open.click();
+      await new Promise((r) => setTimeout(r, 1800));
+      const list = await window.studio.box3d.box.list();
+      const sel = document.getElementById('cv3DBoxSel');
+      const first = (list.boxes || [])[0] || {};
+      return {
+        shown: document.getElementById('cv3DView').classList.contains('show'),
+        info: document.getElementById('cv3DInfo').textContent.trim(),
+        count: (list.boxes || []).length,
+        boxId: first.id || '',
+        name: first.name || '',
+        activeId: list.activeId,
+        options: sel ? [...sel.options].map((opt) => opt.textContent.trim()) : [],
+        selValue: sel ? sel.value : '',
+        selDisabled: sel ? sel.disabled : true,
+      };
+    })()`);
+    check('空集合从节点卡片打开会自动建盒并设为当前',
+      Boolean(autoBox.shown && autoBox.count === 1 && autoBox.boxId && autoBox.activeId === autoBox.boxId
+        && autoBox.selValue === autoBox.boxId && autoBox.selDisabled === false && autoBox.options.length === 1),
+      JSON.stringify({ count: autoBox.count, active: autoBox.activeId, options: autoBox.options }));
+    check('信息栏前缀标明打开来源 3D-BOX',
+      Boolean(autoBox.name && autoBox.info.startsWith('打开来源 3D-BOX：' + autoBox.name)),
+      autoBox.info.slice(0, 40));
+
+    await sleep(2400);
+    const nodeBound = await cdp.evaluate(`(async () => {
+      const data = await api.canvasLoad(${JSON.stringify(project.id)});
+      const nodes = (data && (data.data?.nodes || data.nodes)) || [];
+      return nodes.find((item) => item.id === ${JSON.stringify(nodeCard.nodeId)}) || null;
+    })()`);
+    check('自动建盒后节点 boxId 写回并落盘',
+      Boolean(nodeBound && nodeBound.boxId === autoBox.boxId),
+      JSON.stringify({ boxId: nodeBound?.boxId, box: autoBox.boxId }));
+
+    const chrome = await cdp.evaluate(`(() => {
+      const byId = (id) => document.getElementById(id);
+      const text = (id) => { const el = byId(id); return el ? el.textContent.trim() : ''; };
+      const list = byId('cv3DBoxList');
+      return {
+        sel: Boolean(byId('cv3DBoxSel')),
+        create: text('cv3DBoxCreate'),
+        all: text('cv3DBoxAll'),
+        del: text('cv3DBoxDelete'),
+        exit: text('cv3DExit'),
+        list: Boolean(list),
+        listHidden: Boolean(list && list.hidden),
+      };
+    })()`);
+    check('浮层多盒控件齐全（下拉 / 创建 / 全部 / 删除 / 列表容器 / 退出文案）',
+      Boolean(chrome.sel && chrome.create === '创建新 3D-BOX' && chrome.all === '查看全部 3D-BOX'
+        && chrome.del === '删除当前 3D-BOX' && chrome.exit === '退出 3D-BOX'
+        && chrome.list && chrome.listHidden),
+      JSON.stringify(chrome));
+
+    const madeBox = await cdp.evaluate(`(async () => {
+      document.getElementById('cv3DBoxCreate').click();
+      await new Promise((r) => setTimeout(r, 1800));
+      document.getElementById('cv3DBoxAll').click();
+      await new Promise((r) => setTimeout(r, 700));
+      const list = await window.studio.box3d.box.list();
+      const sel = document.getElementById('cv3DBoxSel');
+      const rows = [...document.querySelectorAll('#cv3DBoxList .cv-3d-box-row')];
+      const note = document.querySelector('#cv3DBoxList .cv-3d-box-note');
+      return {
+        count: (list.boxes || []).length,
+        activeId: list.activeId,
+        ids: (list.boxes || []).map((box) => box.id),
+        options: sel ? [...sel.options].map((opt) => opt.textContent.trim()) : [],
+        selValue: sel ? sel.value : '',
+        rows: rows.length,
+        rowIds: rows.map((row) => row.dataset.boxId),
+        onRows: rows.filter((row) => row.classList.contains('on')).map((row) => row.dataset.boxId),
+        panelShown: !document.getElementById('cv3DBoxList').hidden,
+        note: note ? note.textContent.trim() : '',
+        shown: document.getElementById('cv3DView').classList.contains('show'),
+      };
+    })()`);
+    const diskAfterCreate = boxesOnDisk();
+    check('创建新 3D-BOX 后下拉与全部列表同步到两盒',
+      Boolean(madeBox.count === 2 && madeBox.options.length === 2 && madeBox.rows === 2
+        && madeBox.ids.includes(madeBox.selValue) && madeBox.selValue === madeBox.activeId
+        && madeBox.rowIds.includes(madeBox.activeId)
+        && madeBox.onRows.length === 1 && madeBox.onRows[0] === madeBox.activeId
+        && madeBox.panelShown && /^2 个/.test(madeBox.note) && madeBox.shown),
+      JSON.stringify({ count: madeBox.count, options: madeBox.options, rows: madeBox.rows, note: madeBox.note }));
+    check('创建后新盒立即落盘为当前盒',
+      Boolean(diskAfterCreate && diskAfterCreate.activeId === madeBox.activeId
+        && (diskAfterCreate.boxes || []).length === 2),
+      JSON.stringify({ activeId: diskAfterCreate?.activeId, boxes: (diskAfterCreate?.boxes || []).length }));
+
+    const switchedBox = await cdp.evaluate(`(async () => {
+      const before = await window.studio.box3d.box.list();
+      // 切回第一个盒子（节点引用的那个）：下拉改值即走用户同一条 onchange
+      const target = before.boxes[0].id;
+      const sel = document.getElementById('cv3DBoxSel');
+      sel.value = target;
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 1800));
+      const after = await window.studio.box3d.box.list();
+      const rows = [...document.querySelectorAll('#cv3DBoxList .cv-3d-box-row')];
+      return {
+        target,
+        activeId: after.activeId,
+        selValue: sel.value,
+        onRows: rows.filter((row) => row.classList.contains('on')).map((row) => row.dataset.boxId),
+        shown: document.getElementById('cv3DView').classList.contains('show'),
+      };
+    })()`);
+    const diskAfterSwitch = boxesOnDisk();
+    check('切换 3D-BOX 后当前盒、下拉与落盘 activeId 一致',
+      Boolean(switchedBox.target === autoBox.boxId && switchedBox.activeId === switchedBox.target
+        && switchedBox.selValue === switchedBox.target
+        && switchedBox.onRows.length === 1 && switchedBox.onRows[0] === switchedBox.target
+        && switchedBox.shown
+        && diskAfterSwitch && diskAfterSwitch.activeId === switchedBox.target),
+      JSON.stringify({ target: switchedBox.target, active: switchedBox.activeId, disk: diskAfterSwitch?.activeId }));
+
+    // 列表行尾的删除按钮：删掉没有节点引用的那个盒子
+    const delFree = await cdp.evaluate(`(async () => {
+      const rows = [...document.querySelectorAll('#cv3DBoxList .cv-3d-box-row')];
+      const row = rows.find((item) => item.dataset.boxId !== ${JSON.stringify(autoBox.boxId)});
+      if (!row) return { found: false };
+      const targetId = row.dataset.boxId;
+      row.querySelector('.cv-3d-box-del').click();
+      await new Promise((r) => setTimeout(r, 500));
+      const msgShown = document.getElementById('cvConfirmPanel').classList.contains('show');
+      const msg = document.getElementById('cvConfirmMsg').textContent.trim();
+      document.getElementById('cvConfirmOk').click();
+      await new Promise((r) => setTimeout(r, 1800));
+      const after = await window.studio.box3d.box.list();
+      const sel = document.getElementById('cv3DBoxSel');
+      return {
+        found: true, targetId, msg, msgShown,
+        count: (after.boxes || []).length,
+        activeId: after.activeId,
+        toast: document.getElementById('toast').textContent.trim(),
+        options: sel ? [...sel.options].map((opt) => opt.textContent.trim()) : [],
+      };
+    })()`);
+    const diskAfterFree = boxesOnDisk();
+    check('删除无引用 3D-BOX 成功并回退到剩余盒',
+      Boolean(delFree.found && delFree.targetId !== autoBox.boxId && delFree.msgShown
+        // 无引用时确认文案里不该出现「N 个节点引用它」
+        && !delFree.msg.includes('个节点引用它') && delFree.count === 1
+        && delFree.activeId === autoBox.boxId && delFree.options.length === 1
+        && delFree.toast.startsWith('已删除')
+        && diskAfterFree && (diskAfterFree.boxes || []).length === 1
+        && diskAfterFree.activeId === autoBox.boxId),
+      JSON.stringify({ toast: delFree.toast, msg: delFree.msg, count: delFree.count, active: delFree.activeId, expect: autoBox.boxId }));
+
+    const delUsed = await cdp.evaluate(`(async () => {
+      document.getElementById('cv3DBoxDelete').click();
+      await new Promise((r) => setTimeout(r, 500));
+      const msgShown = document.getElementById('cvConfirmPanel').classList.contains('show');
+      const msg = document.getElementById('cvConfirmMsg').textContent.trim();
+      document.getElementById('cvConfirmOk').click();
+      await new Promise((r) => setTimeout(r, 1800));
+      const after = await window.studio.box3d.box.list();
+      const sel = document.getElementById('cv3DBoxSel');
+      return {
+        msg, msgShown,
+        count: (after.boxes || []).length,
+        activeId: after.activeId,
+        toast: document.getElementById('toast').textContent.trim(),
+        options: sel ? [...sel.options].map((opt) => opt.textContent.trim()) : [],
+      };
+    })()`);
+    check('删除被引用 3D-BOX 时二次确认并提示资源交接信息缺失',
+      Boolean(delUsed.msgShown && /1 个节点引用它/.test(delUsed.msg)
+        && delUsed.count === 0 && delUsed.activeId === ''
+        && delUsed.toast === '资源交接信息缺失或已过期，请返回 3D-BOX 重新导出'
+        && delUsed.options.length === 1 && delUsed.options[0] === '暂无 3D-BOX'),
+      JSON.stringify({ msg: delUsed.msg, toast: delUsed.toast, count: delUsed.count, options: delUsed.options }));
+
+    // 节点 boxId 指向已删除的盒子：只提示、不静默新建，也不假装打开
+    const stale = await cdp.evaluate(`(async () => {
+      window.mcodexCanvas.close3D();
+      await new Promise((r) => setTimeout(r, 500));
+      const closed = !document.getElementById('cv3DView').classList.contains('show');
+      document.getElementById('toast').textContent = '';
+      const open = document.querySelector('.cv-node .cv-box3d .cv-box3d-open');
+      if (open) open.click();
+      await new Promise((r) => setTimeout(r, 1800));
+      const after = await window.studio.box3d.box.list();
+      return {
+        closed,
+        toast: document.getElementById('toast').textContent.trim(),
+        count: (after.boxes || []).length,
+        shown: document.getElementById('cv3DView').classList.contains('show'),
+      };
+    })()`);
+    const diskAfterStale = boxesOnDisk();
+    check('节点 boxId 失效时提示资源交接缺失且不静默新建',
+      Boolean(stale.closed && stale.toast === '资源交接信息缺失或已过期，请返回 3D-BOX 重新导出'
+        && stale.count === 0 && !stale.shown
+        && diskAfterStale && (diskAfterStale.boxes || []).length === 0),
+      JSON.stringify({ closed: stale.closed, toast: stale.toast, count: stale.count, shown: stale.shown }));
+
     check('全程无渲染脚本异常', cdp.errors.length === 0, cdp.errors.slice(0, 2).join(' | '));
   } finally {
     try { for (const id of projects) await cdp?.evaluate(`api.deleteProject(${JSON.stringify(id)})`); } catch { /* 清理失败不掩盖结果 */ }
+    try {
+      // 还原 3D-BOX 集合：有原件写回原件，本来没有就清掉门禁生成的，用户数据不留痕
+      if (boxesTouched && boxesFile) {
+        if (boxesBackup) fs.writeFileSync(boxesFile, boxesBackup);
+        else if (fs.existsSync(boxesFile)) fs.unlinkSync(boxesFile);
+      }
+    } catch { /* 还原失败不掩盖结果 */ }
     try { cdp?.close(); } catch { /* 已关闭 */ }
     child.kill();
   }

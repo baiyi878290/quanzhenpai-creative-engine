@@ -314,6 +314,14 @@ contextBridge.exposeInMainWorld('studio', {
     /** 云/本地 3D 生成：status / config / create / place */
     gen3d: (op: string, params?: Record<string, unknown>) => ipcRenderer.invoke(CH_BOX3D.gen3d, { op, params }),
     saveModel: (name: string, base64: string) => ipcRenderer.invoke(CH_BOX3D.saveModel, { name, base64 }),
+    /** 3D-BOX 集合：主进程持 boxes.json，只走一条通道，用 op 区分动作 */
+    box: {
+      list: () => ipcRenderer.invoke(CH_BOX3D.box, { op: 'box.list', params: {} }),
+      create: (name?: string) => ipcRenderer.invoke(CH_BOX3D.box, { op: 'box.create', params: { name } }),
+      rename: (id: string, name: string) => ipcRenderer.invoke(CH_BOX3D.box, { op: 'box.rename', params: { id, name } }),
+      remove: (id: string) => ipcRenderer.invoke(CH_BOX3D.box, { op: 'box.remove', params: { id } }),
+      setActive: (id: string) => ipcRenderer.invoke(CH_BOX3D.box, { op: 'box.set', params: { id } }),
+    },
   },
   mcp: {
     list: () => ipcRenderer.invoke(CH_IPC.mcodexMcpList),

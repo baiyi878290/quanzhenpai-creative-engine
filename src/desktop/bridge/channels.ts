@@ -159,6 +159,8 @@ export const CH_BOX3D = {
   readModel: 'mcodex:box3d:read-model',
   gen3d: 'mcodex:box3d:gen3d',
   saveModel: 'mcodex:box3d:save-model',
+  /** 3D-BOX 集合管理（list / create / rename / remove / set），主进程本地处理 */
+  box: 'mcodex:box3d:box',
 } as const;
 
 export type CommandChannel = (typeof CH_COMMAND)[keyof typeof CH_COMMAND];

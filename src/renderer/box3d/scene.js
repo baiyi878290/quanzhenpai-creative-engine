@@ -14,6 +14,13 @@ const imageCache = new Map();
 const videoCache = new Map();
 const labelCache = new Map();
 
+/** 尺寸兜底：外来的 sizeOf 可能给 0（画布隐藏时量不到），0 尺寸的卡片等于不可见 */
+function safeSize(size) {
+  const w = Number(size && size.w);
+  const h = Number(size && size.h);
+  return { w: w > 0 ? w : 260, h: h > 0 ? h : 160 };
+}
+
 function labelTexture(node, size) {
   const key = [node.id, node.type, node.title, size.w, size.h].join('|');
   if (labelCache.has(key)) return labelCache.get(key);
@@ -101,7 +108,7 @@ export function buildScene(nodes, sizeOf) {
   cards.name = 'cards';
 
   const bounds = nodes.reduce((acc, node) => {
-    const size = sizeOf(node);
+    const size = safeSize(sizeOf(node));
     acc.minX = Math.min(acc.minX, node.x);
     acc.minY = Math.min(acc.minY, node.y);
     acc.maxX = Math.max(acc.maxX, node.x + size.w);
@@ -113,7 +120,7 @@ export function buildScene(nodes, sizeOf) {
   S.scale = 1 / Math.max(Math.max(1, bounds.maxX - bounds.minX), Math.max(1, bounds.maxY - bounds.minY), 1);
 
   S.cards = nodes.map((node) => {
-    const size = sizeOf(node);
+    const size = safeSize(sizeOf(node));
     const geo = new THREE.PlaneGeometry(1, 1);
     const mat = new THREE.MeshBasicMaterial({ map: cardTexture(node, size), transparent: true, side: THREE.DoubleSide });
     const mesh = new THREE.Mesh(geo, mat);
@@ -141,7 +148,7 @@ export function buildScene(nodes, sizeOf) {
 export function syncCards() {
   if (!S.scene) return;
   S.cards.forEach(({ node, mesh, outline }) => {
-    const size = S.sizeOf(node);
+    const size = safeSize(S.sizeOf(node));
     const depth = ((Number(node.z) || 1) % 12) * 0.02 - 0.12;
     mesh.position.set(
       (node.x + size.w / 2 - S.center.x) * S.scale,

@@ -171,6 +171,31 @@ async function main() {
     check('三维视口有真实布局尺寸（不是 0×0 的空渲染）', opened.w > 200 && opened.h > 100,
       JSON.stringify({ page: opened.page, viewport: `${opened.w}×${opened.h}` }));
     check('卡片数与可见节点数一致', opened.cards === SEED.nodes.length, `${opened.cards} 张`);
+
+    // 卡片必须真的画出来：曾经因为 canvas 量到的尺寸是 0，卡片被缩放到 0，只剩线框
+    const cardPixels = await cdp.evaluate(`(async () => {
+      const shot = await window.QFrame3D.capture();
+      const img = new Image();
+      img.src = shot.dataUrl;
+      await img.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let bright = 0;
+      let mid = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const sum = data[i] + data[i + 1] + data[i + 2];
+        if (sum > 300) bright += 1;
+        else if (sum > 60) mid += 1;
+      }
+      return { bright, mid, scales: window.QFrame3D.debug().cards.map((item) => item.scale.x) };
+    })()`);
+    check('卡片在视口里真的可见（不是只剩线框）',
+      Boolean(cardPixels.bright > 50 && cardPixels.mid > 5000 && cardPixels.scales.every((value) => value > 0.01)),
+      JSON.stringify(cardPixels));
     check('深度层数按节点 z 分层', opened.depths === new Set(SEED.nodes.map((n) => n.z % 12)).size, `${opened.depths} 层`);
     check('渲染器为 WebGL（three.js 接管）', /^webgl/.test(opened.state.renderer || ''), opened.state.renderer);
 

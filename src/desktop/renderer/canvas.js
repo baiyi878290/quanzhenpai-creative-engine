@@ -6234,7 +6234,14 @@
   }
 
   function nodeSize(node) {
-    return cv.sizes[node.id] || { w: node.w || 260, h: 160 };
+    // 测量缓存可能是 0：画布页隐藏时 offsetWidth/offsetHeight 全是 0，若直接采信，
+    // 3D-BOX 的卡片会被缩放到 0（真实发生过：视口里只剩线框）。零值一律回落到节点自身尺寸。
+    const cached = cv.sizes[node.id];
+    if (cached && cached.w > 0 && cached.h > 0) return cached;
+    return {
+      w: (cached && cached.w > 0 ? cached.w : 0) || node.w || 260,
+      h: (cached && cached.h > 0 ? cached.h : 0) || node.h || 160,
+    };
   }
 
   function arrange(kind) {

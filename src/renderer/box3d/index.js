@@ -220,7 +220,26 @@ export function debug() {
   } catch {
     api = 'none';
   }
-  return { ...info, renderer: api, bundle: 'three' };
+  return {
+    ...info,
+    renderer: api,
+    bundle: 'three',
+    // 卡片逐张自检：位置对但画不出来时，靠这里看材质与父级
+    cards: S.cards.map(({ node, mesh }) => {
+      const map = mesh.material ? mesh.material.map : null;
+      return {
+        id: node.id,
+        visible: mesh.visible,
+        parent: mesh.parent ? mesh.parent.name : '',
+        position: { x: +mesh.position.x.toFixed(3), y: +mesh.position.y.toFixed(3), z: +mesh.position.z.toFixed(3) },
+        scale: { x: +mesh.scale.x.toFixed(4), y: +mesh.scale.y.toFixed(4) },
+        hasMap: Boolean(map),
+        mapSize: map && map.image ? [map.image.width, map.image.height] : null,
+        opacity: mesh.material ? mesh.material.opacity : -1,
+        transparent: mesh.material ? mesh.material.transparent : false,
+      };
+    }),
+  };
 }
 
 /** 画布侧把「当前节点/机位来源」注入进来，AI 打开时按最新画布重建 */

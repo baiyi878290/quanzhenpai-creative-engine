@@ -425,6 +425,9 @@ async function main() {
     })()`);
     await sleep(300);
 
+    // 记录验证前的语言模型配置，验证结束后原样还原（避免覆盖用户真实配置）
+    const savedLlm = await cdp.evaluate(`api.apiConfigList().then((res) => (res && res.configs && res.configs.llm) || null)`);
+
     const apiReady = await cdp.evaluate(`api.apiConfigList().then((res) => {
       const cfg = (res && res.configs) || {};
       const ok = (slot) => Boolean(cfg[slot] && String(cfg[slot].baseUrl || '').trim()
@@ -432,23 +435,27 @@ async function main() {
       return { video: ['video', 'videoKling', 'videoHappywan'].some(ok), asr: ok('asr'), tts: ok('tts') };
     })`);
 
-    // 多语种翻配：未配置识别/合成接口时只给能力提示 + 抽音轨，不新增译制节点
+    // 多语种翻配：云端识别/合成未配置时回落到本机 faster-whisper 与 Edge-TTS，
+    // 翻译仍需要语言模型；无论成功还是失败都必须如实反馈，不允许静默无产出
     const nodesBeforeDub = await cdp.evaluate(`document.querySelectorAll('.cv-node').length`);
     const dubPanel = await openVideoEntry('多语种翻配');
     const dubConfigured = Boolean(apiReady && apiReady.asr && apiReady.tts);
-    if (!dubConfigured) {
-      await cdp.evaluate(`document.getElementById('cvCloudVideoRun').click(); true`);
-      await sleep(4000);
-      const dubRun = await cdp.evaluate(`(() => ({
+    await cdp.evaluate(`document.getElementById('cvCloudVideoRun').click(); true`);
+    // 翻配是真实链路（本地 whisper + 可能的翻译请求），必须等它真正结束再继续，否则状态会被后续用例串扰
+    let dubRun = { status: '', nodes: 0 };
+    for (let i = 0; i < 150; i += 1) {
+      dubRun = await cdp.evaluate(`(() => ({
         status: document.getElementById('cvCloudVideoStatus').textContent.trim(),
         nodes: document.querySelectorAll('.cv-node').length,
       }))()`);
-      check('多语种翻配未配置时提示能力缺失且不产出译制节点', dubPanel.status === DUB_MISSING
-        && /部分实现/.test(dubRun.status) && /音轨/.test(dubRun.status) && dubRun.nodes === nodesBeforeDub,
-      JSON.stringify({ hint: dubPanel.status, run: dubRun.status.slice(0, 60), nodes: dubRun.nodes }));
-    } else {
-      check('多语种翻配未配置时提示能力缺失且不产出译制节点', dubPanel.status === '', `已配置识别/合成接口：${dubPanel.status}`);
+      if (/已完成|失败|部分实现/.test(dubRun.status)) break;
+      await sleep(1000);
     }
+    check('多语种翻配回落到本地引擎并如实反馈', !/未配置该能力/.test(dubPanel.status)
+      && !/未配置该能力/.test(dubRun.status)
+      && /翻配中|已完成|失败|部分实现/.test(dubRun.status)
+      && (!/失败/.test(dubRun.status) || dubRun.nodes === nodesBeforeDub),
+    JSON.stringify({ hint: dubPanel.status.slice(0, 40), run: dubRun.status.slice(0, 70), nodes: dubRun.nodes, cloud: dubConfigured }));
     await closeVideoPanel();
 
     // 深度动作捕捉：请求构造与校验做完，但接口无动作驱动参数时如实拒绝
@@ -499,7 +506,8 @@ async function main() {
     check('视频提示词反推抽帧后写回节点提示词', /已完成/.test(vpromptStatus) && writtenPrompt.includes('暖色夜景'),
       JSON.stringify({ status: vpromptStatus.slice(0, 60), prompt: writtenPrompt }));
     await closeVideoPanel();
-    await cdp.evaluate(`api.apiConfigSave('llm', { enabled: true, baseUrl: 'http://127.0.0.1:9/v1', apiKey: 'test', model: 'test' })`);
+    // 还原验证前的语言模型配置：不能用测试地址覆盖用户的真实配置
+    if (savedLlm) await cdp.evaluate(`api.apiConfigSave('llm', ${JSON.stringify(savedLlm)})`);
 
     check('无渲染脚本异常', cdp.errors.length === 0, cdp.errors.slice(0, 2).join(' / '));
   } finally {

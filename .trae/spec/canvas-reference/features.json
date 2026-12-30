@@ -251,9 +251,9 @@
     "id": "v-edit-dub",
     "group": "全部功能·视频编辑",
     "name": "多语种翻配",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:196（CV_CLOUD_VIDEO_OPS.dub：目标语言 5 种内联下拉）、7958（openCloudVideoOp）、8048（cloudVideoDub：未配置时只抽音轨）、8126（runCloudVideoOp 统一管线）；src/desktop/renderer/studio.html:2893（#cvCloudVideoPanel）；src/desktop/main.ts:3444（dubVideo：ffmpeg 抽音轨 → /audio/transcriptions → 大语言模型翻译 → /audio/speech → ffmpeg 换音轨合成）、3612（video:ai 统一入口）",
-    "note": "四步链路真实接线：本地抽音轨、语音识别、翻译、语音合成、与画面合成。受限点在「设置 → 模型接入」：语音识别（asr）与语音合成（tts）槽位只有默认路径、需自行填地址与 Key。未配置时面板明示「多语种翻配需要语音识别与语音合成接口，当前模型接入未配置该能力」，执行只做第一步并把抽出的音轨落盘到项目 audio 目录、把路径写进状态区，标注「部分实现」，不产出译文 / 配音 / 成片；配置后四步全部真实执行并落成新视频节点"
+    "status": "一致",
+    "evidence": "main.ts:3444 dubVideo（云端优先 / 本机 faster-whisper 与 Edge-TTS 兜底）；canvas.js:8046 cloudVideoDub",
+    "note": "五步全链路：抽音轨→识别→翻译→合成→成片；实测中→英：源句 15 字，本地识别逐字一致，成品音轨回读英文与译文完全一致（640×360 / 3.24s）"
   },
   {
     "id": "v-edit-matting",

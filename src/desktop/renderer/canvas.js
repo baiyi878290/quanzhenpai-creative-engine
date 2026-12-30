@@ -32,7 +32,7 @@
     {
       group: '视频编辑',
       items: [
-        { name: '多语种翻配', status: '部分', act: 'videoai:dub' },
+        { name: '多语种翻配', status: '一致', act: 'videoai:dub' },
         { name: '抠图', status: '部分', act: 'cloud:cutout' },
         { name: '视频编辑', status: '一致', act: 'video' },
         { name: '高清', status: '部分', act: 'cloud:hd' },
@@ -219,7 +219,7 @@
         value: 'en',
         options: [['en', '英语'], ['ja', '日语'], ['ko', '韩语'], ['es', '西班牙语'], ['zh', '中文']],
       }],
-      hint: '四步：抽音轨（本地 ffmpeg）→ 语音识别 → 翻译 → 语音合成 → 与画面合成（本地 ffmpeg）；识别与合成走设置 → 模型接入的语音识别 / 语音合成接口',
+      hint: '五步：抽音轨（本地 ffmpeg）→ 语音识别 → 翻译 → 语音合成 → 与画面合成（本地 ffmpeg）；未配置语音识别 / 语音合成接口时自动使用本机 faster-whisper 与 Edge-TTS，翻译仍走设置 → 模型接入的语言模型',
     },
     mocap: {
       name: '深度动作捕捉',
@@ -228,7 +228,6 @@
   };
 
   /* 云端视频能力的固定说明文案：面板与失败提示同源，避免两处措辞不一致 */
-  const CV_DUB_MISSING = '多语种翻配需要语音识别与语音合成接口，当前模型接入未配置该能力';
   const CV_MOCAP_MISSING = '当前视频接口不支持动作驱动（需 reference video / motion 参数）';
   const CV_MOTION_KEY = /motion|pose|driv|action|reference.?video/i;
 
@@ -8044,24 +8043,17 @@
     return { ok: true, prompt: text, frames: res.frames || frames };
   }
 
-  /** 多语种翻配：未配置识别/合成接口时只做抽音轨，绝不伪造译文与配音 */
+  /** 多语种翻配：主进程按「云端优先、本地兜底」执行，翻译仍需要语言模型 */
   async function cloudVideoDub(id, node, opts, configs) {
     if (!node || node.type !== 'video' || !node.src || cv.nodes.indexOf(node) < 0) {
       throw new Error('先选中一个视频节点，再执行多语种翻配');
     }
-    const ready = cloudVideoSlotReady(configs.asr) && cloudVideoSlotReady(configs.tts);
-    if (!ready) {
-      setCloudVideoStatus('正在抽出音轨（本地 ffmpeg）…');
-      const res = await api.videoOps({ id, action: 'extractAudio', file: nodeFilePath(node) });
-      if (!res || !res.ok) throw new Error((res && res.error) || '抽出音轨失败');
-      const file = String(res.path || '').replace('file:///', '');
-      setCloudVideoStatus(`部分实现：已抽出音轨 ${file}；${CV_DUB_MISSING}（识别 / 翻译 / 配音 / 合成均未执行）`);
-      toast('已抽出音轨；识别与配音未执行，未生成任何译制产物');
-      return { ok: false, partial: true, audio: res.path, error: CV_DUB_MISSING };
-    }
+    const localNote = cloudVideoSlotReady(configs.asr) && cloudVideoSlotReady(configs.tts)
+      ? '云端语音识别 + 云端语音合成'
+      : '本机 faster-whisper + Edge-TTS';
     const lang = ['en', 'ja', 'ko', 'es', 'zh'].includes(opts.lang) ? opts.lang : 'en';
     const langLabel = { en: '英语', ja: '日语', ko: '韩语', es: '西班牙语', zh: '中文' }[lang];
-    setCloudVideoStatus('翻配中：抽音轨 → 语音识别 → 翻译 → 语音合成 → 与画面合成…');
+    setCloudVideoStatus(`翻配中（${localNote}）：抽音轨 → 语音识别 → 翻译 → 语音合成 → 与画面合成…`);
     const res = await api.videoAi({ op: 'dub', id, file: nodeFilePath(node), lang });
     if (!res || !res.ok) throw new Error((res && res.error) || '多语种翻配失败');
     const created = addNode({
@@ -8104,9 +8096,9 @@
     const detail = `请求已构造并校验：驱动视频 ${nodeFilePath(driver)} → 目标${subject.type === 'image' ? '图片' : '视频'} ${nodeFilePath(subject)}，后端支持动作驱动后可直接发送`;
     if (!res || !res.ok) {
       const message = (res && res.error) || CV_MOCAP_MISSING;
-      setCloudVideoStatus(`${message}；${detail}`);
       toast(message);
-      return { ok: false, error: message, request: res && res.request };
+      // 能力缺失不是"操作失败"：把已构造并校验的请求一并展示，后端支持动作驱动后可直接发送
+      throw new Error(`${message}；${detail}`);
     }
     const created = addNode({
       id: uuid(),

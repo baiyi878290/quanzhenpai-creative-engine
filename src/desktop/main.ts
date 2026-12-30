@@ -3643,7 +3643,7 @@ ipcMain.handle(
       // 深度动作捕捉（本地段）：DWPose 逐帧提骨架并落盘 skeleton.json，不产出视频、不下发服务商
       if (payload.action === 'poseExtract') {
         const result = await extractSkeleton(payload.file, path.join(dir, 'pose'), (percent) =>
-          videoProgress({ id: payload.id, nodeId: payload.id, stage: 'running', percent }),
+          videoProgress({ id: payload.id, nodeId: payload.id, stage: 'running', percent, elapsed: 0 }),
         );
         store().touch(payload.id);
         return {
@@ -3677,7 +3677,7 @@ ipcMain.handle(
           };
         }
         const result = await upscaleVideo(payload.file, target, factor, (percent) =>
-          videoProgress({ id: payload.id, nodeId: payload.id, stage: 'running', percent }),
+          videoProgress({ id: payload.id, nodeId: payload.id, stage: 'running', percent, elapsed: 0 }),
         );
         store().touch(payload.id);
         return {
@@ -3690,7 +3690,7 @@ ipcMain.handle(
       // 发丝级抠像：RMBG-1.4 逐帧推理 alpha，输出带 Alpha 的 ProRes 4444（权重缺失时明确报错并要求放置权重）
       if (payload.action === 'matteAI') {
         const result = await matteVideo(payload.file, target, (percent) =>
-          videoProgress({ id: payload.id, nodeId: payload.id, stage: 'running', percent }),
+          videoProgress({ id: payload.id, nodeId: payload.id, stage: 'running', percent, elapsed: 0 }),
         );
         store().touch(payload.id);
         return {

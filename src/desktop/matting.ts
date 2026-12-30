@@ -214,7 +214,7 @@ export async function matteVideo(input: string, output: string, onProgress?: (pe
 
   try {
     for await (const chunk of decoder.stdout as AsyncIterable<Buffer>) {
-      buffer = buffer.length ? Buffer.concat([buffer, chunk]) : chunk;
+      buffer = buffer.length ? Buffer.concat([buffer, chunk]) : Buffer.from(chunk);
       while (buffer.length >= frameBytes) {
         const frame = Buffer.from(buffer.subarray(0, frameBytes));
         buffer = buffer.subarray(frameBytes);

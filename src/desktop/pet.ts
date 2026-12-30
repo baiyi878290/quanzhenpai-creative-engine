@@ -107,14 +107,12 @@ export class DesktopPet {
     this.win = win;
     win.setAlwaysOnTop(true, 'floating');
     win.setMenu(null);
+    // Windows 上透明窗口在 show 之前调 setPosition 会被忽略（窗口停在系统默认位置），
+    // 所以定位必须放到显示之后；否则换屏 / 拔掉副屏后精灵会留在看不见的地方
     win.loadFile(path.join(app.getAppPath(), 'src/desktop/renderer/pet.html'));
     win.once('ready-to-show', () => {
-      if (this.state.x === null || this.state.y === null) {
-        this.resetPosition();
-      } else {
-        this.moveTo(this.state.x, this.state.y);
-      }
       win.showInactive();
+      this.applyInitialPosition();
     });
     win.on('closed', () => {
       this.win = null;
@@ -173,6 +171,25 @@ export class DesktopPet {
       Math.round(area.x + area.width - w - 32),
       Math.round(area.y + area.height - h - 32),
     );
+  }
+
+  /** 恢复保存位置：坐标不在任何屏幕里时回主屏右下角，避免精灵跑到看不见的地方 */
+  private applyInitialPosition(): void {
+    if (!this.win || this.win.isDestroyed()) return;
+    const { x, y, size } = this.state;
+    if (x !== null && y !== null) {
+      const visible = screen.getAllDisplays().some((display) => {
+        const area = display.workArea;
+        const cx = x + size / 2;
+        const cy = y + size / 2;
+        return cx >= area.x && cx <= area.x + area.width && cy >= area.y && cy <= area.y + area.height;
+      });
+      if (visible) {
+        this.moveTo(x, y);
+        return;
+      }
+    }
+    this.resetPosition();
   }
 
   /** 移动到指定坐标：先夹到所在屏幕工作区内，再以窗口真实位置回写状态 */

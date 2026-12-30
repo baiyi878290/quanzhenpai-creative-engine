@@ -4038,6 +4038,15 @@
             </div>
 
             <div style="border-top:1px solid var(--border);margin-top:4px;padding-top:6px">
+              <div class="cv-set-row"><span>音乐生成（ComfyUI）</span></div>
+              <input class="mini-input" id="vdMusicPrompt" placeholder="例：温暖钢琴 + 弦乐，90 BPM，30 秒" aria-label="音乐描述" style="width:100%;margin:4px 0" />
+              <div style="font-size:10.5px;color:var(--muted)">首次点击会要求选择一个 ComfyUI 音乐工作流文件（之后记住）；生成结果直接落成音频节点，不用再切到音频页。</div>
+              <div style="display:flex;justify-content:flex-end;margin:6px 0 8px">
+                <button class="btn" id="vdRunMusicMake">生成音乐并落成音频节点</button>
+              </div>
+            </div>
+
+            <div style="border-top:1px solid var(--border);margin-top:4px;padding-top:6px">
               <div class="cv-set-row"><span>视频抠像（纯色背景色键）</span>
                 <span style="display:flex;align-items:center;gap:6px">
                   <input id="vdChromaColor" type="color" value="#00ff00" aria-label="键色" style="width:44px;height:26px;padding:0;border:1px solid var(--border);border-radius:6px;background:none" />

@@ -9461,6 +9461,65 @@
     return videoStatus(`已应用镜头运动「${CV_CAMERA_LABEL[move] || move}」强度 ${strength}，生成时会写入 camera_control`);
   }
 
+  /** 画布内音乐生成：直接走本机 ComfyUI 工作流，产物落成音频节点（不再强制跳到音频页） */
+  function cvMusicWorkflow() {
+    try {
+      const raw = localStorage.getItem('cv.musicWorkflow');
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && parsed.text) return parsed;
+    } catch {
+      /* 本地缓存损坏时忽略，重新选择工作流 */
+    }
+    return null;
+  }
+
+  async function runCanvasMusicMake() {
+    if (!projectId()) return videoInputError('先打开或新建一个项目');
+    const prompt = String(($('vdMusicPrompt') && $('vdMusicPrompt').value) || '').trim();
+    if (!prompt) return videoInputError('先写一句音乐描述（风格 / 情绪 / 乐器 / 时长）');
+    const button = $('vdRunMusicMake');
+    if (button) button.disabled = true;
+    videoStatus('已提交 ComfyUI 音乐工作流，等待产出…');
+    try {
+      let workflow = cvMusicWorkflow();
+      if (!workflow) {
+        const picked = await api.pickComfyWorkflow();
+        if (!picked) return videoInputError('已取消：需要选择一个 ComfyUI 音乐工作流文件（会记住，下次不用再选）');
+        if (!picked.text) return videoInputError('工作流文件为空：' + picked.name);
+        workflow = { name: picked.name, text: picked.text };
+        try {
+          localStorage.setItem('cv.musicWorkflow', JSON.stringify(workflow));
+        } catch {
+          /* 配额不足就只在本次使用 */
+        }
+      }
+      const res = await api.comfyRun({ projectId: projectId(), workflow: workflow.text, prompt });
+      if (!res || !res.ok) return videoInputError((res && res.error) || 'ComfyUI 音乐生成失败');
+      const item = (res.items || []).find((entry) => entry && entry.path);
+      if (!item) return videoInputError('已提交任务，但 ComfyUI 没有返回文件路径');
+      const spot = freeSpot(280, 132);
+      const seconds = await probeAudioSeconds(item.path).catch(() => 0);
+      addNode({
+        id: uuid(),
+        type: 'audio',
+        title: `音乐 · ${prompt.slice(0, 14)}`,
+        src: item.path,
+        duration: seconds || undefined,
+        x: spot.x,
+        y: spot.y,
+        w: 280,
+      });
+      drawEdges();
+      positionEditorCards();
+      pushHistory();
+      scheduleSave();
+      videoStatus(`音乐已生成并落成音频节点：${item.name || item.path}（工作流 ${workflow.name}）`);
+      toast('音乐已生成');
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
   /** 深度动作捕捉（本地段）：DWPose 逐帧提骨架并落盘 skeleton.json，不下发服务商 */
   async function runVideoPoseExtract() {
     const node = currentVideoTarget();
@@ -15930,6 +15989,7 @@
     if ($('vdApplyCamera')) $('vdApplyCamera').onclick = applyVideoCamera;
     if ($('vdRunUpscaleAI')) $('vdRunUpscaleAI').onclick = runVideoUpscaleAI;
     if ($('vdRunPoseExtract')) $('vdRunPoseExtract').onclick = runVideoPoseExtract;
+    if ($('vdRunMusicMake')) $('vdRunMusicMake').onclick = runCanvasMusicMake;
     if ($('vdRunMatteAI')) $('vdRunMatteAI').onclick = runVideoMatteAI;
     $('vdRunChroma').onclick = runVideoChroma;
     $('vdRunCard').onclick = runVideoCard;

@@ -245,7 +245,7 @@
     "name": "音频",
     "status": "部分",
     "evidence": "src/desktop/renderer/canvas.js:7309（addAudioNode 仍导入本地音频）、7417（openTtsPanel 本地语音生成面板）、7456（runTtsGenerate 走 api.ttsSpeak → 逐段落成音频节点）、7398（probeAudioSeconds 用后端 ffmpeg 波形接口读真实时长）；src/desktop/main.ts:2224（tts:speak 传 --volume）；src/desktop/renderer/studio.html:3227（#cvTtsPanel）、2586（左轨「配音」入口）；scripts/verify-canvas-parity.mjs:1516-1530（两句中文 → 2 个音频节点，ffprobe 3.34s/3.17s，落在项目 audio/）",
-    "note": "画布内已能生成音频，但只限语音：文本 + 音色（本机 309 个 Edge-TTS 音色）+ 语速 + 音量，结果落成音频节点并自动插入画布，逐句生成时按换行拆段并显示每段 ffprobe 时长；未装 edge-tts / 断网时显示后端错误原文并提示改用导入本地音频。音乐生成需云端音乐模型，本机不做，面板内已写明边界"
+    "note": "画布内已能生成两类音频：①语音——文本 + 音色（本机 309 个 Edge-TTS 音色）+ 语速 + 音量，结果落成音频节点并自动插入画布，逐句生成时按换行拆段并显示每段 ffprobe 时长；未装 edge-tts / 断网时显示后端错误原文并提示改用导入本地音频。②音乐——新增画布内「音乐生成（ComfyUI）」：输入风格描述后首次选择一个 ComfyUI 音乐工作流文件（写入 localStorage 记住，之后不再选），走既有 api.comfyRun 提交并直接把产出落成音频节点，不再强制跳音频页；失败回写后端原文。状态仍为部分的原因：音乐链路只在接线层验证过（scripts/verify-music-canvas.mjs 8/8），本机 ComfyUI 未运行（脚本实测 unreachable）且没有内置默认音乐工作流，端到端出音乐需要先启动 ComfyUI 并备好工作流，因此未标一致"
   },
   {
     "id": "v-edit-dub",

@@ -6,6 +6,7 @@ import { bindControls, orbitBy, zoomBy, setView } from './controls.js';
 import { setCameras, currentCamera, setCamera } from './cameras.js';
 import { mountModels, modelOp, modelSummary } from './modeling.js';
 import { clearSplat, loadSplat, mountSplat, splatState } from './splat.js';
+import { playSequence } from './sequence.js';
 
 const bound = new WeakSet();
 let provider = null;
@@ -93,7 +94,7 @@ export function reset() {
 
 /** 需要已打开场景的指令：关闭后 renderer/scene/camera 已释放，直接执行只会抛错 */
 const SCENE_OPS = new Set([
-  'orbit', 'zoom', 'pan', 'reset', 'camera.set', 'node.focus', 'rebuild',
+  'orbit', 'zoom', 'pan', 'reset', 'camera.set', 'node.focus', 'rebuild', 'sequence.play',
   // 建模指令全部要求场景在场
   'prim.create', 'object.transform', 'object.duplicate', 'object.delete', 'object.group',
   'object.align', 'mesh.extrude', 'mesh.bevel', 'mesh.boolean', 'material.set',
@@ -187,6 +188,9 @@ export function dispatch(op, params) {
       invalidate();
       return { ok: true, ...stateOf() };
     }
+    case 'sequence.play':
+      return playSequence(p);
+
     case 'splat.load': {
       const result = loadSplat(p);
       if (result.ok) {

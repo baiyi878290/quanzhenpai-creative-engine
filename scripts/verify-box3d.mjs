@@ -695,6 +695,30 @@ async function main() {
       }
     }
 
+    /* ── 运镜 sequence.play：三关键帧必须走到末帧并精确停下 ── */
+    const sequence = await cdp.evaluate(`(async () => {
+      const before = window.QFrame3D.state;
+      const played = await window.QFrame3D.dispatch('sequence.play', {
+        keyframes: [
+          { yaw: 20, pitch: 15, dist: 2.4, duration: 0 },
+          { yaw: 120, pitch: 35, dist: 1.6, duration: 220 },
+          { yaw: 300, pitch: -10, dist: 3.1, target: { x: 0.1, y: -0.05, z: 0 }, duration: 220 },
+        ],
+      });
+      const after = window.QFrame3D.state;
+      return { played, beforeFrames: before.frames, after, before };
+    })()`);
+    check('sequence.play 三关键帧走到末帧并精确停住',
+      Boolean(sequence.played?.ok && sequence.played.finished === true
+        && Math.abs(sequence.after.yaw - 300) < 0.01
+        && Math.abs(sequence.after.pitch + 10) < 0.01
+        && Math.abs(sequence.after.dist - 3.1) < 0.01
+        && sequence.after.frames > sequence.beforeFrames),
+      JSON.stringify({ played: sequence.played && { ms: sequence.played.ms, yaw: sequence.played.yaw }, after: { yaw: sequence.after.yaw, pitch: sequence.after.pitch, dist: sequence.after.dist, frames: sequence.after.frames } }));
+    const tooLong = await cdp.evaluate(`window.QFrame3D.dispatch('sequence.play', { keyframes: [{ yaw: 0 }, { yaw: 90, duration: 9000 }] })`);
+    check('sequence.play 拒绝超过 7 秒的运镜', Boolean(tooLong?.ok === false && /上限/.test(String(tooLong.error || ''))),
+      JSON.stringify({ error: tooLong && tooLong.error }));
+
     /* ── 高斯泼溅背景位：.splat 与 3DGS .ply 两种格式各解析一次，再清掉 ── */
     const splatBytes = Buffer.alloc(32 * 3);
     for (let i = 0; i < 3; i += 1) {

@@ -28,6 +28,8 @@ const SCENE_OPS: Record<string, OpSpec> = {
   'camera.list': {},
   'node.list': {},
   capture: {},
+  // 运镜只动相机，不动场景内容，免确认
+  'sequence.play': {},
   // 背景位只影响观感、不动场景内容，免确认
   'splat.load': {},
   'splat.clear': {},
@@ -56,6 +58,7 @@ export const box3dTool: AgentTool = {
         '视口未打开时会自动打开；单条指令 8 秒内回传，超时会如实报错。',
         'capture 只返回尺寸与状态，不含像素；需要图片节点时让用户在画布上点「截图到节点」。',
         'splat.load 给场景铺高斯泼溅背景（.splat 或 3DGS 的 .ply，file 传本机绝对路径），只影响观感；splat.clear 去掉背景。',
+        'sequence.play 做运镜：keyframes 至少两帧，按顺序缓动到末帧，结束时视角精确停在末帧；总时长上限 7 秒，更长请拆成多段。',
       ].join(''),
       parameters: {
         type: 'object',
@@ -84,6 +87,11 @@ export const box3dTool: AgentTool = {
               nodeId: { type: 'string', description: 'node.focus：节点 id（先用 node.list 取）' },
               file: { type: 'string', description: 'splat.load：本机 .splat / .ply 背景文件绝对路径' },
               scale: { type: 'number', description: 'splat.load：点尺寸倍率，默认 1' },
+              keyframes: {
+                type: 'array',
+                description: 'sequence.play：关键帧数组，至少 2 个（起点+终点）；每帧 {yaw,pitch,dist,target?,duration?}，duration 单位毫秒，默认 800',
+                items: { type: 'object' },
+              },
             },
           },
         },

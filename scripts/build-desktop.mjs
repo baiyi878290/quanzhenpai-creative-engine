@@ -11,7 +11,7 @@ const common = {
   platform: 'node',
   target: 'node20',
   format: 'cjs',
-  external: ['electron'],
+  external: ['electron', 'onnxruntime-node'],
   logLevel: 'info',
 };
 

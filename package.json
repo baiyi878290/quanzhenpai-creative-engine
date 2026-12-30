@@ -18,6 +18,8 @@
     "dist:app": "node scripts/build-desktop.mjs --package",
     "verify:video": "node scripts/verify-video-node.mjs",
     "verify:canvas": "node scripts/verify-canvas-parity.mjs",
+    "verify:matte": "node scripts/verify-matte-ai.mjs",
+    "verify:video-region": "node scripts/verify-video-region.mjs",
     "verify:box3d": "node scripts/verify-box3d.mjs",
     "verify:assistant": "node scripts/verify-assistant-node.mjs",
     "fetch:models": "node scripts/fetch-models.mjs",
@@ -33,8 +35,12 @@
     "files": [
       "dist-desktop/**/*",
       "src/desktop/renderer/**/*",
+      "node_modules/onnxruntime-node/**/*",
       "build/icon.ico",
       "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/onnxruntime-node/**/*"
     ],
     "extraResources": [
       {
@@ -81,6 +87,7 @@
   "dependencies": {
     "@volcengine/tos-sdk": "^2.9.1",
     "dompurify": "^3.5.2",
-    "marked": "^18.4.4"
+    "marked": "^18.4.4",
+    "onnxruntime-node": "^1.31.1"
   }
 }

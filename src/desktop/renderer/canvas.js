@@ -9085,7 +9085,7 @@
   let videoRunning = false;
   const videoRunButtonIds = ['vdRunTrim', 'vdRunSpeed', 'vdRunGrade', 'vdRunRemoveSub', 'vdRunAudio', 'vdRunTransition',
     'vdRunCrop', 'vdRunShot', 'vdRunUpscale', 'vdRunChroma', 'vdRunCard', 'vdRunAudioSpeed', 'vdRunSplit', 'vdCutDetect',
-    'vdRunObjectRemove', 'vdRunElementReplace', 'vdRunMotionBrush',
+    'vdRunObjectRemove', 'vdRunElementReplace', 'vdRunMotionBrush', 'vdRunMatteAI',
     'vdCutSpeech', 'vdCutApply', 'vdWaveLoad', 'vdWaveApply'];
 
   function updateVideoRunButtons() {
@@ -9433,6 +9433,11 @@
       return videoStatus(`已记录镜头运动「${CV_CAMERA_LABEL[move] || move}」，但当前服务商不支持该参数，生成时不会下发；可改选可灵后重新应用`);
     }
     return videoStatus(`已应用镜头运动「${CV_CAMERA_LABEL[move] || move}」强度 ${strength}，生成时会写入 camera_control`);
+  }
+
+  /** 发丝级抠像：RMBG-1.4 逐帧出 alpha，输出带 Alpha 的 ProRes 4444（权重缺失时给放置指引） */
+  function runVideoMatteAI() {
+    return runVideoOp('matteAI', '发丝级抠像');
   }
 
   function runVideoUpscale() {
@@ -15870,6 +15875,7 @@
     if ($('vdRunElementReplace')) $('vdRunElementReplace').onclick = runVideoElementReplace;
     if ($('vdRunMotionBrush')) $('vdRunMotionBrush').onclick = runVideoMotionBrush;
     if ($('vdApplyCamera')) $('vdApplyCamera').onclick = applyVideoCamera;
+    if ($('vdRunMatteAI')) $('vdRunMatteAI').onclick = runVideoMatteAI;
     $('vdRunChroma').onclick = runVideoChroma;
     $('vdRunCard').onclick = runVideoCard;
     $('vdRunAudioSpeed').onclick = runAudioSpeed;

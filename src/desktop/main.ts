@@ -77,6 +77,7 @@ import type { AssistantPermission, AssistantSettings } from './assistant/types.j
 import { DesktopPet } from './pet.js';
 import { Box3dBridge } from './box3dBridge.js';
 import { Gen3dService } from './gen3d.js';
+import { matteVideo } from './matting.js';
 
 // 对外品牌已改为「全帧引擎 QuanFrame」：用户数据目录（含 data-dir.json 指针）仍沿用旧名，
 // 避免升级后找不到自定义数据目录；测试用 --user-data-dir 隔离时不覆盖，保证验证互不影响。
@@ -3537,7 +3538,7 @@ ipcMain.handle(
     _event,
     payload: {
       id: string;
-      action: 'trim' | 'speed' | 'grade' | 'transition' | 'extractAudio' | 'removeSub' | 'objectRemove' | 'elementReplace' | 'motionBrush';
+      action: 'trim' | 'speed' | 'grade' | 'transition' | 'extractAudio' | 'removeSub' | 'objectRemove' | 'elementReplace' | 'motionBrush' | 'matteAI';
       file: string;
       file2?: string;
       start?: number;
@@ -3550,14 +3551,14 @@ ipcMain.handle(
       motion?: { dx?: number; dy?: number; power?: number; duration?: number };
     },
   ) => {
-    const actions = ['trim', 'speed', 'grade', 'transition', 'extractAudio', 'removeSub', 'objectRemove', 'elementReplace', 'motionBrush'];
+    const actions = ['trim', 'speed', 'grade', 'transition', 'extractAudio', 'removeSub', 'objectRemove', 'elementReplace', 'motionBrush', 'matteAI'];
     if (!actions.includes(payload.action)) return { ok: false, error: '未知视频操作' };
     if (!payload.file || !fs.existsSync(payload.file)) return { ok: false, error: '源视频不存在' };
     const dir = store().dir(payload.id);
     const isAudio = payload.action === 'extractAudio';
     const outDir = path.join(dir, isAudio ? 'audio' : 'exports');
     fs.mkdirSync(outDir, { recursive: true });
-    const name = `${payload.action}-${Date.now()}.${isAudio ? 'mp3' : 'mp4'}`;
+    const name = `${payload.action}-${Date.now()}.${isAudio ? 'mp3' : payload.action === 'matteAI' ? 'mov' : 'mp4'}`;
     const target = path.join(outDir, name);
     const args: string[] = ['-y'];
     try {
@@ -3589,6 +3590,19 @@ ipcMain.handle(
         }
         store().touch(payload.id);
         return { ok: true, name, path: `file:///${target.replace(/\\/g, '/')}` };
+      }
+      // 发丝级抠像：RMBG-1.4 逐帧推理 alpha，输出带 Alpha 的 ProRes 4444（权重缺失时明确报错并要求放置权重）
+      if (payload.action === 'matteAI') {
+        const result = await matteVideo(payload.file, target, (percent) =>
+          videoProgress({ id: payload.id, nodeId: payload.id, stage: 'running', percent }),
+        );
+        store().touch(payload.id);
+        return {
+          ok: true,
+          name,
+          path: `file:///${target.replace(/\\/g, '/')}`,
+          matte: { provider: result.provider, frames: result.frames, width: result.width, height: result.height },
+        };
       }
       // 运动笔刷：把图片指定区域按方向与强度持续位移，生成局部运动短视频（本机实现，不吃外部接口）
       if (payload.action === 'motionBrush') {

@@ -379,9 +379,9 @@
     "id": "v-edit-smartmatte",
     "group": "全部功能·视频编辑",
     "name": "智能抠像",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:128（CV_CLOUD_OPS.matting）、7653（runCloudImageOp）、7636（cloudHasAlpha）、8491/8576/8595（掩膜模式）；src/desktop/renderer/studio.html:3357（涂抹/橡皮/反选）；src/desktop/main.ts:2793（images/edits + mask/size）",
-    "note": "图片侧接「模型接入」图片接口做主体/发丝分离，输出是否透明由后端决定，不透明时面板明确提示；视频侧已补本地色键抠像（CHROMAKEY → ProRes 4444 / VP9 WebM，含 Alpha 校验），但只对纯色背景有效，人物发丝级视频抠像仍需云端分割模型"
+    "status": "一致",
+    "evidence": "视频侧本地实现：src/desktop/matting.ts（RMBG-1.4 ONNX 逐帧推理，1024² 输入、sigmoid 出 alpha、双线性放大回原尺寸；DirectML 优先、CPU 回退；ffmpeg 双管道 rawvideo 流式处理，输出 ProRes 4444 带 Alpha + 原音轨复制的 .mov）；main.ts:3595（video:ops 的 matteAI 分支）；canvas.js:9438（runVideoMatteAI）、studio.html:4016（#vdRunMatteAI）；scripts/verify-matte-ai.mjs（9 条断言：provider=dml、15 帧一致、prores/yuva、分辨率与音轨保留）；图片侧沿用 canvas.js:128（CV_CLOUD_OPS.matting）与掩膜模式",
+    "note": "视频侧已从「只能色键」升级为模型级抠像：RMBG-1.4 逐帧推理 alpha，保留发丝与半透明边缘，输出带 Alpha 的 ProRes 4444 母版画面并原样复制音轨；权重不随安装包分发，按 QUANFRAME_MODEL_DIR → F:\\DevCache\\models → userData/models 查找，缺权重时直接给出放置路径而不是崩溃。性能：RTX 3060 关 DirectML 约 133ms/帧（1080p 25fps 素材约 8fps 处理速度），纯 CPU 约 2.8s/帧仅作降级兜底。边界：单帧独立推理，没有时序一致性约束，快速运动或虚实交界处可能有轻微闪烁；画面外扩与运动模糊区域仍需人工检查"
   },
   {
     "id": "v-edit-vprompt",

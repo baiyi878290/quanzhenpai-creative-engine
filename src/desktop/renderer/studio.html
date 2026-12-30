@@ -4012,9 +4012,11 @@
                 </span>
               </div>
               <div style="font-size:10.5px;color:var(--muted)">绿幕/蓝幕等纯色背景可抠；优先输出 ProRes 4444（Alpha），不支持时回退 VP9 WebM。</div>
-              <div style="display:flex;justify-content:flex-end;margin:6px 0 8px">
+              <div style="display:flex;justify-content:flex-end;gap:6px;margin:6px 0 8px">
                 <button class="btn" id="vdRunChroma">抠像并生成新节点</button>
+                <button class="btn" id="vdRunMatteAI">AI 发丝级抠像（ProRes 4444）</button>
               </div>
+              <div style="font-size:10.5px;color:var(--muted)">色键适合纯色背景；AI 发丝级抠像用 RMBG-1.4 逐帧出 alpha（保留半透明边缘），输出带 Alpha 的 ProRes 4444，权重放 F:\DevCache\models\rmbg-1.4\model.onnx，缺权重会直接提示路径。</div>
             </div>
 
             <div style="border-top:1px solid var(--border);margin-top:4px;padding-top:6px">

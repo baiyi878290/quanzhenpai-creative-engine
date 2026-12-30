@@ -151,6 +151,14 @@ export const CH_DESKTOP = {
   setEnabled: 'mcodex:desktop:set-enabled',
 } as const;
 
+/** 3D-BOX 双向请求通道：主进程发 op → 渲染层 QFrame3D 执行 → 回传结果 */
+export const CH_BOX3D = {
+  request: 'mcodex:box3d:request',
+  reply: 'mcodex:box3d:reply',
+  models: 'mcodex:box3d:models',
+  saveModel: 'mcodex:box3d:save-model',
+} as const;
+
 export type CommandChannel = (typeof CH_COMMAND)[keyof typeof CH_COMMAND];
 
 /** 参照画布对等 AI 助手：会话、运行、模型、插件和窗口 */

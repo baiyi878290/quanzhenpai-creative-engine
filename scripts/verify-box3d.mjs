@@ -6,7 +6,9 @@
  * 2. 阻尼环绕 / 滚轮缩放 / 平移三种交互真的改视角并出帧；
  * 3. AI 侧 dispatch 的 state/orbit/zoom/pan/node.list/node.focus/camera.list/capture 全通，
  *    capture 的输出尺寸必须等于视口布局尺寸（不接受 1×1 空图）；
- * 4. 关闭后停止出帧；全程无渲染脚本异常。
+ * 4. 关闭后停止出帧；
+ * 5. 双向通道：preload 四方法、渲染层串行桥、未开窗自动打开、模型索引与 GLB 落盘、
+ *    未知 id 回传被忽略；全程无渲染脚本异常。
  *
  * 用法：node scripts/verify-box3d.mjs
  */
@@ -258,6 +260,99 @@ async function main() {
     check('关闭后视口隐藏且停止出帧',
       !closed.shown && !closed.open && closed.after === closed.later,
       JSON.stringify(closed));
+
+    /* ── 双向通道：preload 暴露 / 渲染层串行桥 / 主进程模型索引与落盘 ── */
+    const surface = await cdp.evaluate(`(() => {
+      const api = window.studio && window.studio.box3d;
+      const bridge = window.mcodexBox3D;
+      return {
+        preload: Boolean(api && ['onRequest', 'reply', 'models', 'saveModel'].every((key) => typeof api[key] === 'function')),
+        bridge: Boolean(bridge && typeof bridge.handle === 'function'),
+        ready: Boolean(bridge && bridge.ready()),
+      };
+    })()`);
+    check('preload 暴露 box3d 四方法', surface.preload, JSON.stringify(surface));
+    check('渲染层桥已载入并识别到渲染层', surface.bridge && surface.ready, JSON.stringify(surface));
+
+    const modelsEmpty = await cdp.evaluate(`api.box3d.models()`);
+    // 模型包尚未落地时必须是「如实说没装」；模型包里程碑落地后这条要改成断言 installed:true 且 count>=200
+    check('未装模型包时索引如实说明',
+      Boolean(modelsEmpty && modelsEmpty.ok === true && modelsEmpty.installed === false
+        && modelsEmpty.count === 0 && /尚未安装/.test(String(modelsEmpty.note || ''))),
+      JSON.stringify({ installed: modelsEmpty?.installed, count: modelsEmpty?.count }));
+
+    const badModel = await cdp.evaluate(`(async () => {
+      try {
+        await api.box3d.saveModel('verify-bad', btoa('not-a-glb'));
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: (err && err.message) || String(err) };
+      }
+    })()`);
+    check('非 GLB 内容拒绝落盘且原文透传', badModel.ok === false && /GLB/.test(badModel.error), JSON.stringify(badModel));
+
+    // 12 字节最小 GLB 头：magic 'glTF' + version 2 + 总长度 12，用于验证落盘链路而不写入真实模型
+    const glbBase64 = await cdp.evaluate(`(() => {
+      const bytes = new Uint8Array(12);
+      bytes.set([0x67, 0x6c, 0x54, 0x46], 0);
+      const view = new DataView(bytes.buffer);
+      view.setUint32(4, 2, true);
+      view.setUint32(8, 12, true);
+      let bin = '';
+      bytes.forEach((value) => { bin += String.fromCharCode(value); });
+      return btoa(bin);
+    })()`);
+    const savedModel = await cdp.evaluate(`api.box3d.saveModel('verify-box3d', ${JSON.stringify(glbBase64)})`);
+    const savedFile = savedModel && savedModel.file ? savedModel.file : '';
+    check('合法 GLB 落盘到用户模型目录',
+      Boolean(savedModel && savedModel.ok && savedModel.bytes === 12 && savedFile && fs.existsSync(savedFile)),
+      JSON.stringify({ file: savedFile, bytes: savedModel?.bytes }));
+
+    const modelsAfter = await cdp.evaluate(`api.box3d.models('verify-box3d')`);
+    check('模型索引能列出刚落盘的 GLB',
+      Boolean(modelsAfter && modelsAfter.ok && modelsAfter.count === 1
+        && modelsAfter.models && modelsAfter.models[0].source === 'user'),
+      JSON.stringify({ count: modelsAfter?.count, name: modelsAfter?.models?.[0]?.name }));
+    // 门禁自己写进去的模型必须删掉，否则下次跑会多出一条
+    if (savedFile) fs.unlinkSync(savedFile);
+
+    // 自动打开 + 串行：先关窗，再并发发三条绝对指令，结果必须按提交顺序生效
+    const serial = await cdp.evaluate(`(async () => {
+      const bridge = window.mcodexBox3D;
+      const closedNow = await bridge.handle({ id: 9001, op: 'close' });
+      const [orbit, zoom, pan] = await Promise.all([
+        bridge.handle({ id: 9002, op: 'orbit', params: { yaw: 41, pitch: 12 } }),
+        bridge.handle({ id: 9003, op: 'zoom', params: { dist: 2.5 } }),
+        bridge.handle({ id: 9004, op: 'pan', params: { dx: 10, dy: 5 } }),
+      ]);
+      return {
+        closed: closedNow,
+        orbit,
+        zoom,
+        pan,
+        open: document.getElementById('cv3DView').classList.contains('show'),
+        stats: bridge.stats(),
+        state: window.QFrame3D.state,
+      };
+    })()`);
+    check('close 指令关掉浮层', serial.closed.ok === true && serial.closed.open === false, JSON.stringify(serial.closed));
+    check('未开窗时指令自动打开（回传 autoOpened）',
+      serial.orbit.ok === true && serial.orbit.autoOpened === true && serial.open,
+      JSON.stringify({ autoOpened: serial.orbit.autoOpened, open: serial.open }));
+    check('并发指令按提交顺序生效',
+      Boolean(serial.zoom.ok && serial.pan.ok && serial.state.yaw === 41
+        && Math.abs(serial.state.dist - 2.5) < 0.001 && serial.stats.running === 0 && serial.stats.queued === 0),
+      JSON.stringify({ yaw: serial.state.yaw, dist: serial.state.dist, stats: serial.stats }));
+
+    const junkReply = await cdp.evaluate(`(async () => {
+      try {
+        await window.studio.box3d.reply(987654, { ok: true });
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: (err && err.message) || String(err) };
+      }
+    })()`);
+    check('未知 id 回传被忽略且不抛错', junkReply.ok === true, JSON.stringify(junkReply));
 
     check('全程无渲染脚本异常', cdp.errors.length === 0, cdp.errors.slice(0, 2).join(' | '));
   } finally {

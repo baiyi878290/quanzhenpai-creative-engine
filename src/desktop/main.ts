@@ -74,6 +74,7 @@ import { MCP_CATALOG } from './mcpCatalog.js';
 import { createDesktopTools } from '../tools/desktop.js';
 import type { AssistantPermission, AssistantSettings } from './assistant/types.js';
 import { DesktopPet } from './pet.js';
+import { Box3dBridge } from './box3dBridge.js';
 
 // 对外品牌已改为「全帧引擎 QuanFrame」：用户数据目录（含 data-dir.json 指针）仍沿用旧名，
 // 避免升级后找不到自定义数据目录；测试用 --user-data-dir 隔离时不覆盖，保证验证互不影响。
@@ -657,6 +658,25 @@ registerAssistantIpc({
     return true;
   },
 });
+
+/**
+ * 3D-BOX 请求桥：主进程只负责推 op、等回传、超时与模型落盘。
+ * 场景状态与自动打开都在渲染层，避免主进程维护一份会失真的窗口状态。
+ */
+const box3dBridge = new Box3dBridge({
+  send: (channel, payload) => {
+    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return false;
+    win.webContents.send(channel, payload);
+    return true;
+  },
+  userModelDir: () => path.join(dataDir(), 'models'),
+  packDir: () => {
+    // 打包态读 resources/models，开发态读代码库里的 assets/models
+    const packaged = path.join(process.resourcesPath || '', 'models');
+    return fs.existsSync(packaged) ? packaged : path.join(app.getAppPath(), 'assets', 'models');
+  },
+});
+box3dBridge.install();
 
 function currentPack(): Pack | null {
   const { packDir } = readSettings();

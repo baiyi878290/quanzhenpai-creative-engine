@@ -16119,6 +16119,10 @@
     listReferences,
     createNode,
     openDirector3D,
+    // 3D-BOX：助手走 box3dBridge 时也要经过同一个门面，浮层才会真正显示、视口才有布局尺寸
+    open3D,
+    close3D,
+    is3DOpen: () => Boolean($('cv3DView') && $('cv3DView').classList.contains('show')),
     reload: () => {
       cv.loadedFor = null;
       return enter();

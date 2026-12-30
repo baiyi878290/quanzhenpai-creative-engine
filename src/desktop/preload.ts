@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { CH_ASSISTANT, CH_DESKTOP, CH_EVENT, CH_IPC, CH_LOCAL, CH_MEDIA } from './bridge/channels.js';
+import { CH_ASSISTANT, CH_BOX3D, CH_DESKTOP, CH_EVENT, CH_IPC, CH_LOCAL, CH_MEDIA } from './bridge/channels.js';
 import type { AssistantAttachment, AssistantSettings } from './assistant/types.js';
 
 contextBridge.exposeInMainWorld('studio', {
@@ -278,6 +278,23 @@ contextBridge.exposeInMainWorld('studio', {
     capabilities: () => ipcRenderer.invoke(CH_DESKTOP.capabilities),
     selfTest: (kind: string) => ipcRenderer.invoke(CH_DESKTOP.selfTest, { kind }),
     setEnabled: (enabled: boolean) => ipcRenderer.invoke(CH_DESKTOP.setEnabled, { enabled }),
+  },
+  /**
+   * 3D-BOX 双向请求通道
+   * 方案里的 onBox3dRequest / box3dReply / box3dModels / box3dSaveModel 收进 box3d 命名空间，
+   * 与 studio 下其他模块保持一致的调用形态。
+   */
+  box3d: {
+    /** 主进程发来的 op：{ id, op, params } */
+    onRequest: (cb: (payload: { id: number; op: string; params: Record<string, unknown> }) => void) => {
+      const fn = (_event: unknown, payload: never) => cb(payload);
+      ipcRenderer.on(CH_BOX3D.request, fn as never);
+      return () => ipcRenderer.removeListener(CH_BOX3D.request, fn as never);
+    },
+    /** 把执行结果按 id 回传给等待中的主进程 */
+    reply: (id: number, result: unknown) => ipcRenderer.send(CH_BOX3D.reply, { id, result }),
+    models: (query?: string) => ipcRenderer.invoke(CH_BOX3D.models, { query }),
+    saveModel: (name: string, base64: string) => ipcRenderer.invoke(CH_BOX3D.saveModel, { name, base64 }),
   },
   mcp: {
     list: () => ipcRenderer.invoke(CH_IPC.mcodexMcpList),

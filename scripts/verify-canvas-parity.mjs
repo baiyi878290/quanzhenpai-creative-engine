@@ -888,18 +888,31 @@ async function main() {
       && /翻配中|已完成|失败|部分实现/.test(dubRun.status)
       && (!/失败/.test(dubRun.status) || dubRun.nodes === nodesBeforeDub),
     JSON.stringify({ hint: dubPanel.status.slice(0, 40), run: dubRun.status.slice(0, 70), nodes: dubRun.nodes, cloud: dubConfigured }));
-    // 翻配是真实链路，本机 whisper + Edge-TTS 可能要几分钟；按钮仍是 disabled 就直接进下一条用例，
-    // 会让动作捕捉 / 提示词反推点不动运行按钮，把结果串成假失败。这里按按钮状态等到真正收尾。
-    for (let i = 0; i < 300; i += 1) {
-      const busy = await cdp.evaluate(`Boolean(document.getElementById('cvCloudVideoRun').disabled)`);
-      if (!busy) break;
+    // 翻配是真实链路，本机 whisper + Edge-TTS 可能要几分钟。必须等它真正收尾再进下一条用例：
+    // 状态仍写着「翻配中」或运行按钮仍 disabled 时，后面的动作捕捉 / 提示词反推点不动按钮，
+    // 会把结果串成假失败（症状是状态停在打开面板时的提示文案）。
+    let dubSettled = false;
+    let dubProbe = { status: dubRun.status, busy: true };
+    for (let i = 0; i < 420; i += 1) {
+      dubProbe = await cdp.evaluate(`(() => ({
+        status: document.getElementById('cvCloudVideoStatus').textContent.trim(),
+        busy: Boolean(document.getElementById('cvCloudVideoRun').disabled),
+      }))()`);
+      if (!/翻配中/.test(dubProbe.status) && !dubProbe.busy) { dubSettled = true; break; }
       await sleep(1000);
     }
+    check('翻配链路真正收尾后才进入后续用例（不把进行中状态带过去）', dubSettled,
+      JSON.stringify({ status: dubProbe.status.slice(0, 60), busy: dubProbe.busy }));
     await closeVideoPanel();
 
     // 深度动作捕捉：请求构造与校验做完，但接口无动作驱动参数时如实拒绝
     const nodesBeforeMocap = await cdp.evaluate(`document.querySelectorAll('.cv-node').length`);
     const mocapPanel = await openVideoEntry('深度动作捕捉');
+    const mocapBefore = await cdp.evaluate(`(() => ({
+      disabled: Boolean(document.getElementById('cvCloudVideoRun').disabled),
+      title: document.getElementById('cvCloudVideoTitle').textContent.trim(),
+      status: document.getElementById('cvCloudVideoStatus').textContent.trim(),
+    }))()`);
     await cdp.evaluate(`document.getElementById('cvCloudVideoRun').click(); true`);
     await sleep(1500);
     const mocapRun = await cdp.evaluate(`(() => ({
@@ -910,7 +923,8 @@ async function main() {
     }))()`);
     check('动作捕捉如实拒绝并保留已构造请求，不新增节点', mocapPanel.open && mocapRun.driver === 'n5'
       && mocapRun.subject && mocapRun.subject !== 'n5' && /动作驱动/.test(mocapRun.status)
-      && mocapRun.status.includes('请求已构造并校验') && mocapRun.nodes === nodesBeforeMocap, JSON.stringify(mocapRun));
+      && mocapRun.status.includes('请求已构造并校验') && mocapRun.nodes === nodesBeforeMocap,
+    JSON.stringify({ ...mocapRun, before: mocapBefore }));
     await closeVideoPanel();
 
     // 视频提示词反推：本地抽帧 + 视觉模型（本地 mock）→ 写回节点 prompt

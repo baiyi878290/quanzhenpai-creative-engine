@@ -1934,8 +1934,55 @@ function applyAppPreferences() {
     ? (systemThemeMedia.matches ? 'dark' : 'light')
     : info.theme;
   document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.skin = SKINS.some((s) => s.id === info.skin) ? info.skin : 'gold';
   document.body.classList.toggle('floating-layout', info.floatingLayout !== false);
   if (info.aiSuggestions === false) hideSuggestions();
+}
+
+/* ── 界面皮肤 ──
+   每套皮肤是一组 CSS 变量（见 studio.html 的 data-skin 块），
+   切换时连同该皮肤倾向的明暗一起写入设置，保证两处不打架。 */
+const SKINS = [
+  { id: 'gold', name: '金色暗夜', hint: '深黑底 + 金属金（默认）', mode: 'dark', sw: ['#0d0d0f', '#1e1e22', '#c9a94e'] },
+  { id: 'deepspace', name: '深空霓虹', hint: '纯黑 + 电蓝光斑', mode: 'dark', sw: ['#05050b', '#12172a', '#5b8cff'] },
+  { id: 'film', name: '胶片暖调', hint: '深棕黑 + 琥珀金', mode: 'dark', sw: ['#0a0806', '#1e1913', '#d6b26e'] },
+  { id: 'graphite', name: '石墨冷灰', hint: '中性冷灰 + 青绿点缀', mode: 'dark', sw: ['#0b0c0e', '#1a1e25', '#9aa4b4'] },
+  { id: 'ocean', name: '深海青', hint: '深青底 + 薄荷蓝', mode: 'dark', sw: ['#07100f', '#0e2528', '#48b6c0'] },
+  { id: 'noir', name: '黑白高对比', hint: '纯黑纯白 + 单点高光', mode: 'dark', sw: ['#000000', '#1c1c1c', '#e2e2e2'] },
+  { id: 'mono', name: '极简明快', hint: '白底 + 细边框 + 大圆角', mode: 'light', sw: ['#ffffff', '#f5f5f3', '#111110'] },
+  { id: 'paper', name: '米黄纸感', hint: '暖白 + 墨黑 + 朱红', mode: 'light', sw: ['#fffdf8', '#f6f1e6', '#b24a2e'] },
+  { id: 'cinema', name: '影院午夜', hint: '近黑 + 冷银幕光', mode: 'dark', sw: ['#05070a', '#131925', '#c4d6f0'] },
+  { id: 'amber', name: '琥珀夜戏', hint: '深棕红 + 暖橙调', mode: 'dark', sw: ['#0b0604', '#281910', '#ffa85c'] },
+  { id: 'mint', name: '薄荷清晓', hint: '浅青绿 + 墨绿描边', mode: 'light', sw: ['#fdfefd', '#eef5f2', '#2e7c6e'] },
+];
+
+function renderSkinGrid() {
+  const grid = $('skinGrid');
+  if (!grid) return;
+  const current = document.documentElement.dataset.skin || 'gold';
+  grid.innerHTML = '';
+  SKINS.forEach((skin) => {
+    const card = document.createElement('button');
+    card.className = 'skin-card' + (skin.id === current ? ' on' : '');
+    card.innerHTML = '<div class="skin-swatch"><i></i><i></i><i></i></div><div class="skin-name"></div>' +
+      '<div class="skin-hint"></div><span class="skin-on">使用中</span>';
+    card.querySelectorAll('.skin-swatch i').forEach((dot, i) => { dot.style.background = skin.sw[i]; });
+    card.querySelector('.skin-name').textContent = skin.name;
+    card.querySelector('.skin-hint').textContent = skin.hint;
+    card.onclick = () => applySkin(skin.id);
+    grid.appendChild(card);
+  });
+}
+
+async function applySkin(id) {
+  const skin = SKINS.find((s) => s.id === id) || SKINS[0];
+  try {
+    await persistSettings({ skin: skin.id, theme: skin.mode });
+    renderSkinGrid();
+    toast(`已切换到「${skin.name}」`);
+  } catch (err) {
+    toast('皮肤切换失败：' + (err && err.message ? err.message : String(err)));
+  }
 }
 
 systemThemeMedia.addEventListener('change', () => {
@@ -2007,6 +2054,7 @@ async function openSettings() {
   }
   applyAppPreferences();
   fillSettingsForm();
+  renderSkinGrid();
   $('modal').classList.add('show');
   switchSettingsPage(settingsPageCurrent);
   renderApiConfig();

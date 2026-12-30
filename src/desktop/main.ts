@@ -155,6 +155,8 @@ interface Settings {
   comfyDir: string;
   language: 'zh-CN';
   theme: 'system' | 'dark' | 'light';
+  /** 界面皮肤 id，取值见渲染层 SKINS；未知值回退 gold */
+  skin: string;
   floatingLayout: boolean;
   aiSuggestions: boolean;
   removeWatermark: boolean;
@@ -208,6 +210,7 @@ function defaultSettings(): Settings {
     comfyDir: '',
     language: 'zh-CN',
     theme: 'system',
+    skin: 'gold',
     floatingLayout: true,
     aiSuggestions: true,
     removeWatermark: true,
@@ -389,6 +392,10 @@ function normalizeSettingsPatch(next: Partial<Settings>): Partial<Settings> {
     if (source.theme !== 'system' && source.theme !== 'dark' && source.theme !== 'light') throw new Error('主题设置无效');
     patch.theme = source.theme;
   }
+  if (source.skin !== undefined) {
+    if (typeof source.skin !== 'string' || !/^[a-z][a-z0-9-]{1,23}$/.test(source.skin)) throw new Error('皮肤设置无效');
+    patch.skin = source.skin;
+  }
   if (source.closeBehavior !== undefined) {
     if (source.closeBehavior !== 'ask' && source.closeBehavior !== 'tray' && source.closeBehavior !== 'quit') {
       throw new Error('关闭行为设置无效');
@@ -426,6 +433,9 @@ function readSettings(): Settings {
     merged.theme = parsed.theme === 'dark' || parsed.theme === 'light' || parsed.theme === 'system'
       ? parsed.theme
       : fallback.theme;
+    merged.skin = typeof parsed.skin === 'string' && /^[a-z][a-z0-9-]{1,23}$/.test(parsed.skin)
+      ? parsed.skin
+      : fallback.skin;
     merged.closeBehavior = parsed.closeBehavior === 'tray' || parsed.closeBehavior === 'quit' || parsed.closeBehavior === 'ask'
       ? parsed.closeBehavior
       : fallback.closeBehavior;
@@ -841,6 +851,7 @@ ipcMain.handle(CH_IPC.studioInfo, () => {
     packRoles: currentPack()?.roles.length ?? 0,
     language: settings.language,
     theme: settings.theme,
+    skin: settings.skin,
     floatingLayout: settings.floatingLayout,
     aiSuggestions: settings.aiSuggestions,
     removeWatermark: settings.removeWatermark,

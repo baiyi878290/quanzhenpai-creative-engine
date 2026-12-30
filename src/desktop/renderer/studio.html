@@ -14,6 +14,8 @@
     --brand:#f2f2f4; --green:#4ade80; --red:#f87171; --amber:#fbbf24; --blue:#60a5fa;
     --r-card:16px; --r-ctrl:10px; --r-sm:8px;
     --glass-blur:18px;
+    /* 主题色以 RGB 分量暴露，供 rgba(var(--tint), .12) 拼接；皮肤只改这一处，组件自动跟随 */
+    --tint:201,169,78; --tint-2:96,165,250;
   }
 
 
@@ -22,6 +24,7 @@
     --bg:#e9e9e6; --main:#f4f4f1; --panel:rgba(255,255,255,.78); --card:rgba(255,255,255,.86); --card-hi:rgba(240,240,236,.92);
     --border:rgba(20,20,25,.09); --line:rgba(20,20,25,.07); --text:#21211f; --sub:#5a5a58; --muted:#7c7c78;
     --brand:#21211f; --green:#18864b; --red:#c84444; --amber:#9a6a09; --blue:#3274ba;
+    --tint:150,120,52; --tint-2:70,110,170;
   }
 
 
@@ -235,8 +238,8 @@
   body{
     /* 底色之上叠两团极淡光斑，给玻璃面板可折射的深浅变化；不用伪元素，避免成为 grid 子项 */
     background:
-      radial-gradient(1180px 620px at 82% -12%, rgba(201,169,78,.11), transparent 62%),
-      radial-gradient(900px 520px at 4% 112%, rgba(96,165,250,.07), transparent 60%),
+      radial-gradient(1180px 620px at 82% -12%, rgba(var(--tint),.11), transparent 62%),
+      radial-gradient(900px 520px at 4% 112%, rgba(var(--tint-2),.07), transparent 60%),
       var(--main);
     background-attachment:fixed;
     color:var(--text); overflow:hidden;
@@ -288,8 +291,8 @@
   /* hero 从"整幅位图"改为玻璃面板：光斑 + 极淡底纹，图片只做氛围不再铺满抢字 */
   .hero2{position:relative;margin-bottom:26px;border-radius:20px;overflow:hidden;border:1px solid rgba(255,255,255,.085);
     background:
-      radial-gradient(780px 340px at 86% -6%, rgba(201,169,78,.13), transparent 66%),
-      radial-gradient(520px 260px at 6% 118%, rgba(96,165,250,.06), transparent 62%),
+      radial-gradient(780px 340px at 86% -6%, rgba(var(--tint),.13), transparent 66%),
+      radial-gradient(520px 260px at 6% 118%, rgba(var(--tint-2),.06), transparent 62%),
       rgba(255,255,255,.018);
     backdrop-filter:blur(22px) saturate(1.2);
     box-shadow:inset 0 1px 0 rgba(255,255,255,.075),0 28px 70px rgba(0,0,0,.5)}
@@ -297,15 +300,15 @@
   .hero2::before{content:'';position:absolute;inset:0;pointer-events:none;opacity:.8;
     background:
       url("./assets/ui/hero/home-hero-dark.webp") right -90px top -70px / 680px auto no-repeat,
-      repeating-linear-gradient(115deg,rgba(201,169,78,.05) 0 1px,transparent 1px 96px);
+      repeating-linear-gradient(115deg,rgba(var(--tint),.05) 0 1px,transparent 1px 96px);
     -webkit-mask-image:radial-gradient(126% 126% at 80% 0%,#000 0%,transparent 66%);
     mask-image:radial-gradient(126% 126% at 80% 0%,#000 0%,transparent 66%)}
-  .hero2::after{content:'';position:absolute;left:0;right:0;bottom:0;height:1px;pointer-events:none;background:linear-gradient(90deg,transparent,rgba(201,169,78,.45) 22%,rgba(201,169,78,.55) 50%,rgba(201,169,78,.45) 78%,transparent)}
+  .hero2::after{content:'';position:absolute;left:0;right:0;bottom:0;height:1px;pointer-events:none;background:linear-gradient(90deg,transparent,rgba(var(--tint),.45) 22%,rgba(var(--tint),.55) 50%,rgba(var(--tint),.45) 78%,transparent)}
   .hero2-glow{display:none;position:absolute;right:-120px;bottom:-180px;width:620px;height:420px;background:radial-gradient(closest-side,rgba(232,196,96,.18),transparent 70%)}
   .hero2-in{position:relative;padding: var(--space-16) 30px 26px;display:flex;flex-direction:column;align-items:center;gap: var(--space-8)}
   .hero2-title{font-size:21px;font-weight:600;letter-spacing:.4px;color:#f2ecdd}
   .prompt-box{width:100%;max-width:780px;background:rgba(255,255,255,.035);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.09);border-radius:16px;padding:14px 16px 12px;transition:border-color .14s,background .14s}
-  .prompt-box:focus-within{border-color:rgba(201,169,78,.42);background:rgba(255,255,255,.052)}
+  .prompt-box:focus-within{border-color:rgba(var(--tint),.42);background:rgba(255,255,255,.052)}
   .prompt-box textarea{width:100%;height:72px;resize:none;background:none;border:none;outline:none;color:#e6e6e6;font-size: var(--fs-md);line-height:1.7;font-family:inherit}
   .prompt-bar{display:flex;align-items:center;gap: var(--space-4);margin-top: var(--space-2);flex-wrap:wrap;row-gap: var(--space-4)}
   .prompt-left{display:flex;gap: var(--space-3);flex-wrap:wrap;row-gap: var(--space-3)}
@@ -334,13 +337,13 @@
   .pcard.new{border-style:dashed;display:grid;place-items:center;color:#7a7a7a;font-size: var(--fs-base);height:auto}
   .tpl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(226px,1fr));gap: var(--space-6)}
   .tpl{position:relative;height:132px;border-radius:14px;overflow:hidden;border:1px solid var(--border);padding:16px;display:flex;flex-direction:column;justify-content:flex-end;text-align:left;
-    background:radial-gradient(130% 120% at 100% 0%,rgba(201,169,78,.10),transparent 58%),rgba(255,255,255,.045);
+    background:radial-gradient(130% 120% at 100% 0%,rgba(var(--tint),.10),transparent 58%),rgba(255,255,255,.045);
     backdrop-filter:blur(14px) saturate(1.15);box-shadow:inset 0 1px 0 rgba(255,255,255,.06);
     transition:border-color .16s,transform .16s,box-shadow .16s}
-  .tpl:hover{border-color:rgba(201,169,78,.34);transform:translateY(-2px);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 18px 36px rgba(0,0,0,.42)}
+  .tpl:hover{border-color:rgba(var(--tint),.34);transform:translateY(-2px);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 18px 36px rgba(0,0,0,.42)}
   .tpl .bg{position:absolute;inset:0;background:url('./assets/wallpaper.jpg') right -30px center / auto 190px no-repeat;opacity:.05}
   /* 常态只给单一符号，线稿封面收进 hover：避免缩小后一堆乱线 */
-  .tpl-glyph{position:absolute;right:16px;top:16px;width:26px;height:26px;color:rgba(201,169,78,.62);
+  .tpl-glyph{position:absolute;right:16px;top:16px;width:26px;height:26px;color:rgba(var(--tint),.62);
     fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;
     transition:color .2s,transform .2s}
   .tpl:hover .tpl-glyph{color:var(--gold-ink);transform:scale(1.06)}
@@ -350,7 +353,7 @@
   .tpl:hover .bg--cover{opacity:.42}
   .tpl .tt{position:relative;font-size: var(--fs-lg);font-weight:500;color:#ececef;margin-bottom: var(--space-1);letter-spacing:.2px}
   .tpl .dd{position:relative;font-size: var(--fs-sm);color:#85858e;line-height:1.5;max-width:62%}
-  .tpl .badge{position:absolute;top:12px;left:14px;font-size: var(--fs-xs);color:var(--gold-ink);border:1px solid rgba(201,169,78,.28);border-radius:999px;padding: var(--space-1) var(--space-4);background:rgba(28,24,14,.66);backdrop-filter:blur(6px)}
+  .tpl .badge{position:absolute;top:12px;left:14px;font-size: var(--fs-xs);color:var(--gold-ink);border:1px solid rgba(var(--tint),.28);border-radius:999px;padding: var(--space-1) var(--space-4);background:rgba(28,24,14,.66);backdrop-filter:blur(6px)}
 
   /* 首页入口卡 */
   .entry-row{display:grid;grid-template-columns:1.35fr 1fr;gap:14px;margin-bottom:26px}
@@ -1689,7 +1692,7 @@
   body.floating-layout .cv-gen,body.floating-layout .cv-dock,body.floating-layout .cv-panel{border-radius:16px;background:color-mix(in srgb,var(--panel) 92%,transparent);backdrop-filter:blur(14px);box-shadow:0 20px 52px rgba(0,0,0,.25)}
   body.floating-layout .cv-rail{box-shadow:0 12px 32px rgba(0,0,0,.2);backdrop-filter:blur(12px)}
   :root[data-theme="light"] .hero2{border-color:rgba(20,20,25,.085);
-    background:radial-gradient(780px 340px at 86% -6%,rgba(201,169,78,.10),transparent 66%),rgba(255,255,255,.58);
+    background:radial-gradient(780px 340px at 86% -6%,rgba(var(--tint),.10),transparent 66%),rgba(255,255,255,.58);
     box-shadow:inset 0 1px 0 #fff,0 22px 52px rgba(60,50,20,.10)}
   :root[data-theme="light"] .hero2-glow{display:none}
   /* 亮色下换成浅色 hero 位图，同样只做右上角渐隐光 */
@@ -1702,8 +1705,8 @@
   :root[data-theme="light"] .hero2-title,:root[data-theme="light"] .prompt-box textarea,:root[data-theme="light"] .pcard .nm,:root[data-theme="light"] .tpl .tt{color:var(--gray-700)}
   :root[data-theme="light"] .prompt-box{background:rgba(255,255,255,.62);border-color:rgba(20,20,25,.10)}
   :root[data-theme="light"] .pcard,:root[data-theme="light"] .pill{background:rgba(255,255,255,.60);border-color:rgba(20,20,25,.085)}
-  :root[data-theme="light"] .tpl{background:radial-gradient(130% 120% at 100% 0%,rgba(201,169,78,.14),transparent 58%),rgba(255,255,255,.62);border-color:rgba(20,20,25,.085)}
-  :root[data-theme="light"] .tpl-glyph{color:rgba(150,126,64,.72)}
+  :root[data-theme="light"] .tpl{background:radial-gradient(130% 120% at 100% 0%,rgba(var(--tint),.14),transparent 58%),rgba(255,255,255,.62);border-color:rgba(20,20,25,.085)}
+  :root[data-theme="light"] .tpl-glyph{color:rgba(var(--tint),.72)}
   :root[data-theme="light"] .tpl:hover .tpl-glyph{color:#7a5c10}
   /* 亮色下不反相：线稿只在 hover 时以极淡暗纹浮现 */
   :root[data-theme="light"] .tpl .bg--cover{opacity:0;filter:none}
@@ -1887,6 +1890,104 @@
     .role-grid{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
     .editor{grid-template-columns:170px minmax(0,1fr) 300px}
   }
+  /* ── 皮肤族（8 套，写在最后以覆盖上面的默认主题）──
+     皮肤决定「配色气质」：主题色、光斑倾向、表面明暗；明暗本身仍由 data-theme 决定。
+     切换自带明暗倾向的皮肤（mono / paper）时会同时把 data-theme 设成 light。 */
+  :root[data-skin="deepspace"]{--tint:91,140,255;--tint-2:168,85,247;
+    --gold:#5b8cff;--gold-strong:#4a72cc;--gold-line:#2b3a5c;--gold-line-soft:#243047;
+    --accent:#5b8cff;--accent-soft:#131b2c;--accent-line:#2b3a5c;--accent-line-soft:#243047;
+    --cv-accent:#5b8cff;--cv-accent-soft:#131b2c;--bg:#05050b;--main:#08080f}
+
+  :root[data-skin="film"]{--tint:214,178,110;--tint-2:150,90,60;
+    --gold:#d6b26e;--gold-strong:#b8975a;--gold-line:#4a3d26;--gold-line-soft:#3a301e;
+    --accent:#d6b26e;--accent-soft:#2a2118;--accent-line:#4a3d26;--accent-line-soft:#3a301e;
+    --cv-accent:#d6b26e;--cv-accent-soft:#2a2118;--bg:#0a0806;--main:#0c0a08;
+    --panel:rgba(30,23,17,.80);--card:rgba(38,30,22,.68);--card-hi:rgba(50,40,29,.78)}
+
+  :root[data-skin="graphite"]{--tint:150,160,175;--tint-2:60,200,170;
+    --gold:#9aa4b4;--gold-strong:#7d8797;--gold-line:#39414d;--gold-line-soft:#2e353f;
+    --accent:#9aa4b4;--accent-soft:#1a1e25;--accent-line:#39414d;--accent-line-soft:#2e353f;
+    --cv-accent:#9aa4b4;--cv-accent-soft:#1a1e25;--bg:#0b0c0e;--main:#0d0e11}
+
+  :root[data-skin="ocean"]{--tint:64,180,190;--tint-2:80,120,220;
+    --gold:#48b6c0;--gold-strong:#3b939c;--gold-line:#204b4f;--gold-line-soft:#1a3d40;
+    --accent:#48b6c0;--accent-soft:#0e2528;--accent-line:#204b4f;--accent-line-soft:#1a3d40;
+    --cv-accent:#48b6c0;--cv-accent-soft:#0e2528;--bg:#07100f;--main:#091413}
+
+  :root[data-skin="noir"]{--tint:235,235,235;--tint-2:150,150,150;
+    --gold:#e2e2e2;--gold-strong:#a8a8a8;--gold-line:#4a4a4a;--gold-line-soft:#333;
+    --accent:#e2e2e2;--accent-soft:#1c1c1c;--accent-line:#4a4a4a;--accent-line-soft:#333;
+    --cv-accent:#e2e2e2;--cv-accent-soft:#1c1c1c;--bg:#000;--main:#070707;
+    --border:rgba(255,255,255,.11);--line:rgba(255,255,255,.08)}
+
+  /* ── 亮色系皮肤：白/暖白底，去掉玻璃与底纹，靠描边与字重分层 ── */
+  :root[data-skin="mono"]{--tint:24,24,22;--tint-2:90,90,88;
+    --bg:#fbfbfa;--main:#ffffff;--panel:rgba(255,255,255,.94);--card:#ffffff;--card-hi:#f5f5f3;
+    --border:#e8e8e4;--line:#efefeb;--text:#0e0e0d;--sub:#66665f;--muted:#8d8d85;
+    --gold:#111110;--gold-strong:#33332f;--gold-line:#d8d8d2;--gold-line-soft:#e6e6e0;
+    --gold-ink:#111110;--accent:#111110;--accent-ink:#111110;--accent-soft:#f2f2ef;
+    --accent-line:#dcdcd6;--accent-line-soft:#ebebe6;--cv-accent:#111110;--cv-accent-soft:#f2f2ef;
+    --r-card:18px;--r-ctrl:12px;--r-sm:9px}
+  :root[data-skin="paper"]{--tint:178,74,46;--tint-2:150,120,60;
+    --bg:#faf7f0;--main:#fffdf8;--panel:rgba(255,253,248,.94);--card:#fffdf8;--card-hi:#f6f1e6;
+    --border:#e7dfd0;--line:#f0e9dc;--text:#231f1a;--sub:#6b6355;--muted:#948b7b;
+    --gold:#9a6a2e;--gold-strong:#7d5524;--gold-line:#ddcdae;--gold-line-soft:#e9dec6;
+    --gold-ink:#7d5524;--accent:#b24a2e;--accent-ink:#8c3a22;--accent-soft:#f8ece5;
+    --accent-line:#e4c4b6;--accent-line-soft:#f0dcd2;--cv-accent:#b24a2e;--cv-accent-soft:#f8ece5;
+    --r-card:14px;--r-ctrl:9px}
+  /* 极简与纸感不需要玻璃：纯色面更干净，也省一次合成 */
+  :root[data-skin="mono"] aside,:root[data-skin="mono"] .card,:root[data-skin="mono"] .tpl,
+  :root[data-skin="mono"] .pcard,:root[data-skin="mono"] .proj,:root[data-skin="mono"] .prompt-box,
+  :root[data-skin="mono"] .pill,:root[data-skin="mono"] .tpl .badge,
+  :root[data-skin="paper"] aside,:root[data-skin="paper"] .card,:root[data-skin="paper"] .tpl,
+  :root[data-skin="paper"] .pcard,:root[data-skin="paper"] .proj,:root[data-skin="paper"] .prompt-box,
+  :root[data-skin="paper"] .pill,:root[data-skin="paper"] .tpl .badge{backdrop-filter:none}
+  :root[data-skin="mono"] body,:root[data-skin="paper"] body{background:var(--main)}
+  :root[data-skin="mono"] .hero2{background:#fff;box-shadow:0 2px 16px rgba(0,0,0,.045)}
+  :root[data-skin="mono"] .hero2::before{opacity:.22}
+  :root[data-skin="mono"] .tpl{box-shadow:0 1px 3px rgba(0,0,0,.04)}
+  :root[data-skin="paper"] .hero2{background:#fffdf8;box-shadow:0 2px 16px rgba(120,90,40,.07)}
+  /* 浅色皮肤上 badge 要反过来，否则是一片深色药丸 */
+  :root[data-skin="mono"] .tpl .badge{background:#fff;border-color:#dcdcd6;color:#33332f}
+  :root[data-skin="paper"] .tpl .badge{background:#fffdf8;border-color:#e4c4b6;color:#8c3a22}
+  /* ── 扩展皮肤：影院午夜（冷银幕）/ 琥珀夜戏（暖橙）/ 薄荷清晓（浅青绿）── */
+  :root[data-skin="cinema"]{--tint:196,214,240;--tint-2:90,120,180;
+    --gold:#c4d6f0;--gold-strong:#93a9c8;--gold-line:#3a4557;--gold-line-soft:#2c3542;--gold-ink:#e6eefc;
+    --accent:#c4d6f0;--accent-ink:#e6eefc;--accent-soft:#141b26;--accent-line:#3a4557;--accent-line-soft:#2c3542;
+    --cv-accent:#c4d6f0;--cv-accent-soft:#141b26;--bg:#05070a;--main:#070a0f;
+    --panel:rgba(14,19,27,.78);--card:rgba(19,25,35,.66);--card-hi:rgba(28,36,49,.76);
+    --border:rgba(196,214,240,.10);--line:rgba(196,214,240,.07);--r-card:12px}
+
+  :root[data-skin="amber"]{--tint:255,168,92;--tint-2:200,80,60;
+    --gold:#ffa85c;--gold-strong:#d1863f;--gold-line:#553a22;--gold-line-soft:#3f2c1a;--gold-ink:#ffd9b0;
+    --accent:#ffa85c;--accent-ink:#ffd9b0;--accent-soft:#2a1a10;--accent-line:#553a22;--accent-line-soft:#3f2c1a;
+    --cv-accent:#ffa85c;--cv-accent-soft:#2a1a10;--bg:#0b0604;--main:#0e0806;
+    --panel:rgba(30,18,12,.80);--card:rgba(40,25,16,.68);--card-hi:rgba(54,34,22,.78)}
+
+  :root[data-skin="mint"]{--tint:46,124,110;--tint-2:120,150,90;
+    --bg:#f6faf8;--main:#fdfefd;--panel:rgba(253,254,253,.94);--card:#fdfefd;--card-hi:#eef5f2;
+    --border:#dbe7e2;--line:#e8f0ec;--text:#152622;--sub:#5a6f69;--muted:#879a95;
+    --gold:#2e7c6e;--gold-strong:#256356;--gold-line:#b9d6cd;--gold-line-soft:#d0e3dc;--gold-ink:#256356;
+    --accent:#2e7c6e;--accent-ink:#256356;--accent-soft:#e6f2ee;--accent-line:#b9d6cd;--accent-line-soft:#d0e3dc;
+    --cv-accent:#2e7c6e;--cv-accent-soft:#e6f2ee;--r-card:16px;--r-ctrl:10px}
+  /* mint 与前面两套浅色皮肤共用「去玻璃 + 浅色徽标」处理 */
+  :root[data-skin="mint"] aside,:root[data-skin="mint"] .card,:root[data-skin="mint"] .tpl,
+  :root[data-skin="mint"] .pcard,:root[data-skin="mint"] .proj,:root[data-skin="mint"] .prompt-box,
+  :root[data-skin="mint"] .pill,:root[data-skin="mint"] .tpl .badge{backdrop-filter:none}
+  :root[data-skin="mint"] body{background:var(--main)}
+  :root[data-skin="mint"] .hero2{background:#fdfefd;box-shadow:0 2px 16px rgba(30,80,70,.07)}
+  :root[data-skin="mint"] .tpl .badge{background:#fdfefd;border-color:#b9d6cd;color:#256356}
+  /* 皮肤选择器 */
+  .skin-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(152px,1fr));gap:10px;padding:2px 0 6px}
+  .skin-card{position:relative;text-align:left;border:1px solid var(--border);border-radius:12px;padding:10px 11px;background:var(--card);transition:border-color .14s,transform .14s}
+  .skin-card:hover{transform:translateY(-1px);border-color:rgba(var(--tint),.4)}
+  .skin-card.on{border-color:rgba(var(--tint),.6);box-shadow:0 0 0 2px rgba(var(--tint),.15)}
+  .skin-swatch{display:flex;gap:4px;margin-bottom:9px}
+  .skin-swatch i{flex:1;height:20px;border-radius:5px;display:block}
+  .skin-name{font-size:var(--fs-base);color:var(--text);font-weight:500}
+  .skin-hint{font-size:var(--fs-sm);color:var(--muted);margin-top:3px;line-height:1.45}
+  .skin-on{position:absolute;right:9px;top:9px;display:none;font-size:var(--fs-2xs);color:var(--gold-ink);border:1px solid rgba(var(--tint),.4);border-radius:999px;padding:1px 6px}
+  .skin-card.on .skin-on{display:block}
 </style>
 <link rel="stylesheet" href="./assistant.css" />
 </head>
@@ -1999,7 +2100,7 @@
       <div class="hero2">
         <div class="hero2-glow"></div>
         <div class="hero2-in">
-          <div class="hero2-title">和全帧派一起，从一句话到三集成片</div>
+          <div class="hero2-title">和全崽聊聊你的创作和想法</div>
           <div class="prompt-box">
             <textarea id="homePrompt" placeholder="描述你想拍的剧：题材、主角、核心卡点…（Ctrl+Enter 开始）"></textarea>
             <div class="prompt-bar">
@@ -4221,6 +4322,8 @@
               <div class="settings-row"><div class="settings-copy"><div class="settings-label">语言</div><div class="settings-desc">当前版本提供简体中文界面</div></div><div class="settings-control"><select class="settings-select" id="sLanguage"><option value="zh-CN">简体中文</option></select></div></div>
               <div class="settings-row"><div class="settings-copy"><div class="settings-label">主题</div><div class="settings-desc">跟随系统时会自动响应 Windows 深色 / 浅色模式</div></div><div class="settings-control"><select class="settings-select" id="sTheme"><option value="system">跟随系统</option><option value="dark">深色</option><option value="light">浅色</option></select></div></div>
               <div class="settings-row"><div class="settings-copy"><div class="settings-label">浮岛布局</div><div class="settings-desc">为卡片、画布生成器和内嵌面板启用浮起圆角与半透明效果</div></div><div class="settings-control"><label class="settings-switch"><input type="checkbox" id="sFloating" /><span></span></label></div></div>
+              <div class="settings-row"><div class="settings-copy"><div class="settings-label">界面皮肤</div><div class="settings-desc">11 套配色，点击立即生效并记住选择；浅色系皮肤（极简 / 纸感 / 薄荷）会同时切到浅色主题</div></div></div>
+              <div class="skin-grid" id="skinGrid"></div>
               <div class="settings-row"><div class="settings-copy"><div class="settings-label">AI 输入建议</div><div class="settings-desc">在创作输入框提供本地模板建议，Tab 填入；不会发起额外模型请求</div></div><div class="settings-control"><label class="settings-switch"><input type="checkbox" id="sAiSuggestions" /><span></span></label></div></div>
               <div class="settings-row"><div class="settings-copy"><div class="settings-label">去除水印</div><div class="settings-desc">之后生成图片时自动加入水印、台标和签名排除约束，不修改已有素材</div></div><div class="settings-control"><label class="settings-switch"><input type="checkbox" id="sRemoveWatermark" /><span></span></label></div></div>
             </div>

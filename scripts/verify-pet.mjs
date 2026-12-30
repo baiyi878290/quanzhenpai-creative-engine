@@ -263,6 +263,19 @@ async function main() {
     const cpuPct = ((t2 - t1) / 6) * 100;
     check('播放中渲染占用 < 30%', cpuPct < 30, `${cpuPct.toFixed(1)}%`);
 
+    // 交互接线（静态）：透明置顶窗无法被系统截图/深链，右键菜单只能在真实屏幕上肉眼确认，
+    // 这里断言渲染层与主进程的接线完整，配合上面的单击/双击运行时断言一起构成证据链。
+    const petJs = fs.readFileSync(path.join(ROOT, 'src/desktop/renderer/pet.js'), 'utf8');
+    const petTs = fs.readFileSync(path.join(ROOT, 'src/desktop/pet.ts'), 'utf8');
+    const wire = {
+      contextmenu: /addEventListener\('contextmenu'[\s\S]{0,160}api\?\.menu\(\)/.test(petJs),
+      dblclick: /addEventListener\('dblclick'[\s\S]{0,160}api\?\.openMain\(\)/.test(petJs),
+      dragGate: /Math\.abs\(dx\) \+ Math\.abs\(dy\) > 3/.test(petJs),
+      nativeMenu: /Menu\.buildFromTemplate/.test(petTs) && /'pet:action'/.test(petTs),
+      menuPause: /'pet:pause'/.test(petTs) && /'pet:resume'/.test(petTs),
+    };
+    check('右键菜单/拖动/双击/菜单期间暂停 接线完整', Object.values(wire).every(Boolean), JSON.stringify(wire));
+
     check('无渲染脚本异常', cdp.errors.length === 0, cdp.errors.slice(0, 2).join(' | '));
   } finally {
     try { cdp?.close(); } catch { /* 忽略关闭异常 */ }

@@ -42,6 +42,10 @@
         "to": "media"
       },
       {
+        "from": "assets/asr",
+        "to": "asr"
+      },
+      {
         "from": "assets/models",
         "to": "models",
         "filter": [

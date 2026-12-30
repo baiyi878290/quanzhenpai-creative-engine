@@ -2328,6 +2328,17 @@ function mediaScript(name: string): string {
   return path.join(process.resourcesPath, 'media', name);
 }
 
+/** 本地 ASR 模型目录：优先随包资源，其次开发态 assets；都没有时返回空串（回落在线 small） */
+function asrModelDir(): string {
+  const candidates = [
+    path.join(process.resourcesPath || '', 'asr', 'faster-whisper-small'),
+    path.join(app.getAppPath(), 'assets', 'asr', 'faster-whisper-small'),
+  ];
+  return candidates.find((dir) => {
+    try { return fs.existsSync(path.join(dir, 'model.bin')); } catch { return false; }
+  }) || '';
+}
+
 /** 内置兜底音色（离线或未装 edge-tts 时使用），含哈萨克语 / 蒙古语 / 朝鲜语 */
 const TTS_VOICES: { id: string; locale: string; gender: string; name: string }[] = [
   { id: 'zh-CN-XiaoxiaoNeural', locale: 'zh-CN', gender: 'Female', name: '晓晓 · 女声（温柔）' },
@@ -2500,6 +2511,21 @@ function spawnPython(
   });
 }
 
+/** 把本地语音识别的原始输出翻成可操作提示；原始尾行保留，便于继续排查 */
+function explainAsrError(output: string): string {
+  const text = String(output || '');
+  const tail = text.trim().split('\n').filter(Boolean).slice(-1)[0] || '';
+  if (/No module named ['"]faster_whisper['"]/i.test(text)) {
+    return '未安装 faster-whisper，执行 pip install faster-whisper 后重试';
+  }
+  if (/LocalEntryNotFoundError|couldn't connect|requires? internet|Max retries|ConnectionError|timed out/i.test(text)) {
+    return `本地语音识别模型未下载，需联网一次自动下载（约 480MB，默认走 hf-mirror 镜像）${tail ? `｜原始末行：${tail}` : ''}`;
+  }
+  if (/ffmpeg/i.test(text)) return `未找到 ffmpeg，请安装后重试${tail ? `｜原始末行：${tail}` : ''}`;
+  if (/CUDA|cuDNN|cublas/i.test(text)) return `GPU 推理不可用：${tail || text.slice(-200)}`;
+  return tail ? `识别脚本报错：${tail}` : '识别脚本无任何输出';
+}
+
 ipcMain.handle(
   'tts:speak',
   async (
@@ -2557,7 +2583,7 @@ ipcMain.handle(
       [
         '--input', payload.file,
         '--out', outFile,
-        '--model', payload.model || 'small',
+        '--model', payload.model && payload.model !== 'small' ? payload.model : (asrModelDir() || 'small'),
         '--language', payload.language || 'zh',
       ],
       'audio:log',
@@ -3827,11 +3853,11 @@ ipcMain.handle(CH_MEDIA.speechCuts, async (_event, payload: { id: string; file: 
     const language = String(payload?.language || 'auto');
     const asr = await spawnPython(
       mediaScript('asr.py'),
-      ['--input', wav, '--out', srt, '--model', 'small', '--language', language],
+      ['--input', wav, '--out', srt, '--model', asrModelDir() || 'small', '--language', language],
       'audio:log',
       { send: () => undefined },
     );
-    if (!asr.ok) return { ok: false, error: '本地语音识别失败：' + asr.output.slice(-400) };
+    if (!asr.ok) return { ok: false, error: '本地语音识别失败：' + explainAsrError(asr.output) };
     if (!fs.existsSync(srt)) return { ok: false, error: '语音识别未产出文本，无法按台词切分' };
     const segments = parseSrtSegments(fs.readFileSync(srt, 'utf8'));
     if (!segments.length) return { ok: false, error: '语音识别没有识别到台词（可能整段无人声）' };
@@ -4426,11 +4452,11 @@ async function dubVideo(
       const silentSender = { send: () => undefined };
       const localRes = await spawnPython(
         mediaScript('asr.py'),
-        ['--input', srcAudio, '--out', srtFile, '--model', 'small', '--language', 'auto'],
+        ['--input', srcAudio, '--out', srtFile, '--model', asrModelDir() || 'small', '--language', 'auto'],
         'audio:log',
         silentSender,
       );
-      if (!localRes.ok || !fs.existsSync(srtFile)) return { ok: false, error: '本地语音识别失败：' + localRes.output.slice(-400), steps };
+      if (!localRes.ok || !fs.existsSync(srtFile)) return { ok: false, error: '本地语音识别失败：' + explainAsrError(localRes.output), steps };
       transcript = fs.readFileSync(srtFile, 'utf8')
         .split(/\r?\n/)
         .filter((line) => line.trim() && !/^\d+$/.test(line.trim()) && !line.includes('-->'))

@@ -2002,7 +2002,6 @@ const CANVAS_PREF_DEFAULTS = {
   showGrid: true,
   showEdges: true,
   autosaveMs: 1500,
-  nodeLimit: 30,
   defaultGenMode: 'cloud',
   exportDefaults: { ratio: '16:9', fps: 30, duration: 10, quality: 'high', format: 'mp4' },
 };
@@ -2020,7 +2019,6 @@ function fillCanvasPrefs() {
   $('sCvGrid').checked = prefs.showGrid !== false;
   $('sCvEdges').checked = prefs.showEdges !== false;
   $('sCvAutosave').value = prefs.autosaveMs;
-  $('sCvNodeLimit').value = prefs.nodeLimit;
   $('sCvGenMode').value = prefs.defaultGenMode === 'local' ? 'local' : 'cloud';
 }
 
@@ -2526,14 +2524,6 @@ $('sCvAutosave').addEventListener('change', () => {
   control.value = value;
   saveCanvasPrefsPatch({ autosaveMs: value }, control, () => {
     control.value = canvasPrefsOf(state.info).autosaveMs;
-  });
-});
-$('sCvNodeLimit').addEventListener('change', () => {
-  const control = $('sCvNodeLimit');
-  const value = Math.min(60, Math.max(10, Math.round(Number(control.value) || 30)));
-  control.value = value;
-  saveCanvasPrefsPatch({ nodeLimit: value }, control, () => {
-    control.value = canvasPrefsOf(state.info).nodeLimit;
   });
 });
 $('sCvGenMode').addEventListener('change', () => {

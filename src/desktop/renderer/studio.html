@@ -3176,9 +3176,6 @@
             <div class="cv-set-row"><span>自动保存间隔（ms）</span>
               <input class="mini-input" id="cvSetAutosave" type="number" min="500" max="10000" step="100" style="width:112px" />
             </div>
-            <div class="cv-set-row"><span>节点上限（10–60）</span>
-              <input class="mini-input" id="cvSetNodeLimit" type="number" min="10" max="60" step="1" style="width:112px" />
-            </div>
             <div class="cv-set-row"><span>默认生成模式</span>
               <select id="cvSetGenMode">
                 <option value="cloud">云端接口</option>
@@ -4367,7 +4364,6 @@
               <div class="settings-row"><div class="settings-copy"><div class="settings-label">显示网格背景</div><div class="settings-desc">关闭后画布底色只保留纯色</div></div><div class="settings-control"><label class="settings-switch"><input type="checkbox" id="sCvGrid" /><span></span></label></div></div>
               <div class="settings-row"><div class="settings-copy"><div class="settings-label">显示节点连线</div><div class="settings-desc">关闭后画布上不再绘制连线（连线上仍可双击删除）</div></div><div class="settings-control"><label class="settings-switch"><input type="checkbox" id="sCvEdges" /><span></span></label></div></div>
               <div class="settings-row"><div class="settings-copy"><div class="settings-label">自动保存间隔</div><div class="settings-desc">500–10000 毫秒；改动越短越省心，越长越省磁盘</div></div><div class="settings-control"><input class="settings-input" id="sCvAutosave" type="number" min="500" max="10000" step="100" /></div></div>
-              <div class="settings-row"><div class="settings-copy"><div class="settings-label">画布节点上限</div><div class="settings-desc">10–60 个；达到上限后新增节点会被拦下并提示</div></div><div class="settings-control"><input class="settings-input" id="sCvNodeLimit" type="number" min="10" max="60" step="1" /></div></div>
               <div class="settings-row"><div class="settings-copy"><div class="settings-label">默认生成模式</div><div class="settings-desc">云端接口走设置里的图片模型；本机 ComfyUI 会在生成时打开工作流面板</div></div><div class="settings-control"><select class="settings-select" id="sCvGenMode"><option value="cloud">云端接口</option><option value="local">本机 ComfyUI</option></select></div></div>
               <div class="settings-desc" style="margin-top:10px">只读说明：扩图、消除主体、抠图、放大风格、白模与 3D 全景布光需要本地模型，Phase 2 提供，本轮不放空入口。</div>
               <div class="test-msg" id="sCvPrefMsg"></div>

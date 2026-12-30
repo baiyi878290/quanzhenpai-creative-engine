@@ -346,7 +346,6 @@
     showGrid: true,
     showEdges: true,
     autosaveMs: 1500,
-    nodeLimit: 30,
     defaultGenMode: 'cloud',
     exportDefaults: { ratio: '16:9', fps: 30, duration: 10, quality: 'high', format: 'mp4' },
   };
@@ -386,11 +385,10 @@
     setCheck('cvSetGrid', prefs.showGrid);
     setCheck('cvSetEdges', prefs.showEdges);
     setValue('cvSetAutosave', prefs.autosaveMs);
-    setValue('cvSetNodeLimit', prefs.nodeLimit);
     setValue('cvSetGenMode', prefs.defaultGenMode);
     setCheck('cvSnap', prefs.snap);
     const info = $('cvSetInfo');
-    if (info) info.textContent = `· 节点 ${cv.nodes.length}/${prefs.nodeLimit}`;
+    if (info) info.textContent = `· 节点 ${cv.nodes.length}`;
     applyView();
     drawEdges();
   }
@@ -5501,7 +5499,7 @@
     const count = $('cvNodeCount');
     if (count) count.textContent = '节点 ' + cv.nodes.length;
     const setInfo = $('cvSetInfo');
-    if (setInfo) setInfo.textContent = `· 节点 ${cv.nodes.length}/${Number(canvasPrefs().nodeLimit) || 30}`;
+    if (setInfo) setInfo.textContent = `· 节点 ${cv.nodes.length}`;
     updateCvActions();
     applyView();
     drawEdges();
@@ -5613,11 +5611,6 @@
   function createStoryboardGroup(lines, origin, name) {
     if (!projectId()) {
       toast('先打开或新建一个项目');
-      return null;
-    }
-    const limit = Number(canvasPrefs().nodeLimit) || 30;
-    if (cv.nodes.length + lines.length > limit) {
-      toast(`需要新增 ${lines.length} 个节点，将超过画布上限 ${limit}，请先调整上限或减少镜头`);
       return null;
     }
     const ratio = '16:9';
@@ -5800,8 +5793,6 @@
     if (!group) return toast('先选中一个分镜组');
     const picked = groupNodes(group.id);
     if (!picked.length) return toast('当前分镜组没有子节点');
-    const limit = Number(canvasPrefs().nodeLimit) || 30;
-    if (cv.nodes.length + picked.length > limit) return toast(`复制后将超过画布节点上限 ${limit}`);
     const gid = 'g' + uuid();
     const baseZ = Math.max(0, ...cv.nodes.map((node) => node.z || 1));
     const copies = picked.map((node, index) => {
@@ -7258,11 +7249,6 @@
       toast('先打开或新建一个项目');
       return null;
     }
-    const limit = Number(canvasPrefs().nodeLimit) || 30;
-    if (cv.nodes.length >= limit) {
-      toast(`画布节点已达上限 ${limit}，可在画布设置中调整`);
-      return null;
-    }
     if (node.type === 'imageGen') node.type = 'image';
     if (node.type === 'image' && !node.w) node.w = 280;
     ensureNodeVisible(node);
@@ -7279,7 +7265,7 @@
     const count = $('cvNodeCount');
     if (count) count.textContent = '节点 ' + cv.nodes.length;
     const setInfo = $('cvSetInfo');
-    if (setInfo) setInfo.textContent = `· 节点 ${cv.nodes.length}/${limit}`;
+    if (setInfo) setInfo.textContent = `· 节点 ${cv.nodes.length}`;
     pushHistory();
     scheduleSave();
     return node;
@@ -10094,10 +10080,6 @@
     const node = gsTarget && cv.nodes.indexOf(gsTarget) >= 0 ? gsTarget : null;
     if (!node || !node.src) return toast('先选中一张图片节点');
     const n = Math.min(4, Math.max(2, Math.round(Number($('gsGrid').value) || 3)));
-    const limit = Number(canvasPrefs().nodeLimit) || 30;
-    if (cv.nodes.length + n * n > limit) {
-      return toast(`画布节点上限 ${limit}，放不下 ${n * n} 张切片，可先在画布设置中调整上限`);
-    }
     $('gsApply').disabled = true;
     $('gsStatus').textContent = '正在本地切分…';
     try {
@@ -12389,11 +12371,6 @@
     if (!hasImageKey()) {
       status.textContent = '请先在 设置 → 模型接入 配置图片接口，四视角不会生成假图';
       return toast('请先在设置 → 模型接入配置图片接口');
-    }
-    const limit = Number(canvasPrefs().nodeLimit) || 30;
-    if (cv.nodes.length + CV_CHAR_VIEWS.length > limit) {
-      status.textContent = `画布节点上限 ${limit}，放不下 ${CV_CHAR_VIEWS.length} 张视角图`;
-      return;
     }
     const button = $('chrViewsAll');
     button.disabled = true;
@@ -16211,14 +16188,6 @@
       control.value = value;
       toggleCanvasPref(control, { autosaveMs: value }, () => {
         control.value = canvasPrefs().autosaveMs;
-      });
-    };
-    $('cvSetNodeLimit').onchange = () => {
-      const control = $('cvSetNodeLimit');
-      const value = Math.min(60, Math.max(10, Math.round(Number(control.value) || 30)));
-      control.value = value;
-      toggleCanvasPref(control, { nodeLimit: value }, () => {
-        control.value = canvasPrefs().nodeLimit;
       });
     };
     $('cvSetGenMode').onchange = () => {

@@ -529,25 +529,50 @@ async function main() {
 
     // 模型包 GLB 必须真的能被 GLTFLoader 解析——这是对抓取脚本打出来的单文件 GLB 的验收
     if (packManifest) {
-      const packId = packManifest.models[0].id;
+      // 先做磁盘侧结构校验：头、总长度、JSON chunk 必须自洽，能便宜地拦住截断与错拼
+      const broken = [];
+      for (const entry of packManifest.models) {
+        const file = path.join(ROOT, 'assets', 'models', entry.file);
+        if (!fs.existsSync(file)) {
+          broken.push(`${entry.id}:缺文件`);
+          continue;
+        }
+        const buffer = fs.readFileSync(file);
+        if (buffer.length < 20 || buffer.readUInt32LE(0) !== 0x46546c67 || buffer.readUInt32LE(4) !== 2
+          || buffer.readUInt32LE(8) !== buffer.length) {
+          broken.push(`${entry.id}:头/长度`);
+          continue;
+        }
+        try {
+          JSON.parse(buffer.subarray(20, 20 + buffer.readUInt32LE(12)).toString('utf8'));
+        } catch {
+          broken.push(`${entry.id}:JSON`);
+        }
+      }
+      check('模型包 GLB 结构完整', broken.length === 0,
+        broken.slice(0, 4).join(', ') || `${packManifest.models.length} 个全部自洽`);
+
+      const entries = packManifest.models;
+      const packIds = [entries[0].id, entries[Math.floor(entries.length / 2)].id, entries[entries.length - 1].id];
       const packed = await cdp.evaluate(`(async () => {
         const bridge = window.mcodexBox3D;
         const call = (op, params) => bridge.handle({ id: 0, op, params });
-        const before = await call('state', {});
-        const add = await call('model.add', { id: ${JSON.stringify(packId)} });
-        const after = await call('state', {});
-        const removed = await call('model.remove', { objectId: add.id });
-        return {
-          add, removed,
-          beforeCount: before.modelCount,
-          afterCount: after.modelCount,
-          added: after.models.find((item) => item.id === add.id) || null,
-        };
+        const out = [];
+        for (const id of ${JSON.stringify(packIds)}) {
+          const before = await call('state', {});
+          const add = await call('model.add', { id });
+          const after = await call('state', {});
+          const added = after.models.find((item) => item.id === add.id) || null;
+          if (add.ok) await call('model.remove', { objectId: add.id });
+          out.push({ id, add, before: before.modelCount, count: after.modelCount, vertices: added ? added.vertices : 0 });
+        }
+        return out;
       })()`);
-      check('模型包 GLB 可加载进场景',
-        Boolean(packed.add?.ok && packed.afterCount === packed.beforeCount + 1
-          && (packed.added?.vertices ?? 0) > 0 && packed.removed?.ok),
-        JSON.stringify({ from: packId, id: packed.add?.id, vertices: packed.added?.vertices, error: packed.add?.error }));
+      const badPack = packed.filter((item) => !item.add?.ok || item.vertices <= 0 || item.count !== item.before + 1);
+      check('模型包 GLB 可加载进场景（抽样 3 个）', badPack.length === 0,
+        badPack.length
+          ? badPack.map((item) => `${item.id}:${item.add?.error || '顶点为 0'}`).join(' | ')
+          : packed.map((item) => `${item.id}=${item.vertices}顶点`).join(' '));
     }
 
     check('全程无渲染脚本异常', cdp.errors.length === 0, cdp.errors.slice(0, 2).join(' | '));

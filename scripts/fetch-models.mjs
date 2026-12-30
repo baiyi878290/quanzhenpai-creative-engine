@@ -8,6 +8,8 @@
  * 用法：
  *   node scripts/fetch-models.mjs                    # 抓全部（默认并发 4）
  *   node scripts/fetch-models.mjs --limit 20         # 只抓前 20 个（按清单顺序）
+ *   node scripts/fetch-models.mjs --balanced 220     # 按类别轮转取 220 个（避免全是字母序靠前的家具）
+ *   node scripts/fetch-models.mjs --prune            # 删掉清单里没有的 .glb（换选集合时用）
  *   node scripts/fetch-models.mjs --only bench,chair # 只抓指定 id
  *   node scripts/fetch-models.mjs --variant 2k       # 换贴图精度（默认 1k）
  *   node scripts/fetch-models.mjs --force            # 已存在也重下
@@ -31,6 +33,8 @@ const CONCURRENCY = Math.max(1, Number(argOf('concurrency', '4')) || 4);
 const VARIANT = String(argOf('variant', '1k'));
 const ONLY = String(argOf('only', '')).split(',').map((item) => item.trim()).filter(Boolean);
 const FORCE = args.includes('--force');
+const BALANCED = Number(argOf('balanced', '0')) || 0;
+const PRUNE = args.includes('--prune');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -176,6 +180,26 @@ async function main() {
   const catalog = await getJson(`${API}/assets?t=models`);
   let ids = Object.keys(catalog).sort();
   if (ONLY.length) ids = ids.filter((id) => ONLY.includes(id));
+  if (BALANCED > 0) {
+    // 按首个类别分组后轮转取：纯字母序会让包体挤在 A~C 段（大量家具/椅子）
+    const buckets = new Map();
+    for (const id of ids) {
+      const key = sanitizeKind((catalog[id] || {}).categories);
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(id);
+    }
+    const picked = [];
+    const queues = [...buckets.values()];
+    while (picked.length < BALANCED && queues.some((queue) => queue.length)) {
+      for (const queue of queues) {
+        if (picked.length >= BALANCED) break;
+        const next = queue.shift();
+        if (next) picked.push(next);
+      }
+    }
+    ids = picked.sort();
+    console.log(`均衡选取 ${ids.length} 个，覆盖 ${buckets.size} 个类别`);
+  }
   if (LIMIT > 0) ids = ids.slice(0, LIMIT);
   console.log(`待处理 ${ids.length} 个模型，贴图精度 ${VARIANT}，并发 ${CONCURRENCY}`);
 
@@ -244,15 +268,24 @@ async function main() {
 
   const list = [...models.values()].sort((a, b) => a.id.localeCompare(b.id));
   const totalBytes = list.reduce((sum, item) => sum + (Number(item.bytes) || 0), 0);
-  fs.writeFileSync(manifestPath, `${JSON.stringify({
-    version: 'polyhaven-1k',
-    license: 'CC0',
-    source: 'https://polyhaven.com',
-    generatedAt: new Date().toISOString(),
-    count: list.length,
-    bytes: totalBytes,
-    models: list,
-  }, null, 2)}\n`, 'utf8');
+  flushManifest();
+
+  if (PRUNE) {
+    const keep = new Set(list.map((item) => path.join(OUT_DIR, item.file)));
+    let pruned = 0;
+    const walk = (dir) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (/\.glb$/i.test(entry.name) && !keep.has(full)) {
+          fs.unlinkSync(full);
+          pruned += 1;
+        }
+      }
+    };
+    walk(OUT_DIR);
+    console.log(`清理未入清单的 GLB：${pruned} 个`);
+  }
 
   console.log(`\n完成：本次新抓 ${downloaded} 个，清单共 ${list.length} 个，${(totalBytes / 1024 / 1024).toFixed(1)}MB`);
   console.log(`清单：${path.relative(ROOT, manifestPath)}`);

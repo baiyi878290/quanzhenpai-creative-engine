@@ -9084,7 +9084,7 @@
   let videoRunning = false;
   const videoRunButtonIds = ['vdRunTrim', 'vdRunSpeed', 'vdRunGrade', 'vdRunRemoveSub', 'vdRunAudio', 'vdRunTransition',
     'vdRunCrop', 'vdRunShot', 'vdRunUpscale', 'vdRunChroma', 'vdRunCard', 'vdRunAudioSpeed', 'vdRunSplit', 'vdCutDetect',
-    'vdRunObjectRemove', 'vdRunElementReplace',
+    'vdRunObjectRemove', 'vdRunElementReplace', 'vdRunMotionBrush',
     'vdCutSpeech', 'vdCutApply', 'vdWaveLoad', 'vdWaveApply'];
 
   function updateVideoRunButtons() {
@@ -9173,7 +9173,8 @@
   }
 
   async function runVideoOp(action, title, options) {
-    const node = currentVideoTarget();
+    // sourceNode：运动笔刷的输入是图片节点，不依赖「当前选中的视频节点」
+    const node = (options && options.sourceNode) || currentVideoTarget();
     if (!node || videoRunning) return;
     if (!projectId()) return videoInputError('先打开或新建一个项目');
     videoRunning = true;
@@ -9369,6 +9370,32 @@
       const node = picked && picked.node;
       if (!node) return;
       void runVideoOp('elementReplace', '元素替换', { region, image: nodeFilePath(node) });
+    });
+  }
+
+  /** 运动笔刷：选一张图片，按框选区域 + 方向 + 强度生成局部运动短视频（本机渲染） */
+  function runVideoMotionBrush() {
+    const region = videoRegionInput();
+    if (!region) return videoInputError('运动笔刷需要先框选区域：X/Y ≥ 0，宽高 ≥ 8 像素');
+    const images = cv.nodes.filter((item) => item.type === 'image' && item.src);
+    if (!images.length) return videoInputError('画布上没有可用的图片节点');
+    const dir = String(($('vdMotionDir') && $('vdMotionDir').value) || 'right');
+    const dirs = {
+      right: [1, 0], left: [-1, 0], up: [0, -1], down: [0, 1],
+      'up-right': [1, -1], 'up-left': [-1, -1], 'down-right': [1, 1], 'down-left': [-1, 1],
+    };
+    const [dx, dy] = dirs[dir] || dirs.right;
+    const power = Math.max(2, Math.min(400, Number($('vdMotionPower') && $('vdMotionPower').value) || 28));
+    const duration = Math.max(0.5, Math.min(20, Number($('vdMotionSec') && $('vdMotionSec').value) || 3));
+    openRefPicker('选择要做局部运动的图片', images.map((item, index) => ({
+      kind: 'image',
+      path: item.src,
+      label: item.title || `图片节点 ${index + 1}`,
+      node: item,
+    })), (picked) => {
+      const node = picked && picked.node;
+      if (!node) return;
+      void runVideoOp('motionBrush', '运动笔刷', { region, motion: { dx, dy, power, duration }, file: nodeFilePath(node), sourceNode: node });
     });
   }
 
@@ -15805,6 +15832,7 @@
     $('vdRunUpscale').onclick = runVideoUpscale;
     if ($('vdRunObjectRemove')) $('vdRunObjectRemove').onclick = runVideoObjectRemove;
     if ($('vdRunElementReplace')) $('vdRunElementReplace').onclick = runVideoElementReplace;
+    if ($('vdRunMotionBrush')) $('vdRunMotionBrush').onclick = runVideoMotionBrush;
     $('vdRunChroma').onclick = runVideoChroma;
     $('vdRunCard').onclick = runVideoCard;
     $('vdRunAudioSpeed').onclick = runAudioSpeed;

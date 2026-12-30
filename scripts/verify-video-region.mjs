@@ -89,13 +89,30 @@ try {
   check('元素替换后时长未被截断', Math.abs(duration(replaced) - srcDuration) < 0.25);
   check('元素替换后音轨保留', hasAudio(replaced));
 
-  // 3) 接线断言
+  // 3) 运动笔刷：图片区域按方向与强度持续位移
+  const still = path.join(tmp, 'still.png');
+  run('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=480x270:duration=1', '-frames:v', '1', still]);
+  const brushed = path.join(tmp, 'motion-brush.mp4');
+  const brushRun = run('python', [
+    path.join(ROOT, 'scripts', 'media', 'motion_brush.py'),
+    '--image', still, '--out', brushed,
+    '--x', '120', '--y', '60', '--w', '200', '--h', '140',
+    '--dx', '1', '--dy', '0', '--power', '30', '--duration', '2', '--fps', '25',
+  ]);
+  check('运动笔刷脚本退出码为 0', brushRun.status === 0, (brushRun.stderr || '').slice(0, 160));
+  check('运动笔刷产出视频', fs.existsSync(brushed) && fs.statSync(brushed).size > 1000);
+  check('运动笔刷时长符合请求', Math.abs(duration(brushed) - 2) < 0.25, `${duration(brushed).toFixed(2)}s`);
+  check('运动笔刷首尾帧确实不同（区域真的在动）', frameMean(brushed, 0.2) !== frameMean(brushed, 1.8));
+
+  // 4) 接线断言
   const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'desktop', 'main.ts'), 'utf8');
   const canvasSrc = fs.readFileSync(path.join(ROOT, 'src', 'desktop', 'renderer', 'canvas.js'), 'utf8');
   const htmlSrc = fs.readFileSync(path.join(ROOT, 'src', 'desktop', 'renderer', 'studio.html'), 'utf8');
   check('主进程已接 objectRemove / elementReplace', /objectRemove/.test(mainSrc) && /elementReplace/.test(mainSrc) && /video_region\.py/.test(mainSrc));
-  check('画布已接两个入口函数', /function runVideoObjectRemove/.test(canvasSrc) && /function runVideoElementReplace/.test(canvasSrc));
-  check('视频面板存在两个按钮', /id="vdRunObjectRemove"/.test(htmlSrc) && /id="vdRunElementReplace"/.test(htmlSrc));
+  check('主进程已接 motionBrush', /motionBrush/.test(mainSrc) && /motion_brush\.py/.test(mainSrc));
+  check('画布已接三个入口函数', /function runVideoObjectRemove/.test(canvasSrc) && /function runVideoElementReplace/.test(canvasSrc) && /function runVideoMotionBrush/.test(canvasSrc));
+  check('视频面板存在三个按钮', /id="vdRunObjectRemove"/.test(htmlSrc) && /id="vdRunElementReplace"/.test(htmlSrc) && /id="vdRunMotionBrush"/.test(htmlSrc));
+  check('运动笔刷方向与强度控件存在', /id="vdMotionDir"/.test(htmlSrc) && /id="vdMotionPower"/.test(htmlSrc) && /id="vdMotionSec"/.test(htmlSrc));
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

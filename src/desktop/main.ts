@@ -3537,7 +3537,7 @@ ipcMain.handle(
     _event,
     payload: {
       id: string;
-      action: 'trim' | 'speed' | 'grade' | 'transition' | 'extractAudio' | 'removeSub' | 'objectRemove' | 'elementReplace';
+      action: 'trim' | 'speed' | 'grade' | 'transition' | 'extractAudio' | 'removeSub' | 'objectRemove' | 'elementReplace' | 'motionBrush';
       file: string;
       file2?: string;
       start?: number;
@@ -3547,9 +3547,10 @@ ipcMain.handle(
       region?: { x: number; y: number; w: number; h: number };
       image?: string;
       samples?: number;
+      motion?: { dx?: number; dy?: number; power?: number; duration?: number };
     },
   ) => {
-    const actions = ['trim', 'speed', 'grade', 'transition', 'extractAudio', 'removeSub', 'objectRemove', 'elementReplace'];
+    const actions = ['trim', 'speed', 'grade', 'transition', 'extractAudio', 'removeSub', 'objectRemove', 'elementReplace', 'motionBrush'];
     if (!actions.includes(payload.action)) return { ok: false, error: '未知视频操作' };
     if (!payload.file || !fs.existsSync(payload.file)) return { ok: false, error: '源视频不存在' };
     const dir = store().dir(payload.id);
@@ -3585,6 +3586,35 @@ ipcMain.handle(
         const regionRun = await spawnPython(mediaScript('video_region.py'), regionArgs, 'app:log', { send: () => {} });
         if (!regionRun.ok || !fs.existsSync(target)) {
           return { ok: false, error: regionRun.output.slice(-300) || '本地视频区域处理失败' };
+        }
+        store().touch(payload.id);
+        return { ok: true, name, path: `file:///${target.replace(/\\/g, '/')}` };
+      }
+      // 运动笔刷：把图片指定区域按方向与强度持续位移，生成局部运动短视频（本机实现，不吃外部接口）
+      if (payload.action === 'motionBrush') {
+        const r = payload.region;
+        if (!r || !Number.isFinite(r.w) || !Number.isFinite(r.h) || r.w < 8 || r.h < 8) {
+          return { ok: false, error: '运动笔刷需要先框选区域（宽高需 ≥ 8 像素）' };
+        }
+        if (!/\.(png|jpe?g|webp|bmp)$/i.test(payload.file)) {
+          return { ok: false, error: '运动笔刷的输入必须是图片（先选中一张图片节点）' };
+        }
+        const motion = payload.motion || {};
+        const brushArgs = [
+          '--image', payload.file,
+          '--out', target,
+          '--x', String(Math.max(0, Math.round(r.x))),
+          '--y', String(Math.max(0, Math.round(r.y))),
+          '--w', String(Math.max(8, Math.round(r.w))),
+          '--h', String(Math.max(8, Math.round(r.h))),
+          '--dx', String(Number(motion.dx) || 1),
+          '--dy', String(Number(motion.dy) || 0),
+          '--power', String(Math.max(0, Math.min(400, Number(motion.power) || 28))),
+          '--duration', String(Math.max(0.5, Math.min(20, Number(motion.duration) || 3))),
+        ];
+        const brushRun = await spawnPython(mediaScript('motion_brush.py'), brushArgs, 'app:log', { send: () => {} });
+        if (!brushRun.ok || !fs.existsSync(target)) {
+          return { ok: false, error: brushRun.output.slice(-300) || '运动笔刷渲染失败' };
         }
         store().touch(payload.id);
         return { ok: true, name, path: `file:///${target.replace(/\\/g, '/')}` };

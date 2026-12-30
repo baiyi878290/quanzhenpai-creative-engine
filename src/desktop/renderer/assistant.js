@@ -2015,6 +2015,21 @@ import DOMPurify from 'dompurify';
       $('assistantAttach').setAttribute('aria-expanded', String(open));
     });
     $('assistantAttachMenu').addEventListener('click', (event) => {
+      const command = event.target.closest('[data-assistant-command]');
+      if (command) {
+        closeMenus();
+        const item = SLASH_COMMANDS.find((entry) => entry.id === command.dataset.assistantCommand);
+        if (!item) return;
+        if (item.action) {
+          runSlashCommand(item).catch((error) => reportError(error));
+          return;
+        }
+        const input = $('assistantInput');
+        input.value = `${input.value.replace(/\s*$/, '')}${input.value.trim() ? ' ' : ''}${item.insert || `/${item.id} `}`;
+        input.focus();
+        updateComposer();
+        return;
+      }
       const button = event.target.closest('[data-assistant-attach]');
       if (!button) return;
       closeMenus();

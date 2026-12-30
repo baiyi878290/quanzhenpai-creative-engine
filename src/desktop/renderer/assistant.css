@@ -800,6 +800,46 @@ body.agent-open {
   background: var(--accent-soft);
 }
 
+/* ＋ 菜单里的「命令」分组：与 Trae 的命令子菜单对齐 */
+.assistant-attach-group {
+  grid-column: 1 / -1;
+  padding: var(--space-3) var(--space-3) var(--space-1);
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: .06em;
+}
+
+.assistant-attach-menu button[data-assistant-command] {
+  grid-column: 1 / -1;
+}
+
+/* 浮窗里 ＋ 菜单要实底，否则背景气泡会透上来导致看不清 */
+body.assistant-detached .assistant-attach-menu {
+  border: 1px solid rgba(255, 255, 255, .12);
+  border-radius: 12px;
+  background: #17171b;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, .62);
+}
+
+body.assistant-detached .assistant-attach-menu button {
+  color: #ededf0;
+}
+
+body.assistant-detached .assistant-attach-menu button:hover {
+  border-color: rgba(255, 255, 255, .14);
+  background: rgba(255, 255, 255, .07);
+}
+
+body.assistant-detached .assistant-attach-menu small {
+  color: #9a9aa2;
+}
+
+body.assistant-detached .assistant-attach-group {
+  margin-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, .08);
+  color: #a6a6ae;
+}
+
 .assistant-attach-menu span,
 .assistant-attach-menu small {
   display: block;

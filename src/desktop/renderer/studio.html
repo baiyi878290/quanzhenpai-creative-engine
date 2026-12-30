@@ -321,13 +321,13 @@
   .model-chip:hover,.model-chip[aria-expanded="true"]{border-color:var(--gold-line);background:var(--gray-800);color:var(--gold-strong)}
   .model-chip .model-name{overflow:hidden;text-overflow:ellipsis}
   .model-chip svg{width:11px;height:11px;flex:none;opacity:.9}
-  .model-menu{position:absolute;right:0;bottom:calc(100% + 8px);z-index:80;min-width:250px;max-height:320px;overflow:auto;padding:6px;border:1px solid var(--border);border-radius:12px;background:#141418;box-shadow:0 20px 44px rgba(0,0,0,.55)}
+  .model-menu{position:absolute;right:0;bottom:calc(100% + 8px);z-index:80;min-width:270px;max-height:320px;overflow:auto;padding:6px;border:1px solid rgba(255,255,255,.14);border-radius:12px;background:#16161a;box-shadow:0 20px 44px rgba(0,0,0,.6)}
   .model-menu[hidden]{display:none}
-  .model-menu button{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:var(--text);font-size:var(--fs-sm);text-align:left;cursor:pointer}
-  .model-menu button:hover{background:rgba(255,255,255,.06)}
-  .model-menu button[aria-selected="true"]{color:var(--gold-strong)}
-  .model-menu .model-hint{color:var(--muted);font-size:11px;white-space:nowrap}
-  .model-menu .model-empty{padding:10px;color:var(--muted);font-size:var(--fs-sm)}
+  #homeModelMenu button{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:9px 11px;border:0;border-radius:8px;background:transparent;color:#f3f3f5;font-size:13px;line-height:1.35;text-align:left;cursor:pointer}
+  #homeModelMenu button:hover{background:rgba(255,255,255,.08)}
+  #homeModelMenu button[aria-selected="true"]{color:#ffd98a;background:rgba(255,215,130,.10)}
+  #homeModelMenu .model-hint{flex:none;color:#9b9ba3;font-size:11px}
+  .model-menu .model-empty{padding:10px;color:#9b9ba3;font-size:13px}
   .pills{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;max-width:940px}
   .pill{font-size: var(--fs-base);color:#c9c9cf;background:rgba(255,255,255,.04);backdrop-filter:blur(10px);border:1px solid var(--border);border-radius:999px;padding: var(--space-3) var(--space-6);white-space:nowrap;transition:border-color .14s,background .14s}
   .pill:hover{border-color:var(--gold-line);color:var(--gold-ink-soft)}
@@ -5088,6 +5088,13 @@
         <button data-assistant-attach="asset"><span>素材库</span><small>引用当前项目角色、场景与道具</small></button>
         <button data-assistant-attach="folder"><span>文件夹</span><small>引用本地文件夹</small></button>
         <button data-assistant-attach="director"><span>3D-BOX</span><small>新建导演台并打开现有机位视图</small></button>
+        <div class="assistant-attach-group" role="presentation">命令</div>
+        <button data-assistant-command="plan"><span>/plan</span><small>只读调研 → 生成计划 → 批准后执行</small></button>
+        <button data-assistant-command="agent"><span>/agent</span><small>多智能体编排，逐项跟进</small></button>
+        <button data-assistant-command="new"><span>/new</span><small>新建一个会话</small></button>
+        <button data-assistant-command="model"><span>/model</span><small>切换当前模型</small></button>
+        <button data-assistant-command="stop"><span>/stop</span><small>停止当前生成</small></button>
+        <button data-assistant-command="help"><span>/help</span><small>显示全部命令</small></button>
       </div>
       <textarea id="assistantInput" rows="3" placeholder="询问或描述创作任务，输入 @ 引用节点素材、输入 / 使用命令" aria-label="给助手发送消息"></textarea>
       <div class="assistant-controls">

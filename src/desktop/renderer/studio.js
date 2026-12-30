@@ -218,10 +218,11 @@ function closeProjMenu() {
   $('projMenu').classList.remove('show');
 }
 
+// glyph 是卡片常态的单一符号（SVG path，24 网格）；线稿封面改为 hover 时才浮现的细节
 const HOME_TPL = [
-  { t: '三集成片工作台', d: '剧本 → 资产 → 分镜 → 提示词，一条链跑完', badge: '全链路', cover: 'cover-01', task: '按全帧派标准做三集成片：先立项，再剧本、资产板、分镜、提示词，每步落盘' },
-  { t: '卡点诊断', d: '按八项审计找出一票否决项', badge: '质检', cover: 'cover-02', task: '以质检总监身份审计当前项目产出，按八项出质检报告，写出一票否决项与修改建议' },
-  { t: '角色定妆', d: '外观锚点 + 跨剧不撞脸校验', badge: '资产', cover: 'cover-03', task: '以角色设计身份为当前项目主角出定妆描述：外观锚点、服装形制、记忆点，并检查跨剧撞脸风险' },
+  { t: '三集成片工作台', d: '剧本 → 资产 → 分镜 → 提示词，一条链跑完', badge: '全链路', cover: 'cover-01', glyph: 'M3 6h18v12H3z M7 6v12 M11 9h6 M11 12h6 M11 15h6', task: '按全帧派标准做三集成片：先立项，再剧本、资产板、分镜、提示词，每步落盘' },
+  { t: '卡点诊断', d: '按八项审计找出一票否决项', badge: '质检', cover: 'cover-02', glyph: 'M2 12h4l2-6 3 12 3-9 2 3h6', task: '以质检总监身份审计当前项目产出，按八项出质检报告，写出一票否决项与修改建议' },
+  { t: '角色定妆', d: '外观锚点 + 跨剧不撞脸校验', badge: '资产', cover: 'cover-03', glyph: 'M12 11a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4M5.5 20c1.2-3.2 3.6-4.8 6.5-4.8s5.3 1.6 6.5 4.8', task: '以角色设计身份为当前项目主角出定妆描述：外观锚点、服装形制、记忆点，并检查跨剧撞脸风险' },
 ];
 
 function renderHome() {
@@ -288,6 +289,10 @@ function renderHome() {
     card.querySelector('.tt').textContent = item.t;
     card.querySelector('.dd').textContent = item.d;
     if (item.badge) card.querySelector('.badge').textContent = item.badge;
+    if (item.glyph) {
+      card.insertAdjacentHTML('beforeend',
+        `<svg class="tpl-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="${item.glyph}"/></svg>`);
+    }
     if (item.cover) {
       const bg = card.querySelector('.bg');
       bg.classList.add('bg--cover');
@@ -579,11 +584,11 @@ function renderRoles() {
 
 /* ── 工具 ── */
 const TOOLS = [
-  { t: '立项提案', d: '读市场情报与模式表，出 3 个可立项方案', cover: 'cover-04', task: '以主理人身份出立项提案：3 个方案（题材、模式、钩子、平台、成本档），文末列待拍板项，写入 立项提案.md' },
-  { t: '三集剧本', d: '按总编剧标准拆三集，卡点前置', cover: 'cover-05', task: '以总编剧边有骨的身份写三集剧本大纲，每集卡一个钩子，写入 剧本大纲.md' },
-  { t: '资产板', d: '角色/场景/道具六类资产描述', cover: 'cover-06', task: '以美术指导的身份输出六类资产板描述（角色、场景、道具、服装、妆造、光效），写入 资产板.md' },
-  { t: '分镜表', d: '三级坐标 + 机位 + 景别阶梯', cover: 'cover-07', task: '以分镜导演的身份输出分镜表：三级坐标、机位、景别、时长，写入 分镜表.md' },
-  { t: '提示词', d: '五段式，逐镜可生成', cover: 'cover-08', task: '以提示词工程师身份把分镜转成五段式提示词，写入 prompts.md' },
+  { t: '立项提案', d: '读市场情报与模式表，出 3 个可立项方案', cover: 'cover-04', glyph: 'M6 3h8l4 4v14H6z M14 3v4h4 M9 12h6 M9 16h6', task: '以主理人身份出立项提案：3 个方案（题材、模式、钩子、平台、成本档），文末列待拍板项，写入 立项提案.md' },
+  { t: '三集剧本', d: '按总编剧标准拆三集，卡点前置', cover: 'cover-05', glyph: 'M9 3h8v3 M7 6h9v3 M4 9h10v12H4z M7 13h4 M7 17h4', task: '以总编剧边有骨的身份写三集剧本大纲，每集卡一个钩子，写入 剧本大纲.md' },
+  { t: '资产板', d: '角色/场景/道具六类资产描述', cover: 'cover-06', glyph: 'M4 4h5v5H4z M10 4h5v5h-5z M16 4h4v5h-4z M4 10h5v5H4z M10 10h5v5h-5z M16 10h4v5h-4z M4 16h5v4H4z M10 16h5v4h-5z M16 16h4v4h-4z', task: '以美术指导的身份输出六类资产板描述（角色、场景、道具、服装、妆造、光效），写入 资产板.md' },
+  { t: '分镜表', d: '三级坐标 + 机位 + 景别阶梯', cover: 'cover-07', glyph: 'M3 5h18v14H3z M3 10h18 M3 15h18 M9 5v14 M15 5v14', task: '以分镜导演的身份输出分镜表：三级坐标、机位、景别、时长，写入 分镜表.md' },
+  { t: '提示词', d: '五段式，逐镜可生成', cover: 'cover-08', glyph: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M12 2v4 M12 18v4 M2 12h4 M18 12h4', task: '以提示词工程师身份把分镜转成五段式提示词，写入 prompts.md' },
   { t: '质检报告', d: '八项审计 + 一票否决', task: '以质检总监身份审计当前项目产出，按八项出质检报告，写入 质检报告.md' },
 ];
 

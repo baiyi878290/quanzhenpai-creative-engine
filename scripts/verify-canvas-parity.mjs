@@ -2198,6 +2198,17 @@ async function main() {
     check('无编辑器卡片时左键单击空白也会取消选择',
       deselectState.before === 1 && deselectState.after === 0, JSON.stringify(deselectState));
 
+    // 文本节点图片反推：接线必须真调视觉模型，且不得残留"只提示不请求"的占位分支
+    const canvasSrc = fs.readFileSync(path.join(ROOT, 'src', 'desktop', 'renderer', 'canvas.js'), 'utf8');
+    check(
+      '文本节点反推已接线 describeImage',
+      /async function applyTextReverseImage[\s\S]{0,2000}?api\.describeImage\(/.test(canvasSrc),
+    );
+    check(
+      '文本节点反推无占位兜底',
+      !canvasSrc.includes('当前模型接入不支持图片反推，请配置视觉模型'),
+    );
+
     check('无渲染脚本异常', cdp.errors.length === 0, cdp.errors.slice(0, 2).join(' / '));
   } finally {
     if (cdp) {

@@ -507,9 +507,9 @@
     "id": "i-edit-iprompt",
     "group": "全部功能·图片编辑",
     "name": "图片提示词反推",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:128（CV_CLOUD_OPS.reverse）、7653（runCloudImageOp 的 llm 分支：7674 调 IPC、7678 写回 node.prompt 并同步图片编辑卡）；src/desktop/preload.ts:150（describeImage）；src/desktop/main.ts:2843（describeImagePrompt 用 chatConfig 读图 → chat/completions，image_url 传 base64）",
-    "note": "用设置 → 模型接入的大语言模型（视觉）读图反推中文提示词并写入该图片节点；模型不支持图片输入时明确报错（含 HTTP 状态与返回原文），不返回空结果。文本节点的「图片反推提示词」入口仍是占位"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:3265（textNodeStatusEl）、3271（pickTextReverseImage：无图节点/未配视觉模型先行拦截）、3294（applyTextReverseImage：真调 api.describeImage，结果追加进文本节点并刷新预览/撤销栈/自动保存）；canvas.js:8373（runCloudImageOp 的 llm 分支，图片节点反推）；src/desktop/preload.ts:181（describeImage 通道）；src/desktop/main.ts:3386（describeImagePrompt 读图 → chat/completions，image_url 传 base64）",
+    "note": "图片节点与文本节点两个入口都已接通：文本节点入口在选中画布图片后真调视觉模型读图，结果追加写入（不覆盖已写内容），并同步节点预览、编辑卡文本域、撤销栈与自动保存；无图节点、未配视觉模型都会给出具体原因，不再出现只弹提示不发请求的占位行为；模型不支持图片输入时回写后端原文（含 HTTP 状态）。边界：反推质量取决于所配视觉模型"
   },
   {
     "id": "a-edit-trim",

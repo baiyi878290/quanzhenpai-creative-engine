@@ -214,6 +214,27 @@ async function main() {
     check('卡片在视口里真的可见（不是只剩线框）',
       Boolean(cardPixels.bright > 50 && cardPixels.mid > 5000 && cardPixels.scales.every((value) => value > 0.01)),
       JSON.stringify(cardPixels));
+    // 机位出图：同一场景按不同焦段离屏渲染，必须产出真实 PNG 且互不相同
+    const camShots = await cdp.evaluate(`(() => {
+      const q = window.QFrame3D;
+      const wide = q.dispatch('camera.shot', { focal: 24, pitch: 0, width: 640, height: 360 });
+      const tele = q.dispatch('camera.shot', { focal: 85, pitch: 30, width: 640, height: 360 });
+      const isPng = (shot) => Boolean(shot && shot.ok && /^data:image\\/png;base64,/.test(shot.dataUrl || ''));
+      return {
+        wideOk: isPng(wide),
+        teleOk: isPng(tele),
+        fovWide: wide && wide.fov,
+        fovTele: tele && tele.fov,
+        differ: Boolean(wide && tele && wide.dataUrl !== tele.dataUrl),
+        size: wide ? wide.width + 'x' + wide.height : '',
+        error: (wide && wide.error) || (tele && tele.error) || '',
+      };
+    })()`);
+    check('机位出图返回真实 PNG', camShots.wideOk && camShots.teleOk, `${camShots.size} ${camShots.error}`);
+    check('不同焦段 / 仰俯角出图互不相同（真多机位）',
+      Boolean(camShots.differ && camShots.fovWide > camShots.fovTele),
+      `fov ${camShots.fovWide}° → ${camShots.fovTele}°`);
+
     check('深度层数按节点 z 分层', opened.depths === new Set(SEED.nodes.map((n) => n.z % 12)).size, `${opened.depths} 层`);
     check('渲染器为 WebGL（three.js 接管）', /^webgl/.test(opened.state.renderer || ''), opened.state.renderer);
 

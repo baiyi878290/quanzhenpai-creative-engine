@@ -235,9 +235,9 @@
     "id": "add-director",
     "group": "添加节点",
     "name": "原导演台(New)",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:654（ensureDirectorCameras 建/校机位表）、682（directorCameraText 写当前机位）、13260（openDirector3D 打导播台面板）、13285（renderDirectorCamList 增删改+切到+主用）、13466（renderCameraShots 逐机位调 runCloudImageOp('angle') 出图）；src/desktop/renderer/studio.html:3208（#cvDirectorPanel）；scripts/verify-canvas-parity.mjs:1376-1401、1533（3 机位、切到 2 号后角标变化、cameras/activeCamera 落盘、重开画布角标恢复）",
-    "note": "已是可编排的多机位导播台：机位含名称/类型（全景·中景·特写·自定义）/焦段/光圈/仰俯角/主用，可增删改与一键切换，切换后画布节点显示机位角标与名称，机位写入节点 cameras + activeCamera 并随 canvas.json 持久化；「按机位出图」逐机位走图生图落成新节点。仍算部分：机位切换只改取景参数与角标，不驱动真实的 3D 场景多机位渲染，出图是图生图近似视角而非同场景多机位实拍"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:14781（tryDirector3DShots：真 3D 多机位优先）、14850（renderCameraShots 先走 3D、不满足条件才回退图生图）、654（ensureDirectorCameras 建/校机位表）、13285（renderDirectorCamList 增删改+切到+主用）；src/renderer/box3d/render.js:121（renderCameraShot：临时相机 + 离屏 RenderTarget，按 36mm 画幅 12/focal 结算 FOV，隐藏包围盒与视锥后出图）；src/renderer/box3d/index.js:97/192/282（SCENE_OPS、dispatch case、门面 shot）；scripts/verify-box3d.mjs:217-238（24mm 与 85mm+f30° 各出一张，断言均为真实 PNG 且互不相同）",
+    "note": "「按机位出图」改为真 3D 多机位：画布先按机位焦段与仰俯角驱动 3D-BOX 的同一场景离屏渲染（36mm 画幅、FOV=2·atan(12/focal)，出图时隐藏包围盒与视锥辅助线，垂直翻转后输出 1280×720 PNG），每个机位各落一个新图片节点并写入 cameraShot（含 focal/pitch/aperture/source=box3d）；3D 场景不可用（模块未构建、可见节点不足 2 个、打开失败、取像素失败）时不产出假图，状态区写明原因并回退原有图生图近似路径。边界：3D 出的是画布节点在三维空间中的预演画面（previz 质感），不是实拍级渲染；室内布光与材质仍取决于画布素材本身"
   },
   {
     "id": "add-audio",

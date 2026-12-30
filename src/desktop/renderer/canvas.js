@@ -14774,6 +14774,71 @@
     });
   }
 
+  /**
+   * 真 3D 多机位：用 3D-BOX 的同一场景按各机位焦段 / 仰俯角离屏渲染出图。
+   * 不可用时返回原因，由调用方回退图生图近似，不产出假图。
+   */
+  async function tryDirector3DShots(cameras, scene) {
+    if (!window.QFrame3D) return { ok: false, reason: '3D 模块未构建（先运行 npm run build:app）' };
+    if (!Array.isArray(cameras) || !cameras.length) return { ok: false, reason: '没有机位' };
+    const visible = cv.nodes.filter(isNodeVisible);
+    if (visible.length < 2) return { ok: false, reason: '画布可见节点不足 2 个，3D 场景没有内容' };
+    const autoOpened = !box3d;
+    if (autoOpened) open3D();
+    if (!box3d || !window.QFrame3D) return { ok: false, reason: '3D-BOX 打开失败' };
+    const button = $('drRender');
+    if (button) button.disabled = true;
+    const made = [];
+    try {
+      // 卡片贴图是异步上传的，首帧出来前出图会得到空场景
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      for (let i = 0; i < cameras.length; i += 1) {
+        const cam = cameras[i];
+        drSetStatus(`正在按机位 ${i + 1}/${cameras.length} 离屏出图：${cam.name}（${cam.focal}mm / 仰俯 ${cam.pitch}°）…`);
+        const shot = window.QFrame3D.shot({ focal: cam.focal, pitch: cam.pitch, width: 1280, height: 720 });
+        if (!shot || !shot.ok) {
+          drSetStatus(`3D 机位出图中断：${(shot && shot.error) || '未取到像素'}`);
+          return { ok: made.length > 0, reason: '' };
+        }
+        const src = await savePngAsset(shot.dataUrl, `cam-${cam.id}`);
+        const base = scene || visible[0];
+        const created = addNode({
+          id: uuid(),
+          type: 'image',
+          title: `${cam.name} · ${cam.focal}mm · f/${cam.aperture}`,
+          src,
+          x: Math.round(base.x + (Number(base.w) || 280) + 32),
+          y: Math.round(base.y + made.length * 236),
+          w: Number(base.w) || 280,
+        });
+        if (!created) break;
+        created.cameraShot = {
+          id: cam.id,
+          name: cam.name,
+          kind: cam.kind,
+          focal: cam.focal,
+          aperture: cam.aperture,
+          pitch: cam.pitch,
+          source: 'box3d',
+        };
+        made.push(created);
+      }
+      drawEdges();
+      positionEditorCards();
+      pushHistory();
+      scheduleSave();
+      drSetStatus(`已用 3D 场景按 ${cameras.length} 个机位离屏出图，生成 ${made.length} 个新图片节点（焦段与仰俯角与机位一一对应）`);
+      toast(`3D 多机位出图完成（${made.length} 张）`);
+      return { ok: true, reason: '' };
+    } catch (err) {
+      drSetStatus('3D 机位出图失败：' + (err && err.message ? err.message : String(err)));
+      return { ok: made.length > 0, reason: '' };
+    } finally {
+      if (button) button.disabled = false;
+      if (autoOpened) close3D();
+    }
+  }
+
   /** 按机位出图：每个机位各走一次图生图，结果落成新节点并排在参考图右侧 */
   async function renderCameraShots() {
     const node = drNode();
@@ -14781,6 +14846,10 @@
     const cameras = ensureDirectorCameras(node);
     const scene = directorSceneNode(node);
     drSceneHint();
+    // 真 3D 多机位优先：同一场景按机位焦段与仰俯角离屏渲染；不满足条件再回退图生图近似
+    const threeD = await tryDirector3DShots(cameras, scene);
+    if (threeD.ok) return;
+    if (threeD.reason) drSetStatus(`3D 机位出图未执行（${threeD.reason}），改用图生图近似视角`);
     if (!scene) {
       drSetStatus('未找到场景参考图：先给导演台连一张图片节点，或只选中一张图片节点');
       return toast('先给导演台连一张场景参考图');

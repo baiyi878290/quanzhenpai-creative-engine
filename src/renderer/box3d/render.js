@@ -116,6 +116,100 @@ export function invalidate() {
   if (S.open && !S.dead) renderNow();
 }
 
+/**
+ * 单机位出图：用临时相机把同一场景渲到离屏 RenderTarget，返回 PNG dataURL。
+ * 与 renderNow 的区别：不依赖视口布局尺寸（视口隐藏也能出图），并按机位参数覆盖 FOV 与仰俯角。
+ * 相机约定与 cameras.js 的视锥一致：36mm 画幅，垂直半角 12/focal。
+ */
+export function renderCameraShot(spec) {
+  if (!S.open || S.dead || !S.renderer || !S.scene || !S.camera) {
+    return { ok: false, error: '3D-BOX 未打开（先 op=open）' };
+  }
+  const p = spec || {};
+  const width = Math.max(160, Math.min(2048, Math.round(Number(p.width) || 1280)));
+  const height = Math.max(90, Math.min(2048, Math.round(Number(p.height) || Math.round((width * 9) / 16))));
+  const focal = Math.max(8, Math.min(400, Number(p.focal) || 35));
+  const pitch = Number.isFinite(Number(p.pitch)) ? Number(p.pitch) : S.pitch;
+  const yaw = Number.isFinite(Number(p.yaw)) ? Number(p.yaw) : S.yaw;
+  const dist = Math.max(0.4, Math.min(12, Number(p.dist) || S.dist));
+  const fov = (2 * Math.atan(12 / focal) * 180) / Math.PI;
+
+  // 辅助线（包围盒虚线、视锥）不属于画面内容，出图时隐藏
+  const hidden = [];
+  S.scene.traverse((obj) => {
+    if ((obj.name === 'box' || obj.name === 'frustum') && obj.visible) {
+      obj.visible = false;
+      hidden.push(obj);
+    }
+  });
+
+  const rt = new THREE.WebGLRenderTarget(width, height, { depthBuffer: true, stencilBuffer: false });
+  const prevRatio = S.renderer.getPixelRatio();
+  try {
+    const shotCam = S.camera.clone();
+    const rp = (pitch * Math.PI) / 180;
+    const ry = (yaw * Math.PI) / 180;
+    shotCam.fov = fov;
+    shotCam.aspect = width / height;
+    shotCam.position.set(
+      S.target.x + dist * Math.cos(rp) * Math.sin(ry),
+      S.target.y + dist * Math.sin(rp),
+      S.target.z + dist * Math.cos(rp) * Math.cos(ry),
+    );
+    shotCam.lookAt(S.target);
+    shotCam.updateProjectionMatrix();
+
+    S.renderer.setPixelRatio(1);
+    S.renderer.setRenderTarget(rt);
+    S.renderer.render(S.scene, shotCam);
+
+    const pixels = new Uint8Array(width * height * 4);
+    S.renderer.readRenderTargetPixels(rt, 0, 0, width, height, pixels);
+
+    // WebGL 像素原点在左下，需要垂直翻转后再写进 2D 画布
+    const flat = document.createElement('canvas');
+    flat.width = width;
+    flat.height = height;
+    const ctx = flat.getContext('2d');
+    const image = ctx.createImageData(width, height);
+    const rowBytes = width * 4;
+    for (let y = 0; y < height; y += 1) {
+      const from = (height - 1 - y) * rowBytes;
+      image.data.set(pixels.subarray(from, from + rowBytes), y * rowBytes);
+    }
+    // 离屏结果带预乘 alpha，出图必须是实心画面
+    for (let i = 3; i < image.data.length; i += 4) image.data[i] = 255;
+    ctx.putImageData(image, 0, 0);
+
+    return {
+      ok: true,
+      width,
+      height,
+      focal,
+      fov: Number(fov.toFixed(2)),
+      pitch,
+      yaw: Number(yaw.toFixed(2)),
+      dist: Number(dist.toFixed(3)),
+      dataUrl: flat.toDataURL('image/png'),
+    };
+  } catch (err) {
+    return { ok: false, error: '离屏出图失败：' + (err && err.message ? err.message : String(err)) };
+  } finally {
+    try {
+      S.renderer.setRenderTarget(null);
+      S.renderer.setPixelRatio(prevRatio);
+    } catch {
+      /* 上下文可能已丢失 */
+    }
+    rt.dispose();
+    hidden.forEach((obj) => {
+      obj.visible = true;
+    });
+    // 视口尺寸可能被出图改过，恢复一帧
+    renderNow();
+  }
+}
+
 /** 绝对定位指令（AI 的 orbit/zoom/pan/focus）要给出确定结果，先收敛再出帧 */
 export function snapView() {
   S.yaw = S.yawT;

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import S from './state.js';
-import { createRenderer, renderNow, invalidate, startLoop, disposeRenderer, snapView } from './render.js';
+import { createRenderer, renderNow, invalidate, startLoop, disposeRenderer, snapView, renderCameraShot } from './render.js';
 import { buildScene, cardWorldPosition, selectNode, paintDataset } from './scene.js';
 import { bindControls, orbitBy, zoomBy, setView } from './controls.js';
 import { setCameras, currentCamera, setCamera } from './cameras.js';
@@ -94,7 +94,7 @@ export function reset() {
 
 /** 需要已打开场景的指令：关闭后 renderer/scene/camera 已释放，直接执行只会抛错 */
 const SCENE_OPS = new Set([
-  'orbit', 'zoom', 'pan', 'reset', 'camera.set', 'node.focus', 'rebuild', 'sequence.play',
+  'orbit', 'zoom', 'pan', 'reset', 'camera.set', 'camera.shot', 'node.focus', 'rebuild', 'sequence.play',
   // 建模指令全部要求场景在场
   'prim.create', 'object.transform', 'object.duplicate', 'object.delete', 'object.group',
   'object.align', 'mesh.extrude', 'mesh.bevel', 'mesh.boolean', 'material.set',
@@ -189,6 +189,9 @@ export function dispatch(op, params) {
     }
     case 'capture':
       return capture();
+    case 'camera.shot':
+      // 单机位离屏出图：不改变当前视口相机与交互状态
+      return renderCameraShot(p);
     case 'rebuild': {
       const src = provider ? provider() : null;
       if (!src) return { ok: false, error: '3D-BOX 还没有绑定画布数据' };
@@ -276,6 +279,8 @@ const QFrame3D = {
   setProvider,
   attach,
   setCamera: (id) => setCamera(id),
+  /** 机位出图：等价于 dispatch('camera.shot')，画布侧直接调用 */
+  shot: (spec) => renderCameraShot(spec),
   get state() {
     return stateOf();
   },

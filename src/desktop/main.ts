@@ -863,7 +863,7 @@ function createWindow(): void {
     },
   });
   win = next;
-  next.loadFile(path.join(app.getAppPath(), 'src/desktop/renderer/studio.html'));
+  next.loadFile(path.join(app.getAppPath(), 'src/desktop/renderer', process.argv.includes('--stage-home') ? 'stage-home.html' : 'studio.html'));
   next.on('close', (event) => {
     if (isQuitting) return;
     const settings = readSettings();
@@ -2602,6 +2602,44 @@ ipcMain.handle(
       };
     }
     return { ok: false, error: res.output.slice(-600) || '识别失败' };
+  },
+);
+
+/* ── 3D 舞台首页语音输入：录音字节落临时文件后复用本地 faster-whisper ── */
+ipcMain.handle(
+  'stage:asr',
+  async (event, payload: { audio: string; mime?: string; language?: string }) => {
+    const base64 = String(payload?.audio || '').replace(/^data:[^,]*,/, '');
+    if (!base64) return { ok: false, error: '没有收到录音数据' };
+    const buffer = Buffer.from(base64, 'base64');
+    if (buffer.length < 2048) return { ok: false, error: '录音太短（不足 2KB），请按住多说几个字' };
+    const dir = path.join(dataDir(), 'stage-asr');
+    fs.mkdirSync(dir, { recursive: true });
+    const ext = /wav/i.test(String(payload.mime || '')) ? 'wav' : 'webm';
+    const src = path.join(dir, `voice-${Date.now()}.${ext}`);
+    const srt = path.join(dir, `voice-${Date.now()}.srt`);
+    fs.writeFileSync(src, buffer);
+    try {
+      const res = await spawnPython(
+        mediaScript('asr.py'),
+        ['--input', src, '--out', srt, '--model', asrModelDir() || 'small', '--language', payload.language || 'zh'],
+        'audio:log',
+        event.sender,
+      );
+      if (!res.ok || !fs.existsSync(srt)) return { ok: false, error: explainAsrError(res.output) };
+      // 只要纯文本：去掉序号行与时间轴行
+      const text = fs
+        .readFileSync(srt, 'utf8')
+        .split(/\r?\n/)
+        .filter((line) => line.trim() && !/^\d+$/.test(line.trim()) && !/-->/.test(line))
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!text) return { ok: false, error: '识别结果为空，换个安静环境再说一次' };
+      return { ok: true, text };
+    } finally {
+      fs.rmSync(src, { force: true });
+    }
   },
 );
 

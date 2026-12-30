@@ -193,6 +193,8 @@ export const CH_IPC = {
   appRun: 'app:run',
   appUndo: 'app:undo',
   asrRun: 'asr:run',
+  /** 3D 舞台首页：麦克风录音（webm base64）临时落盘后走本地 faster-whisper 转写 */
+  stageAsr: 'stage:asr',
   assetsDelete: 'assets:delete',
   assetsDupes: 'assets:dupes',
   assetsList: 'assets:list',

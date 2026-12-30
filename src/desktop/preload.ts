@@ -141,6 +141,9 @@ contextBridge.exposeInMainWorld('studio', {
     ipcRenderer.invoke(CH_IPC.ttsSpeak, req),
   asrRun: (req: { projectId?: string; file: string; model?: string; language?: string }) =>
     ipcRenderer.invoke(CH_IPC.asrRun, req),
+  /** 舞台首页语音输入：传录音数据（base64 webm），返回转写文本 */
+  stageAsr: (req: { audio: string; mime?: string; language?: string }) =>
+    ipcRenderer.invoke(CH_IPC.stageAsr, req),
   onAudioLog: (cb: (text: string) => void) => {
     ipcRenderer.on(CH_IPC.audioLog, (_event, text: string) => cb(text));
   },

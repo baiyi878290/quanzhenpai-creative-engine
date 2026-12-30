@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'" />
+<title>全帧引擎 · 3D 舞台</title>
+<style>
+  :root{
+    --ink:#eaf2ee; --dim:rgba(234,242,238,.58); --faint:rgba(234,242,238,.34);
+    --gold:#d9b46a; --gold-soft:rgba(217,180,106,.16);
+    --line:rgba(255,255,255,.10); --panel:rgba(10,22,19,.72);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; font-family:"Microsoft YaHei UI","Segoe UI",system-ui,sans-serif; color:var(--ink);
+    background:#05080a; overflow:hidden; user-select:none;
+  }
+  /* ── 背景 ── */
+  #stage-bg{position:fixed; inset:0; z-index:0; pointer-events:none}
+  #stage-bg .grad{position:absolute; inset:0; background:linear-gradient(180deg,#05080a 0%,#0a1512 46%,#081210 100%)}
+  #stage-bg .dots{
+    position:absolute; inset:0; opacity:.5;
+    background-image:radial-gradient(circle, rgba(255,255,255,.06) 1px, transparent 1px);
+    background-size:4px 4px;
+    mask-image:radial-gradient(ellipse at 50% 18%, #000 0%, transparent 62%);
+  }
+  #stage-bg .glow{position:absolute; inset:0; background:
+    radial-gradient(900px 420px at 50% 6%, rgba(120,220,190,.10), transparent 70%),
+    radial-gradient(700px 360px at 18% 88%, rgba(60,140,120,.10), transparent 72%);}
+  #stage-bg svg{position:absolute; left:0; right:0; bottom:0; width:100%; height:46%}
+  .moon{position:absolute; left:9%; top:9%; width:44px; height:44px; border-radius:50%;
+    background:radial-gradient(circle at 34% 34%, #fdfbf3, #cfd8cf 62%, rgba(207,216,207,0) 70%);
+    box-shadow:0 0 42px rgba(240,246,238,.28); opacity:.75}
+
+  /* ── 顶部栏 ── */
+  #stage-topbar{position:relative; z-index:3; display:flex; align-items:center; justify-content:space-between;
+    padding:18px 26px 0}
+  .brand{display:flex; align-items:center; gap:10px}
+  .brand .mark{width:38px; height:38px; border-radius:12px; display:grid; place-items:center;
+    background:linear-gradient(150deg,rgba(217,180,106,.22),rgba(217,180,106,.05));
+    border:1px solid rgba(217,180,106,.34); box-shadow:0 6px 18px rgba(0,0,0,.35) inset}
+  .brand .name{font-size:15px; letter-spacing:.06em}
+  .brand .sub{display:block; font-size:9px; letter-spacing:.34em; color:var(--faint); margin-top:2px}
+  .topnav{display:flex; align-items:center; gap:14px}
+  .topnav button{background:none; border:0; color:var(--dim); font-size:13px; cursor:pointer; padding:6px 4px;
+    font-family:inherit}
+  .topnav button:hover{color:var(--ink)}
+  .avatar{width:30px; height:30px; border-radius:50%; cursor:pointer; border:1px solid var(--line);
+    background:linear-gradient(150deg,#3f6a5e,#1d3a33); display:grid; place-items:center; font-size:11px; color:#cfe6dc}
+
+  /* ── 主舞台 ── */
+  #stage-core{position:relative; z-index:2; height:calc(100% - 66px); display:flex; flex-direction:column;
+    align-items:center; justify-content:flex-start; padding-top:10px}
+  #stage-plate{position:relative; width:min(600px,52vw); height:min(360px,34vh); border-radius:26px;
+    background:linear-gradient(150deg,#f0f2ef,#d6dad5); box-shadow:0 40px 90px rgba(0,0,0,.62),0 0 70px rgba(150,235,205,.10);
+    overflow:hidden; transition:transform .35s cubic-bezier(.2,.8,.2,1)}
+  #stage-plate::after{content:""; position:absolute; inset:0; border-radius:26px;
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.55); pointer-events:none}
+  #stageCanvas{display:block; width:100%; height:100%; background:#0d1a16}
+  #plateHalo{position:absolute; left:50%; top:calc(min(360px,34vh) + 26px); width:34px; height:170px;
+    transform:translateX(-50%); pointer-events:none; filter:blur(18px); z-index:1;
+    background:linear-gradient(180deg, rgba(190,255,230,.30), rgba(190,255,230,0))}
+
+  #stage-continue{margin-top:18px; height:38px; padding:0 22px; border-radius:999px; cursor:pointer;
+    background:rgba(12,26,22,.66); color:var(--ink); border:1px solid var(--line); font-size:13px;
+    font-family:inherit; transition:.2s; backdrop-filter:blur(6px)}
+  #stage-continue:hover{border-color:rgba(217,180,106,.7); box-shadow:0 0 0 4px var(--gold-soft)}
+
+  /* ── 模板卡片排 ── */
+  #stage-cards-row{display:flex; align-items:center; gap:10px; margin-top:14px; width:min(1040px,92vw)}
+  #stage-cards-row .side{background:none; border:0; color:var(--faint); font-size:12px; cursor:pointer;
+    font-family:inherit; white-space:nowrap}
+  #stage-cards-row .side:hover{color:var(--ink)}
+  #stage-cards{display:flex; gap:8px; overflow-x:auto; scrollbar-width:none; padding:2px; flex:1}
+  #stage-cards::-webkit-scrollbar{display:none}
+  .card{flex:0 0 auto; width:104px; height:60px; border-radius:10px; cursor:pointer; position:relative;
+    border:1px solid var(--line); background:linear-gradient(160deg,rgba(255,255,255,.10),rgba(255,255,255,.02));
+    display:flex; align-items:flex-end; padding:6px 8px; font-size:11px; color:var(--dim);
+    transition:transform .18s, box-shadow .18s, border-color .18s; overflow:hidden}
+  .card::before{content:""; position:absolute; inset:0; opacity:.5; background:var(--tint,transparent)}
+  .card span{position:relative; z-index:1}
+  .card:hover{transform:translateY(-4px); border-color:rgba(217,180,106,.55); color:var(--ink)}
+  .card[data-on="1"]{transform:translateY(-4px) scale(1.06); border-color:var(--gold);
+    box-shadow:0 10px 26px rgba(0,0,0,.5),0 0 0 3px var(--gold-soft); color:#fff}
+
+  /* ── 提示与引导文案 ── */
+  #stage-justnow{align-self:flex-start; margin:16px 0 0 min(120px,8vw); font-size:11px; letter-spacing:.2em; color:var(--faint)}
+  #stage-projects{display:flex; gap:8px; margin:8px 0 0 min(120px,8vw); flex-wrap:wrap; align-self:flex-start}
+  #stage-projects .proj{font-size:11px; color:var(--dim); border:1px solid var(--line); border-radius:999px;
+    padding:4px 10px; cursor:pointer; background:rgba(255,255,255,.03)}
+  #stage-projects .proj:hover{color:var(--ink); border-color:rgba(217,180,106,.5)}
+
+  #stage-prompt-wrap{position:absolute; left:50%; bottom:104px; transform:translateX(-50%);
+    width:min(820px,88vw); text-align:center; z-index:3}
+  #stage-prompt{font-size:clamp(16px,1.6vw,26px); line-height:1.55; outline:none; min-height:34px; color:var(--dim)}
+  #stage-prompt:empty::before{content:attr(data-ph); color:rgba(234,242,238,.30)}
+  #stage-prompt em{font-style:normal; color:#fff}
+  .kbd{display:inline-block; margin-left:8px; padding:1px 7px; border-radius:6px; font-size:.62em;
+    border:1px solid rgba(255,255,255,.28); color:var(--dim); font-family:ui-monospace,Consolas,monospace;
+    vertical-align:middle}
+  #stage-chips{display:flex; gap:6px; justify-content:center; flex-wrap:wrap; margin-top:8px}
+  #stage-chips .chip{font-size:11px; padding:3px 9px; border-radius:999px; color:#1b2a25;
+    background:linear-gradient(150deg,#e8d3a4,#cdae74); cursor:pointer}
+
+  /* ── 底部控件 ── */
+  #stage-actions{position:absolute; left:0; right:0; bottom:26px; z-index:4; display:flex; align-items:center;
+    justify-content:space-between; padding:0 26px}
+  .round{width:38px; height:38px; border-radius:50%; border:1px solid var(--line); cursor:pointer;
+    background:rgba(255,255,255,.05); color:var(--ink); font-size:16px; display:grid; place-items:center;
+    font-family:inherit; transition:.2s}
+  .round:hover{border-color:rgba(217,180,106,.6); background:rgba(217,180,106,.12)}
+  .round[data-rec="1"]{border-color:#e0725f; color:#ffb4a4; box-shadow:0 0 0 6px rgba(224,114,95,.16)}
+  #stage-start{height:38px; padding:0 20px; border-radius:999px; cursor:pointer; font-family:inherit;
+    font-size:13px; color:var(--gold); border:1px solid rgba(217,180,106,.65); background:transparent;
+    transition:.2s}
+  #stage-start:hover{background:var(--gold); color:#172420; box-shadow:0 0 24px rgba(217,180,106,.35)}
+  .right-group{display:flex; align-items:center; gap:10px}
+  #stage-version{position:absolute; right:28px; bottom:8px; font-size:10px; color:rgba(234,242,238,.34); z-index:4}
+  #stage-status{position:absolute; left:50%; bottom:66px; transform:translateX(-50%); z-index:5;
+    font-size:12px; color:var(--dim); max-width:min(820px,88vw); text-align:center; white-space:pre-wrap}
+  #stage-status[data-tone="warn"]{color:#ffcf8a}
+  #stage-status[data-tone="err"]{color:#ff9d8a}
+  #stage-subjects{position:absolute; left:50%; bottom:150px; transform:translateX(-50%); z-index:6;
+    display:none; gap:6px; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:8px}
+  #stage-subjects[data-open="1"]{display:flex}
+  #stage-subjects button{background:rgba(255,255,255,.04); border:1px solid var(--line); color:var(--ink);
+    font-size:12px; padding:6px 10px; border-radius:8px; cursor:pointer; font-family:inherit}
+  #stage-subjects button:hover{border-color:var(--gold); color:#fff}
+</style>
+</head>
+<body>
+<div id="stage-bg">
+  <div class="grad"></div>
+  <div class="glow"></div>
+  <div class="dots"></div>
+  <div class="moon"></div>
+  <svg viewBox="0 0 1200 320" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M0 236 L150 168 L268 214 L392 142 L520 206 L648 156 L780 214 L900 162 L1032 212 L1200 156 L1200 320 L0 320 Z"
+      fill="rgba(255,255,255,.045)"/>
+    <path d="M0 268 L120 226 L250 262 L380 218 L520 258 L660 224 L800 262 L940 222 L1080 258 L1200 226 L1200 320 L0 320 Z"
+      fill="rgba(255,255,255,.07)"/>
+    <g stroke="rgba(200,255,235,.16)" stroke-width="1">
+      <path d="M60 292 H420"/><path d="M240 306 H760"/><path d="M700 296 H1150"/>
+    </g>
+  </svg>
+</div>
+
+<header id="stage-topbar">
+  <div class="brand">
+    <div class="mark">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#d9b46a" stroke-width="1.6">
+        <rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 11h18M8 6V3.5M16 6V3.5"/>
+      </svg>
+    </div>
+    <div>
+      <div class="name">全帧引擎</div>
+      <span class="sub">QUANFRAME</span>
+    </div>
+  </div>
+  <div class="topnav">
+    <button id="topTutorial">新手教程</button>
+    <button id="topAssets">素材</button>
+    <div class="avatar" id="topAvatar">QF</div>
+  </div>
+</header>
+
+<main id="stage-core">
+  <div id="stage-plate"><canvas id="stageCanvas"></canvas></div>
+  <div id="plateHalo"></div>
+  <button id="stage-continue">接着拍</button>
+
+  <div id="stage-cards-row">
+    <button class="side" id="allProjects">◀ 全部项目 0</button>
+    <div id="stage-cards"></div>
+    <button class="side" id="allTemplates">内置模板 0 ▸</button>
+  </div>
+
+  <div id="stage-justnow">刚刚编辑</div>
+  <div id="stage-projects"></div>
+
+  <div id="stage-prompt-wrap">
+    <div id="stage-prompt" contenteditable="true" spellcheck="false"
+      data-ph="描述你的世界 — 输入 @ 加入角色和场景"></div>
+    <div id="stage-chips"></div>
+  </div>
+
+  <div id="stage-status"></div>
+  <div id="stage-actions">
+    <button class="round" id="btnAdd" title="新建空白世界">＋</button>
+    <div class="right-group">
+      <button class="round" id="btnMic" title="语音输入（本地 faster-whisper）">◉</button>
+      <button id="stage-start">开始 →</button>
+    </div>
+  </div>
+  <div id="stage-subjects"></div>
+  <div id="stage-version">QuanFrame · stage-home · v1</div>
+</main>
+
+<script src="./box3d.bundle.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const say = (text, tone) => {
+    const el = $('stage-status');
+    el.textContent = text || '';
+    el.dataset.tone = tone || '';
+  };
+
+  /* ── 起点模板：每个模板都是真实可渲染的节点集合，不是占位图 ── */
+  const TEMPLATES = [
+    { id:'blank', name:'从空白开始', tint:'rgba(255,255,255,.06)', nodes:[], ground:'#1d2a26' },
+    { id:'west', name:'西部小镇', tint:'rgba(196,140,74,.18)', ground:'#2a2118',
+      nodes:[['主街','image'],['酒馆','image'],['马厩','image'],['告示牌','text']] },
+    { id:'viking', name:'维京峡湾村', tint:'rgba(96,150,160,.18)', ground:'#16232a',
+      nodes:[['长屋','image'],['码头','image'],['峡湾','image'],['篝火','video']] },
+    { id:'tokyo', name:'东京', tint:'rgba(190,90,120,.18)', ground:'#1c1820',
+      nodes:[['路口','image'],['便利店','image'],['霓虹','video'],['电车','video']] },
+    { id:'xianxia', name:'仙侠宗门', tint:'rgba(120,170,140,.18)', ground:'#141f1b',
+      nodes:[['山门','image'],['主殿','image'],['云海','image'],['剑台','text']] },
+    { id:'newyork', name:'纽约', tint:'rgba(90,120,180,.18)', ground:'#151a22',
+      nodes:[['街角','image'],['地铁口','image'],['天际线','image'],['广告牌','text']] },
+    { id:'medit', name:'地中海崖上白村', tint:'rgba(220,210,180,.18)', ground:'#1e2220',
+      nodes:[['白屋','image'],['石阶','image'],['海崖','image'],['凉棚','image']] },
+  ];
+  /* ── 可 @ 引用的主体（本地项目主体，非虚构账号数据） ── */
+  const SUBJECTS = [
+    { id:'alan', name:'阿岚', kind:'角色' },
+    { id:'pier', name:'老码头', kind:'场景' },
+    { id:'mist', name:'海雾', kind:'氛围' },
+  ];
+
+  const LS_KEY = 'quanframe.stage.projects';
+  const state = { template: TEMPLATES[0], projects: [], bound: [], recording: false };
+
+  const readProjects = () => {
+    try {
+      const list = JSON.parse(localStorage.getItem(LS_KEY) || '[]');
+      return Array.isArray(list) ? list : [];
+    } catch { return []; }
+  };
+  const writeProjects = (list) => {
+    state.projects = list.slice(0, 40);
+    localStorage.setItem(LS_KEY, JSON.stringify(state.projects));
+  };
+
+  /** 模板 → 真实 3D 卡片节点（坐标平铺，供 box3d 场景构建） */
+  const nodesOf = (tpl) => tpl.nodes.map((item, i) => ({
+    id: `${tpl.id}-${i}`,
+    type: item[1],
+    title: item[0],
+    x: (i % 2) * 260,
+    y: Math.floor(i / 2) * 200,
+  }));
+
+  const freshCanvas = () => {
+    // 每次重开视口都换一张 canvas，避免旧 WebGL 上下文残留
+    const old = $('stageCanvas');
+    const next = document.createElement('canvas');
+    next.id = 'stageCanvas';
+    old.replaceWith(next);
+    return next;
+  };
+
+  function clearModels() {
+    const d = window.QFrame3D && window.QFrame3D.debug ? window.QFrame3D.debug() : null;
+    const models = d && Array.isArray(d.models) ? d.models : [];
+    models.forEach((m) => window.QFrame3D.dispatch('object.delete', { id: m.id }));
+    return models.length;
+  }
+
+  function loadTemplate(tpl) {
+    state.template = tpl;
+    renderCards();
+    if (!window.QFrame3D) { say('3D 运行时未加载：box3d.bundle.js 缺失', 'err'); return; }
+    try {
+      window.QFrame3D.open({ canvas: freshCanvas(), nodes: nodesOf(tpl), sizeOf: () => ({ w: 1, h: .62 }) });
+      clearModels();
+      // 地面：真几何体，模板差异体现在地面材质色
+      window.QFrame3D.dispatch('prim.create', { kind:'box', size:[3.2,.04,2.0], position:[0,-.52,0], color: tpl.ground });
+      window.QFrame3D.dispatch('camera.set', { yaw: 28, pitch: 26, dist: 2.1 });
+      const d = window.QFrame3D.debug();
+      say(`已载入「${tpl.name}」：${d.nodeCount} 个卡片节点 / ${d.modelCount} 个几何体`);
+    } catch (err) {
+      say('载入模板失败：' + (err && err.message ? err.message : String(err)), 'err');
+    }
+  }
+
+  function renderCards() {
+    const box = $('stage-cards');
+    box.innerHTML = '';
+    TEMPLATES.forEach((tpl) => {
+      const el = document.createElement('div');
+      el.className = 'card';
+      el.dataset.on = tpl.id === state.template.id ? '1' : '0';
+      el.style.setProperty('--tint', tpl.tint);
+      el.innerHTML = `<span>${tpl.name}</span>`;
+      el.onclick = () => loadTemplate(tpl);
+      box.appendChild(el);
+    });
+    $('allTemplates').textContent = `内置模板 ${TEMPLATES.length} ▸`;
+    $('allTemplates').title = `本地内置 ${TEMPLATES.length} 套起点世界（TapNow 云端为 165 套，本地不虚构数量）`;
+  }
+
+  function renderProjects() {
+    const box = $('stage-projects');
+    box.innerHTML = '';
+    state.projects.slice(0, 6).forEach((p) => {
+      const el = document.createElement('div');
+      el.className = 'proj';
+      el.textContent = `${p.name} · ${p.templateName}`;
+      el.title = p.desc || '';
+      el.onclick = () => {
+        const tpl = TEMPLATES.find((t) => t.id === p.template) || TEMPLATES[0];
+        loadTemplate(tpl);
+        $('stage-prompt').textContent = p.desc || '';
+        say(`已打开项目「${p.name}」（描述已回填，可继续「开始」重建场景）`);
+      };
+      box.appendChild(el);
+    });
+    $('allProjects').textContent = `◀ 全部项目 ${state.projects.length}`;
+  }
+
+  /* ── 自然语言 → 3D 操作（本地规则解析，不假装是云端世界生成） ── */
+  function planOps(text) {
+    const ops = [];
+    const t = String(text || '');
+    if (/海|海岸|水面|湖/.test(t)) {
+      ops.push({ op:'prim.create', p:{ kind:'box', size:[4.2,.02,1.2], position:[0,-.5,-1.5], color:'#1c4a63' }, label:'海岸水面' });
+    }
+    if (/主街|街道|路/.test(t)) {
+      ops.push({ op:'prim.create', p:{ kind:'box', size:[3.0,.03,.36], position:[0,-.48,0], color:'#5a5044' }, label:'主街' });
+    }
+    if (/小店|店铺|房子|屋/.test(t)) {
+      [-0.95, 0.95].forEach((x, i) => ops.push({
+        op:'prim.create',
+        p:{ kind:'box', size:[.5,.42,.42], position:[x,-.30,i * 0.1], color:'#b9a884' },
+        label:`小店 ${i + 1}`,
+      }));
+    }
+    if (/码头|栈桥/.test(t)) {
+      ops.push({ op:'prim.create', p:{ kind:'box', size:[.9,.03,.5], position:[1.2,-.46,-1.2], color:'#6b5a41' }, label:'码头' });
+    }
+    if (/灯塔|塔/.test(t)) {
+      ops.push({ op:'prim.create', p:{ kind:'cylinder', size:[.12,.7,.12], position:[1.35,-.18,-1.25], color:'#d8d2c4' }, label:'灯塔' });
+    }
+    if (/山|崖|丘陵/.test(t)) {
+      ops.push({ op:'prim.create', p:{ kind:'cone', size:[.9,.8,.9], position:[-1.4,-.2,-1.1], color:'#3d4a3f' }, label:'山崖' });
+    }
+    state.bound.forEach((s) => {
+      const pos = s.id === 'alan' ? [0,-.16,.2] : s.id === 'pier' ? [1.0,-.2,-.9] : [-1.1,.1,-.6];
+      ops.push({
+        op:'prim.create',
+        p:{ kind: s.id === 'mist' ? 'sphere' : 'cylinder', size: s.id === 'mist' ? [.55,.55,.55] : [.16,.5,.16],
+            position: pos, color: s.id === 'alan' ? '#e8d3a4' : s.id === 'pier' ? '#8a7a5e' : '#9fc4c0' },
+        label:`主体 · ${s.name}`,
+      });
+    });
+    return ops;
+  }
+
+  function start() {
+    if (!window.QFrame3D) { say('3D 运行时未加载，无法执行', 'err'); return; }
+    const text = ($('stage-prompt').textContent || '').trim();
+    if (!text) { say('先描述你要搭建的世界（或点一个起点模板）', 'warn'); $('stage-prompt').focus(); return; }
+    clearModels();
+    window.QFrame3D.dispatch('prim.create', { kind:'box', size:[3.2,.04,2.0], position:[0,-.52,0], color: state.template.ground });
+    const ops = planOps(text);
+    if (!ops.length) {
+      say(`没有从描述里解析出可执行的结构：${text}\n可以直接说「主街 + 两侧小店 + 码头 + 海岸」`, 'warn');
+      return;
+    }
+    const failed = [];
+    ops.forEach((item) => {
+      const res = window.QFrame3D.dispatch(item.op, item.p);
+      if (!res || res.ok !== true) failed.push(`${item.label}：${res && res.error ? res.error : '未执行'}`);
+    });
+    window.QFrame3D.dispatch('camera.set', { yaw: 32, pitch: 24, dist: 2.3 });
+    const d = window.QFrame3D.debug();
+    const name = text.replace(/[#*@]/g, '').slice(0, 12) || '未命名世界';
+    const list = readProjects().filter((p) => p.desc !== text);
+    list.unshift({ name, desc: text, template: state.template.id, templateName: state.template.name, at: Date.now() });
+    writeProjects(list);
+    renderProjects();
+    say(failed.length
+      ? `已执行 ${ops.length - failed.length}/${ops.length} 个结构，失败：${failed.join('；')}`
+      : `已搭建 ${ops.length} 个结构，场景现有 ${d.modelCount} 个几何体`, failed.length ? 'warn' : '');
+  }
+
+  /* ── @ 引用 ── */
+  function openSubjects() {
+    const box = $('stage-subjects');
+    box.innerHTML = '';
+    SUBJECTS.forEach((s) => {
+      const b = document.createElement('button');
+      b.textContent = `@${s.name}（${s.kind}）`;
+      b.onclick = () => {
+        state.bound.push(s);
+        renderChips();
+        box.dataset.open = '0';
+        $('stage-prompt').focus();
+        say(`已引用主体「${s.name}」，会在「开始」时落到场景里`);
+      };
+      box.appendChild(b);
+    });
+    box.dataset.open = box.dataset.open === '1' ? '0' : '1';
+  }
+  const subjectFor = (name) => SUBJECTS.find((s) => s.name === name) || null;
+
+  function renderChips() {
+    const box = $('stage-chips');
+    box.innerHTML = '';
+    state.bound.forEach((s, i) => {
+      const chip = document.createElement('div');
+      chip.className = 'chip';
+      chip.textContent = `@${s.name} ×`;
+      chip.title = '点击移除引用';
+      chip.onclick = () => { state.bound.splice(i, 1); renderChips(); };
+      box.appendChild(chip);
+    });
+  }
+
+  /* ── 语音输入：真录音 → 主进程 faster-whisper 转写 ── */
+  async function toggleMic() {
+    const btn = $('btnMic');
+    if (state.recording) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      say('当前环境不支持录音（需在应用内运行，浏览器 file:// 下无麦克风权限）', 'err');
+      return;
+    }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (err) {
+      say('无法获取麦克风权限：' + (err && err.message ? err.message : String(err)), 'err');
+      return;
+    }
+    const rec = new MediaRecorder(stream);
+    const chunks = [];
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    rec.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop());
+      btn.dataset.rec = '0';
+      state.recording = false;
+      const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+      if (blob.size < 2048) { say('录音太短，按住多说几个字再停', 'warn'); return; }
+      say('正在用本地 faster-whisper 转写…');
+      const base64 = await new Promise((resolve) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(String(fr.result || '').replace(/^data:[^,]*,/, ''));
+        fr.readAsDataURL(blob);
+      });
+      // preload 通过 contextBridge 暴露的名字是 studio（老版本为 api），两者都认
+      const bridge = window.studio || window.api;
+      if (!bridge || typeof bridge.stageAsr !== 'function') {
+        say('语音转写需要主进程通道 stage:asr（当前页面未通过 preload 启动）', 'err');
+        return;
+      }
+      try {
+        const res = await bridge.stageAsr({ audio: base64, mime: blob.type });        if (!res || res.ok !== true) { say('转写失败：' + (res && res.error ? res.error : '未知原因'), 'err'); return; }
+        const prompt = $('stage-prompt');
+        prompt.textContent = (prompt.textContent ? prompt.textContent + ' ' : '') + res.text;
+        say('语音已转写并填入描述');
+      } catch (err) {
+        say('转写失败：' + (err && err.message ? err.message : String(err)), 'err');
+      }
+    };
+    state.recording = true;
+    btn.dataset.rec = '1';
+    say('录音中…再点一次结束');
+    rec.start();
+    const stopOnce = () => { if (state.recording) rec.stop(); };
+    btn.onclick = stopOnce;
+    setTimeout(() => { if (state.recording) { rec.stop(); btn.onclick = toggleMic; } }, 15000);
+  }
+
+  /* ── 事件绑定 ── */
+  $('stage-continue').onclick = () => {
+    loadTemplate(state.template);
+    $('stage-plate').style.transform = 'translateY(-4px) scale(1.01)';
+    setTimeout(() => { $('stage-plate').style.transform = ''; }, 260);
+    $('stage-prompt').focus();
+    say(`接着拍「${state.template.name}」：描述改动后点「开始 →」`);
+  };
+  $('btnAdd').onclick = () => { loadTemplate(TEMPLATES[0]); $('stage-prompt').textContent = ''; say('已新建空白世界'); };
+  $('btnMic').onclick = toggleMic;
+  $('stage-start').onclick = start;
+  $('allProjects').onclick = () => say(state.projects.length ? `本地项目 ${state.projects.length} 个：${state.projects.slice(0, 6).map((p) => p.name).join('、')}` : '还没有项目，输入描述后点「开始 →」会创建第一个');
+  $('topTutorial').onclick = () => say('用法：选起点模板 → 在底部描述世界（可直接说「主街+两侧小店+码头+海岸」）→ @ 引用主体 → 开始 → 场景真实重建');
+  $('topAssets').onclick = () => say(`主体库 ${SUBJECTS.length} 个：${SUBJECTS.map((s) => s.name).join('、')}（可在描述里用 @ 引用）`);
+  $('topAvatar').onclick = () => say('本地账户：数据全部保存在本机（localStorage + 项目目录），不上传');
+
+  const prompt = $('stage-prompt');
+  prompt.addEventListener('input', () => {
+    if (/@$/.test(prompt.textContent || '')) openSubjects();
+  });
+  prompt.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab') { e.preventDefault(); start(); }
+    if (e.key === 'Escape') { prompt.blur(); $('stage-subjects').dataset.open = '0'; }
+  });
+
+  /* ── 启动 ── */
+  state.projects = readProjects();
+  renderCards();
+  renderProjects();
+  loadTemplate(TEMPLATES[1] || TEMPLATES[0]);
+  if (state.projects.length) say(`本地已有 ${state.projects.length} 个项目，可直接继续`);
+})();
+</script>
+</body>
+</html>

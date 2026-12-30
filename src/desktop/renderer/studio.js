@@ -219,9 +219,9 @@ function closeProjMenu() {
 }
 
 const HOME_TPL = [
-  { t: '三集成片工作台', d: '剧本 → 资产 → 分镜 → 提示词，一条链跑完', badge: '全链路', task: '按全帧派标准做三集成片：先立项，再剧本、资产板、分镜、提示词，每步落盘' },
-  { t: '卡点诊断', d: '按八项审计找出一票否决项', badge: '质检', task: '以质检总监身份审计当前项目产出，按八项出质检报告，写出一票否决项与修改建议' },
-  { t: '角色定妆', d: '外观锚点 + 跨剧不撞脸校验', badge: '资产', task: '以角色设计身份为当前项目主角出定妆描述：外观锚点、服装形制、记忆点，并检查跨剧撞脸风险' },
+  { t: '三集成片工作台', d: '剧本 → 资产 → 分镜 → 提示词，一条链跑完', badge: '全链路', cover: 'cover-01', task: '按全帧派标准做三集成片：先立项，再剧本、资产板、分镜、提示词，每步落盘' },
+  { t: '卡点诊断', d: '按八项审计找出一票否决项', badge: '质检', cover: 'cover-02', task: '以质检总监身份审计当前项目产出，按八项出质检报告，写出一票否决项与修改建议' },
+  { t: '角色定妆', d: '外观锚点 + 跨剧不撞脸校验', badge: '资产', cover: 'cover-03', task: '以角色设计身份为当前项目主角出定妆描述：外观锚点、服装形制、记忆点，并检查跨剧撞脸风险' },
 ];
 
 function renderHome() {
@@ -288,6 +288,11 @@ function renderHome() {
     card.querySelector('.tt').textContent = item.t;
     card.querySelector('.dd').textContent = item.d;
     if (item.badge) card.querySelector('.badge').textContent = item.badge;
+    if (item.cover) {
+      const bg = card.querySelector('.bg');
+      bg.classList.add('bg--cover');
+      bg.style.setProperty('--tpl-cover', `url('./assets/ui/covers/${item.cover}.webp')`);
+    }
     card.onclick = () => {
       go('editor');
       $('edTask').value = item.task;
@@ -296,6 +301,13 @@ function renderHome() {
     };
     grid.appendChild(card);
   });
+}
+
+/** 把空态节点升级为「插画 + 文案」形态；图片走 assets/ui/empty 下的线稿 webp */
+function emptyIllu(el, name) {
+  el.className = 'empty empty--illu';
+  el.style.setProperty('--empty-img', `url('./assets/ui/empty/${name}.webp')`);
+  return el;
 }
 
 let projQuery = '';
@@ -328,7 +340,12 @@ function renderProjects() {
   $('projCount').textContent = `${list.length} / ${state.projects.length} 个项目 · 全部存在本地文件夹`;
   if (list.length === 0) {
     const empty = document.createElement('div');
-    empty.className = 'empty';
+    const searching = !!projQuery || projGroup !== '全部';
+    if (searching) {
+      empty.className = 'empty';
+    } else {
+      emptyIllu(empty, 'empty-projects');
+    }
     empty.textContent = state.projects.length ? '没有匹配的项目' : '还没有项目，点右上「新建项目」';
     grid.appendChild(empty);
     return;
@@ -425,7 +442,10 @@ function drawAssets() {
 
   box.innerHTML = '';
   if (!rows.length) {
-    box.innerHTML = '<div style="padding:26px;text-align:center;color:var(--gray-400);font-size:12px">还没有素材，去项目里导入或生成</div>';
+    const empty = document.createElement('div');
+    emptyIllu(empty, 'empty-assets');
+    empty.textContent = '还没有素材，去项目里导入或生成';
+    box.appendChild(empty);
     return;
   }
 
@@ -559,11 +579,11 @@ function renderRoles() {
 
 /* ── 工具 ── */
 const TOOLS = [
-  { t: '立项提案', d: '读市场情报与模式表，出 3 个可立项方案', task: '以主理人身份出立项提案：3 个方案（题材、模式、钩子、平台、成本档），文末列待拍板项，写入 立项提案.md' },
-  { t: '三集剧本', d: '按总编剧标准拆三集，卡点前置', task: '以总编剧边有骨的身份写三集剧本大纲，每集卡一个钩子，写入 剧本大纲.md' },
-  { t: '资产板', d: '角色/场景/道具六类资产描述', task: '以美术指导的身份输出六类资产板描述（角色、场景、道具、服装、妆造、光效），写入 资产板.md' },
-  { t: '分镜表', d: '三级坐标 + 机位 + 景别阶梯', task: '以分镜导演的身份输出分镜表：三级坐标、机位、景别、时长，写入 分镜表.md' },
-  { t: '提示词', d: '五段式，逐镜可生成', task: '以提示词工程师身份把分镜转成五段式提示词，写入 prompts.md' },
+  { t: '立项提案', d: '读市场情报与模式表，出 3 个可立项方案', cover: 'cover-04', task: '以主理人身份出立项提案：3 个方案（题材、模式、钩子、平台、成本档），文末列待拍板项，写入 立项提案.md' },
+  { t: '三集剧本', d: '按总编剧标准拆三集，卡点前置', cover: 'cover-05', task: '以总编剧边有骨的身份写三集剧本大纲，每集卡一个钩子，写入 剧本大纲.md' },
+  { t: '资产板', d: '角色/场景/道具六类资产描述', cover: 'cover-06', task: '以美术指导的身份输出六类资产板描述（角色、场景、道具、服装、妆造、光效），写入 资产板.md' },
+  { t: '分镜表', d: '三级坐标 + 机位 + 景别阶梯', cover: 'cover-07', task: '以分镜导演的身份输出分镜表：三级坐标、机位、景别、时长，写入 分镜表.md' },
+  { t: '提示词', d: '五段式，逐镜可生成', cover: 'cover-08', task: '以提示词工程师身份把分镜转成五段式提示词，写入 prompts.md' },
   { t: '质检报告', d: '八项审计 + 一票否决', task: '以质检总监身份审计当前项目产出，按八项出质检报告，写入 质检报告.md' },
 ];
 
@@ -636,7 +656,11 @@ async function renderSkillLib() {
   const enabled = list.filter((item) => item.enabled).length;
   $('skillLibSub').textContent = `${list.length} 个技能 · ${enabled} 个已启用 · 启用的技能会注入 Agent 上下文`;
   if (!list.length) {
-    grid.innerHTML = '<div class="empty">还没有技能，点右上「新建技能」写一条</div>';
+    grid.innerHTML = '';
+    const empty = document.createElement('div');
+    emptyIllu(empty, 'empty-skills');
+    empty.textContent = '还没有技能，点右上「新建技能」写一条';
+    grid.appendChild(empty);
     return;
   }
   list.forEach((item) => {
@@ -838,16 +862,24 @@ async function runSkill(name) {
 }
 
 /* ── 剧本 ── */
+/** 剧本为空时显示插画引导，有内容即收起 */
+function syncScriptEmpty() {
+  const box = $('scriptEmpty');
+  if (box) box.hidden = $('scriptText').value.trim().length > 0;
+}
+
 async function loadScript() {
   const meta = $('scriptMeta');
   if (!state.current) {
     meta.textContent = '先在「项目」里打开一个项目';
     $('scriptText').value = '';
+    syncScriptEmpty();
     return;
   }
   const text = (await api.readText(state.current.id, 'script.md')) || '';
   $('scriptText').value = text;
   meta.textContent = `${state.current.name} · ${text.length} 字`;
+  syncScriptEmpty();
 }
 
 async function saveScript(silent) {
@@ -973,10 +1005,16 @@ function renderBoard() {
     const tr = document.createElement('tr');
     const td = document.createElement('td');
     td.colSpan = 9;
-    td.style.cssText = 'padding:26px;text-align:center;color:var(--gray-400);font-size:12px';
-    td.textContent = state.current
+    td.style.cssText = 'padding:18px;text-align:center;color:var(--gray-400);font-size:12px';
+    const empty = document.createElement('div');
+    if (state.current) {
+      emptyIllu(empty, 'empty-board');
+      empty.style.border = 'none';
+    }
+    empty.textContent = state.current
       ? '还没有分镜：去「剧本」点 AI 拆解分镜，或点右上「加一镜」'
       : '先在「项目」里打开一个项目';
+    td.appendChild(empty);
     tr.appendChild(td);
     tbody.appendChild(tr);
   }
@@ -1153,7 +1191,11 @@ function renderLibrary() {
     return;
   }
   if (!state.library.length) {
-    grid.innerHTML = '<div class="empty">还没有角色/场景，点右上按钮新建</div>';
+    grid.innerHTML = '';
+    const empty = document.createElement('div');
+    emptyIllu(empty, 'empty-roles');
+    empty.textContent = '还没有角色/场景，点右上按钮新建';
+    grid.appendChild(empty);
     return;
   }
 
@@ -1453,7 +1495,10 @@ function renderIntegrations() {
   grid.innerHTML = '';
   const items = state.integrations || [];
   if (!items.length) {
-    grid.innerHTML = '<div class="empty">还没有扩展，点右上新建：HTTP API / CLI / MCP</div>';
+    const empty = document.createElement('div');
+    emptyIllu(empty, 'empty-ext');
+    empty.textContent = '还没有扩展，点右上新建：HTTP API / CLI / MCP';
+    grid.appendChild(empty);
     return;
   }
 
@@ -2413,9 +2458,16 @@ $('scriptImport').onclick = async () => {
   if (res) {
     $('scriptText').value = res.text;
     $('scriptMeta').textContent = `${state.current.name} · ${res.text.length} 字 · ${res.name}`;
+    syncScriptEmpty();
     toast('剧本已导入');
   }
 };
+$('scriptText').addEventListener('input', syncScriptEmpty);
+$('scriptEmpty').onclick = () => {
+  $('scriptEmpty').hidden = true;
+  $('scriptText').focus();
+};
+$('scriptText').addEventListener('blur', syncScriptEmpty);
 $('scriptSave').onclick = () => saveScript(false);
 $('scriptBreak').onclick = breakScript;
 $('boardAdd').onclick = addShot;

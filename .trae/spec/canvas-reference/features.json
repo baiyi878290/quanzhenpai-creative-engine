@@ -333,7 +333,7 @@
     "name": "深度动作捕捉",
     "status": "部分",
     "evidence": "src/desktop/renderer/canvas.js:196（CV_CLOUD_VIDEO_OPS.mocap）、8083（cloudVideoMocap：驱动视频 / 目标素材两个节点下拉，路径带入请求）、7833（cloudVideoMotionKeys 扫视频槽位的附加参数与请求头）；src/desktop/renderer/studio.html:2893（#cvCloudVideoPanel 两个节点选择）；src/desktop/main.ts:3573（mocapRequest：projectSource 路径校验 + 构造 reference 请求 + 动作驱动能力判定）",
-    "note": "只做到「入口 + 选驱动视频 + 选目标图片/视频 + 请求构造与校验」：驱动视频与目标素材的绝对路径都会校验（必须落在项目目录内、驱动必须是视频、两者不能同文件），并组装成 mode=reference 的 references 请求体。硬限制在后端：视频接口配置只暴露地址 / 路径 / 模型 / 附加请求头 / 附加参数，服务商实现只透传请求头，没有 reference video / motion 驱动参数，所以面板固定提示「当前视频接口不支持动作驱动（需 reference video / motion 参数）」，状态区同时列出已构造的请求，不给普通图生视频结果冒充"
+    "note": "本地段已完成：新增 src/desktop/pose.ts（YOLOX-L 检人，输入 0..255 不归一化，3 个 stride 解码 + NMS + 包含度压制 + 相对分数过滤；DWPose 133 关键点 SimCC 解码，输入 0..1），video:ops 的 poseExtract 逐帧提取后把 {source,width,height,fps,keypointCount,frames[{index,time,persons[{bbox,score,keypoints}]}]} 写到项目 pose 目录；面板入口 studio.html、画布入口 runVideoPoseExtract。实测（scripts/verify-pose.mjs 15/15）：真实人物照 10/10 帧检出、框 [15.7,11.8,348.3,494.4]、鼻子关键点落在框上部、133 点齐全。仍未完成：驱动下发——视频接口没有 reference video / motion 参数，云端段维持「只构造并校验请求、不给普通图生视频冒充」的原有行为；另：合成 testsrc 会误检，0.55/0.5/0.75 三个阈值按真实素材调，多人与遮挡场景需样片复测"
   },
   {
     "id": "v-edit-intro",

@@ -117,7 +117,8 @@ export const BOX3D_TOOLS: AgentTool[] = [box3dTool];
  * 建模指令一律需要确认：它们会改场景内容，且布尔等操作不可逆。
  * 模型包（model.add/list）与云端生成（gen3d.*）不在这一轮。
  */
-const MODEL_OPS: Record<string, (params: Record<string, unknown>) => string> = {
+const MODEL_OPS: Record<string, ((params: Record<string, unknown>) => string) | null> = {
+  'model.list': null,
   'prim.create': (p) => `将新建基础体 ${String(p.kind || 'box')}`,
   'object.transform': (p) => `将移动/旋转/缩放对象 ${String(p.id || '（未指定）')}`,
   'object.duplicate': (p) => `将复制对象 ${String(p.id || '（未指定）')}`,
@@ -129,6 +130,8 @@ const MODEL_OPS: Record<string, (params: Record<string, unknown>) => string> = {
   'mesh.boolean': (p) => `将执行布尔 ${String(p.op || 'subtract')}（两个对象会合并成一个，不可逆）`,
   'material.set': (p) => `将修改对象 ${String(p.id || '（未指定）')} 的材质`,
   'texture.assign': (p) => `将给对象 ${String(p.id || '（未指定）')} 贴图`,
+  'model.add': (p) => `将从模型库把 ${String(p.id || '（未指定）')} 加进场景`,
+  'model.remove': (p) => `将把场景对象 ${String(p.objectId || p.id || '（未指定）')} 移出场景`,
   'model.export': (p) => `将把对象 ${String(p.id || '（未指定）')} 导出为 GLB 并入库`,
 };
 
@@ -145,6 +148,7 @@ export const box3dModelTool: AgentTool = {
         'sphere 的 x 是直径，cylinder/cone 的 x 是底面直径、y 是高，torus 的 x 是外径。rotation 传角度（度）不是弧度。',
         '每一次建模都会返回新的对象 id；动手前先 op=state 看清已有 id，布尔会吃掉两个对象且不可逆，必要时先 object.duplicate 留底。',
         '挤出/倒角只对 box、plane 这类有 XY 轮廓的基础体有意义；其它体请用 object.transform 缩放。',
+        '用模型库先用 model.list（可带 query 关键词检索，免确认）拿到 id，再 model.add 加进场景；model.remove 把场景对象移出。',
         '模型是会话级的：关闭 3D 视口不会丢，但重开应用会清空。需要长期保存请 model.export 成 GLB。',
       ].join(''),
       parameters: {
@@ -180,6 +184,8 @@ export const box3dModelTool: AgentTool = {
               opacity: { type: 'number', description: 'material.set：0–1，小于 1 会自动开透明' },
               asset: { type: 'string', description: 'texture.assign：贴图地址（项目素材路径或 data URL）' },
               name: { type: 'string', description: 'model.export：入库文件名' },
+              query: { type: 'string', description: 'model.list：关键词，匹配 id / 名称 / 标签；留空列出全部' },
+              objectId: { type: 'string', description: 'model.remove：要移出场景的对象 id' },
             },
           },
         },
@@ -188,7 +194,9 @@ export const box3dModelTool: AgentTool = {
     },
   },
   risk(args) {
-    const build = MODEL_OPS[String(args.op || '')];
+    const op = String(args.op || '');
+    if (!(op in MODEL_OPS)) return null;
+    const build = MODEL_OPS[op];
     if (!build) return null;
     const params = args.params && typeof args.params === 'object' ? (args.params as Record<string, unknown>) : {};
     return build(params);

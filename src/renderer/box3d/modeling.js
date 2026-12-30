@@ -14,6 +14,7 @@
 import * as THREE from 'three';
 import { ADDITION, Brush, Evaluator, INTERSECTION, SUBTRACTION } from 'three-bvh-csg';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import S from './state.js';
 import { invalidate, renderNow } from './render.js';
 
@@ -235,10 +236,19 @@ function remove(p) {
       }
     });
   };
-  // 删组必须把组里的对象一起从登记里摘掉，否则它们会变成「看不见但还在」的幽灵条目
+  // 删组要连带摘掉组里已登记的对象；这里按「登记节点是否真的在待删节点里」判断，
+  // 不能信 userData.modelId——导入的 GLB 会把导出时的旧 id 带在 extras 里
   const dropped = new Set([id]);
-  entry.mesh.traverse((node) => {
-    if (node.userData && node.userData.modelId) dropped.add(String(node.userData.modelId));
+  registry.forEach((other) => {
+    if (other.id === id) return;
+    let node = other.mesh;
+    while (node) {
+      if (node === entry.mesh) {
+        dropped.add(other.id);
+        return;
+      }
+      node = node.parent;
+    }
   });
   drop(entry.mesh);
   dropped.forEach((key) => registry.delete(key));
@@ -397,8 +407,76 @@ function assignTexture(p) {
   return finish({ ok: true, id: entry.id, asset, pending: true, message: '贴图开始加载，加载完成后自动出帧' });
 }
 
-function toBase64(bytes) {
-  let binary = '';
+/* ── 模型库：model.list / model.add / model.remove ───────────────────── */
+
+function decodeBase64(text) {
+  const binary = atob(String(text || ''));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+/** 模型索引：查询不需要场景，关着视口也能查 */
+async function listLibrary(p) {
+  const api = window.studio && window.studio.box3d;
+  if (!api || typeof api.models !== 'function') {
+    return { ok: false, error: '当前环境没有接入模型库（3D 预览不在桌面端内运行）' };
+  }
+  const index = await api.models(String(p.query || ''));
+  return { ...index, query: String(p.query || '') };
+}
+
+/** 从模型库加载 GLB 进场景：按最大边长归一到目标尺寸，包围盒中心落在 position 上 */
+async function addFromLibrary(p) {
+  const api = window.studio && window.studio.box3d;
+  if (!api || typeof api.readModel !== 'function') {
+    return { ok: false, error: '当前环境没有接入模型库（3D 预览不在桌面端内运行）' };
+  }
+  const modelId = String(p.id || '');
+  if (!modelId) return { ok: false, error: '缺少模型 id（先用 model.list 查可用 id）' };
+  if (registry.size >= MAX_OBJECTS) return { ok: false, error: `模型数量已达上限 ${MAX_OBJECTS}` };
+  const payload = await api.readModel(modelId);
+  if (!payload || !payload.ok || !payload.base64) {
+    return { ok: false, error: (payload && payload.error) || `读不到模型 ${modelId}` };
+  }
+  const bytes = decodeBase64(payload.base64);
+  const loader = new GLTFLoader();
+  const gltf = await new Promise((resolvePromise, rejectPromise) => {
+    loader.parse(bytes.buffer, '', resolvePromise,
+      (err) => rejectPromise(err instanceof Error ? err : new Error(String(err))));
+  }).catch((err) => ({ error: (err && err.message) || String(err) }));
+  if (gltf.error) return { ok: false, error: `GLB 解析失败：${gltf.error}` };
+  const inner = gltf.scene || (gltf.scenes && gltf.scenes[0]);
+  if (!inner) return { ok: false, error: 'GLB 里没有可用节点' };
+  // 不同来源的模型尺度差异极大，统一按最大边长缩放到目标尺寸
+  const target = Math.min(4, Math.max(0.02, Number(p.scale) || 0.3));
+  const box = new THREE.Box3().setFromObject(inner);
+  const extent = Math.max(box.max.x - box.min.x, box.max.y - box.min.y, box.max.z - box.min.z, 0.0001);
+  const ratio = target / extent;
+  inner.scale.multiplyScalar(ratio);
+  // 包围盒中心挪到原点，再由外层 wrapper 摆到指定位置
+  const center = box.getCenter(new THREE.Vector3()).multiplyScalar(ratio);
+  inner.position.sub(center);
+  const id = nextId('model');
+  const wrapper = new THREE.Group();
+  wrapper.name = id;
+  wrapper.userData.modelId = id;
+  wrapper.add(inner);
+  wrapper.position.set(Number(p.x) || 0, Number(p.y) || 0, Number(p.z) || 0);
+  wrapper.rotation.y = THREE.MathUtils.degToRad(Number(p.rotY) || 0);
+  const host = ensureGroup();
+  if (!host) return { ok: false, error: '3D-BOX 未打开' };
+  host.add(wrapper);
+  registry.set(id, { id, kind: 'model', mesh: wrapper });
+  return finish({ ok: true, id, from: modelId, name: payload.name, bytes: payload.bytes, scale: target });
+}
+
+/** 模型库对象的移除：与 object.delete 同一条实现，只是参数名按方案叫 objectId */
+function removeFromLibrary(p) {
+  return remove({ id: p.objectId || p.id });
+}
+
+function toBase64(bytes) {  let binary = '';
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) {
     binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
@@ -442,6 +520,9 @@ const HANDLERS = {
   'mesh.boolean': boolean,
   'material.set': setMaterial,
   'texture.assign': assignTexture,
+  'model.list': listLibrary,
+  'model.add': addFromLibrary,
+  'model.remove': removeFromLibrary,
   'model.export': exportGlb,
 };
 
@@ -451,7 +532,8 @@ export const MODEL_OPS = Object.keys(HANDLERS);
 export function modelOp(op, params) {
   const handler = HANDLERS[op];
   if (!handler) return undefined;
-  if (!S.open || !S.scene) return { ok: false, error: '3D-BOX 未打开（先 op=open）' };
+  // 模型索引只读磁盘清单，不需要场景在场
+  if (op !== 'model.list' && (!S.open || !S.scene)) return { ok: false, error: '3D-BOX 未打开（先 op=open）' };
   try {
     return handler(params || {});
   } catch (err) {

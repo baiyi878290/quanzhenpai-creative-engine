@@ -473,6 +473,54 @@ async function main() {
     check('object.delete 清空场景', Boolean(model.deleted?.ok && model.final.modelCount === 0),
       JSON.stringify({ count: model.final?.modelCount }));
 
+    /* ── 模型库：model.list / model.add / model.remove（用导出的真实 GLB 走一遍） ── */
+    const library = await cdp.evaluate(`(async () => {
+      const bridge = window.mcodexBox3D;
+      const call = (op, params) => bridge.handle({ id: 0, op, params });
+      const steps = {};
+      steps.empty = await call('model.list', {});
+      steps.box = await call('prim.create', { kind: 'box', size: { x: 0.2, y: 0.2, z: 0.2 } });
+      steps.exported = await call('model.export', { id: steps.box.id, name: 'verify-library' });
+      steps.indexed = await call('model.list', { query: 'verify-library' });
+      return steps;
+    })()`);
+    check('未装模型包时 model.list 如实说明',
+      Boolean(library.empty?.ok && library.empty.installed === false && /尚未安装/.test(String(library.empty.note || ''))),
+      JSON.stringify({ installed: library.empty?.installed, count: library.empty?.count }));
+
+    const modelId = library.indexed && library.indexed.models ? library.indexed.models[0]?.id : '';
+    check('model.list 能检索到刚导出的用户模型',
+      Boolean(library.indexed?.ok && library.indexed.count === 1 && modelId.startsWith('user:')),
+      JSON.stringify({ count: library.indexed?.count, id: modelId }));
+
+    const added = await cdp.evaluate(`(async () => {
+      const bridge = window.mcodexBox3D;
+      const call = (op, params) => bridge.handle({ id: 0, op, params });
+      const before = await call('state', {});
+      const add = await call('model.add', { id: ${JSON.stringify(modelId)}, x: 0.1, y: 0.1, z: 0, scale: 0.4 });
+      const after = await call('state', {});
+      const missing = await call('model.add', { id: 'user:not-exist.glb' });
+      const removed = await call('model.remove', { objectId: add.id });
+      const final = await call('state', {});
+      return {
+        add, missing, removed,
+        beforeCount: before.modelCount,
+        afterCount: after.modelCount,
+        finalCount: final.modelCount,
+        addedSize: after.models.find((item) => item.id === add.id)?.size || null,
+      };
+    })()`);
+    check('model.add 把 GLB 加进场景并归一化尺寸',
+      Boolean(added.add?.ok && added.afterCount === added.beforeCount + 1
+        && Math.abs((added.addedSize?.x ?? 0) - 0.4) < 0.03),
+      JSON.stringify({ id: added.add?.id, count: added.afterCount, size: added.addedSize }));
+    check('未知模型 id 如实报错', Boolean(added.missing?.ok === false && /没有 id/.test(String(added.missing.error || ''))),
+      JSON.stringify({ error: added.missing?.error }));
+    check('model.remove 把对象移出场景',
+      Boolean(added.removed?.ok && added.finalCount === added.beforeCount),
+      JSON.stringify({ count: added.finalCount }));
+    if (library.exported && library.exported.file) fs.unlinkSync(library.exported.file);
+
     check('全程无渲染脚本异常', cdp.errors.length === 0, cdp.errors.slice(0, 2).join(' | '));
   } finally {
     try { for (const id of projects) await cdp?.evaluate(`api.deleteProject(${JSON.stringify(id)})`); } catch { /* 清理失败不掩盖结果 */ }

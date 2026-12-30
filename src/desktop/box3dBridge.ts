@@ -20,6 +20,8 @@ import { register, requireFields } from './bridge/router.js';
 const TIMEOUT_MS = 8000;
 /** GLB 落盘上限，超过直接拒绝，避免把主进程写盘拖死 */
 const MAX_MODEL_BYTES = 120 * 1024 * 1024;
+/** 单次读进渲染层加载的上限：base64 会翻 1.33 倍，再大就把 IPC 撑爆 */
+const MAX_LOAD_BYTES = 24 * 1024 * 1024;
 
 export interface Box3dResult {
   ok: boolean;
@@ -130,6 +132,7 @@ export class Box3dBridge {
       waiter.resolve(result && typeof result === 'object' ? result : { ok: false, error: '3D-BOX 回传内容为空' });
     });
     register(CH_BOX3D.models, (_event, payload: { query?: string }) => this.models(payload?.query));
+    register(CH_BOX3D.readModel, (_event, payload: { id?: string }) => this.readModel(String(payload?.id || '')));
     register(CH_BOX3D.saveModel, (_event, payload: { name?: string; base64?: string }) => this.saveModel(payload));
   }
 
@@ -173,6 +176,28 @@ export class Box3dBridge {
       count: all.length,
       models,
       note: pack ? '' : '模型包尚未安装（assets/models/manifest.json 不存在），当前只有用户模型',
+    };
+  }
+
+  /**
+   * 读模型字节给渲染层加载：按 id 在「模型包 + 用户模型」里定位，超限直接拒绝，
+   * 避免把几百 MB 的包塞进 IPC。
+   */
+  readModel(id: string): Box3dResult {
+    if (!id) throw new Error('缺少模型 id');
+    const found = (this.models().models as Box3dModelEntry[]).find((item) => item.id === id);
+    if (!found) throw new Error(`模型库里没有 id ${id}（先用 model.list 查可用 id）`);
+    const bytes = fs.statSync(found.file).size;
+    if (bytes > MAX_LOAD_BYTES) {
+      throw new Error(`模型 ${found.name} 有 ${Math.round(bytes / 1024 / 1024)}MB，超过单次加载上限 ${MAX_LOAD_BYTES / 1024 / 1024}MB`);
+    }
+    return {
+      ok: true,
+      id: found.id,
+      name: found.name,
+      kind: found.kind,
+      bytes,
+      base64: fs.readFileSync(found.file).toString('base64'),
     };
   }
 

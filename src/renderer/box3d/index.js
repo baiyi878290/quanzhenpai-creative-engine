@@ -92,7 +92,7 @@ const SCENE_OPS = new Set([
   // 建模指令全部要求场景在场
   'prim.create', 'object.transform', 'object.duplicate', 'object.delete', 'object.group',
   'object.align', 'mesh.extrude', 'mesh.bevel', 'mesh.boolean', 'material.set',
-  'texture.assign', 'model.export',
+  'texture.assign', 'model.add', 'model.remove', 'model.export',
 ]);
 
 /** 供 AI 侧使用的统一入口：op + params，返回可直接序列化的结果 */

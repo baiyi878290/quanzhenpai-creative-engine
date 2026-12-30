@@ -156,6 +156,7 @@ export const CH_BOX3D = {
   request: 'mcodex:box3d:request',
   reply: 'mcodex:box3d:reply',
   models: 'mcodex:box3d:models',
+  readModel: 'mcodex:box3d:read-model',
   saveModel: 'mcodex:box3d:save-model',
 } as const;
 

@@ -17,6 +17,9 @@
   let running = 0;
   let total = 0;
 
+  /** 这些指令不需要场景：模型索引只读磁盘清单，不该为了查一次就开窗 */
+  const NO_AUTO_OPEN = new Set(['open', 'close', 'model.list']);
+
   const view = () => document.getElementById('cv3DView');
   /**
    * 浮层显示 ≠ 渲染器在场：直接 dispatch('close')、上下文丢失等情况会让两者不同步。
@@ -74,7 +77,7 @@
       return isOpen() ? { ok: false, error: '3D-BOX 关闭失败' } : { ok: true, open: false };
     }
     let autoOpened = false;
-    if (!isOpen()) {
+    if (!isOpen() && !NO_AUTO_OPEN.has(op)) {
       const opened = ensureOpen();
       if (!opened.ok) return opened;
       autoOpened = !opened.reused;

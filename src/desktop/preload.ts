@@ -294,6 +294,8 @@ contextBridge.exposeInMainWorld('studio', {
     /** 把执行结果按 id 回传给等待中的主进程 */
     reply: (id: number, result: unknown) => ipcRenderer.send(CH_BOX3D.reply, { id, result }),
     models: (query?: string) => ipcRenderer.invoke(CH_BOX3D.models, { query }),
+    /** 读指定模型的 GLB 字节（base64），供渲染层 GLTFLoader 解析 */
+    readModel: (id: string) => ipcRenderer.invoke(CH_BOX3D.readModel, { id }),
     saveModel: (name: string, base64: string) => ipcRenderer.invoke(CH_BOX3D.saveModel, { name, base64 }),
   },
   mcp: {

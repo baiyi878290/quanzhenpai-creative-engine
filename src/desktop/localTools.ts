@@ -18,6 +18,38 @@ export interface LocalToolProbe {
   hint: string;
 }
 
+/** 更新器、安装器目录里的 exe 不是应用本体，扫到也不能用 */
+const SKIP_DIR = /(updat|install|pending|setup|crash|temp|cache|report)/i;
+const SKIP_EXE = /(uninstall|updat|setup|install|crash|helper|report|redist|debug)/i;
+/** 版本化目录：v / v1 / app-1.2 / 12.0 这类命名 */
+const VERSION_SEG = /^(v$|v\d|app-|version|\d)/i;
+
+interface ExeHit {
+  file: string;
+  /** 位于版本化子目录里，通常是真正的主程序；根目录那份多为升级器外壳 */
+  versioned: boolean;
+}
+
+function collectExes(dir: string, exePattern: RegExp, depth: number, versioned: boolean, out: ExeHit[]): void {
+  if (depth < 0) return;
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (entry.isFile()) {
+      if (exePattern.test(entry.name) && !SKIP_EXE.test(entry.name)) {
+        out.push({ file: path.join(dir, entry.name), versioned });
+      }
+      continue;
+    }
+    if (!entry.isDirectory() || SKIP_DIR.test(entry.name)) continue;
+    collectExes(path.join(dir, entry.name), exePattern, depth - 1, versioned || VERSION_SEG.test(entry.name), out);
+  }
+}
+
 /** 在候选根目录下找名字匹配的文件夹，再取其内的可执行文件 */
 function findExeIn(roots: string[], namePattern: RegExp, exePattern: RegExp): string {
   for (const root of roots) {
@@ -28,29 +60,11 @@ function findExeIn(roots: string[], namePattern: RegExp, exePattern: RegExp): st
       continue;
     }
     for (const entry of entries) {
-      if (!entry.isDirectory() || !namePattern.test(entry.name)) continue;
-      const dir = path.join(root, entry.name);
-      let files: string[];
-      try {
-        files = fs.readdirSync(dir);
-      } catch {
-        continue;
-      }
-      const hit = files.find((file) => exePattern.test(file)) || '';
-      if (hit) return path.join(dir, hit);
-      // 有些安装包把主程序放到一层版本目录里
-      for (const sub of files) {
-        if (!/^app-|^v?\d/i.test(sub)) continue;
-        const subDir = path.join(dir, sub);
-        let subFiles: string[];
-        try {
-          subFiles = fs.readdirSync(subDir);
-        } catch {
-          continue;
-        }
-        const inner = subFiles.find((file) => exePattern.test(file));
-        if (inner) return path.join(subDir, inner);
-      }
+      if (!entry.isDirectory() || !namePattern.test(entry.name) || SKIP_DIR.test(entry.name)) continue;
+      const hits: ExeHit[] = [];
+      collectExes(path.join(root, entry.name), exePattern, 3, false, hits);
+      if (!hits.length) continue;
+      return (hits.find((hit) => hit.versioned) || hits[0]).file;
     }
   }
   return '';
@@ -77,7 +91,22 @@ function whereCommand(command: string): string {
   }
 }
 
+/** 本机存在的盘符根（C:–Z:），用来覆盖装在非系统盘的软件 */
+function driveRoots(): string[] {
+  const out: string[] = [];
+  for (let code = 67; code <= 90; code += 1) {
+    const root = `${String.fromCharCode(code)}:\\`;
+    try {
+      if (fs.existsSync(root)) out.push(root);
+    } catch {
+      // 光驱/断开的网络盘可能访问失败，跳过
+    }
+  }
+  return out;
+}
+
 function installRoots(): string[] {
+  const user = path.basename(process.env.USERPROFILE || '');
   const local = process.env.LOCALAPPDATA || '';
   const roaming = process.env.APPDATA || '';
   const roots = [
@@ -87,7 +116,19 @@ function installRoots(): string[] {
     process.env.ProgramFiles || '',
     process.env['ProgramFiles(x86)'] || '',
   ];
-  return roots.filter(Boolean);
+  // 软件不一定装在系统盘：其他盘的 Program Files 与用户 AppData 也要扫
+  for (const drive of driveRoots()) {
+    roots.push(path.join(drive, 'Program Files'), path.join(drive, 'Program Files (x86)'));
+    if (user) {
+      roots.push(
+        path.join(drive, 'Users', user, 'AppData', 'Local', 'Programs'),
+        path.join(drive, 'Users', user, 'AppData', 'Local'),
+        path.join(drive, 'Users', user, 'AppData', 'Roaming'),
+      );
+    }
+    roots.push(drive);
+  }
+  return Array.from(new Set(roots.filter(Boolean)));
 }
 
 export function detectLocalTools(): LocalToolProbe[] {

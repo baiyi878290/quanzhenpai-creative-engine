@@ -5,12 +5,13 @@
  * 1. bundle 载入、首帧就绪、视口有真实布局尺寸、卡片/深度/视频贴帧可读；
  * 2. 阻尼环绕 / 滚轮缩放 / 平移三种交互真的改视角并出帧；
  * 3. AI 侧 dispatch 的 state/orbit/zoom/pan/node.list/node.focus/camera.list/capture 全通，
- *    capture 的输出尺寸必须等于视口布局尺寸（不接受 1×1 空图）；
+ *    capture 的输出尺寸必须等于画布尺寸（不接受 1×1 空图），camera.set 要真的换机位并重画视锥；
  * 4. 关闭后停止出帧；
  * 5. 双向通道：preload 四方法、渲染层串行桥、未开窗自动打开、模型索引与 GLB 落盘、
  *    未知 id 回传被忽略；
  * 6. 助手工具注入：本机能力开关下工具表含 box3d、关掉即退出、工具暴露的 op 渲染层全实现；
- * 7. 参数化建模：基础体、变换、对齐、挤出/倒角、布尔、材质、GLB 导出落盘、打组与删除；
+ * 7. 参数化建模：基础体、变换、三物体边界对齐、挤出/倒角、布尔差集、材质改色（字段 + 像素均值）、
+ *    GLB 导出（>10KB）、打组与删除；
  * 8. 模型库与云建模：model.list/add/remove、模型包 GLB 结构自洽与抽样加载、
  *    gen3d 未配置拒绝与 mock 全链路、高斯泼溅背景位两种格式；
  *    全程无渲染脚本异常。
@@ -42,6 +43,14 @@ const SEED = {
     { id: 'b4', type: 'text', x: 40, y: 240, w: 220, h: 120, z: 4, text: '法医办公室' },
     { id: 'b5', type: 'text', x: 320, y: 240, w: 220, h: 120, z: 5, text: '林岚翻开卷宗' },
     { id: 'b6', type: 'text', x: 600, y: 240, w: 220, h: 120, z: 6, text: '收工' },
+    // 导演台节点：camera.set 要有真实机位可切，否则「切机位」只能验报错分支
+    {
+      id: 'dir1', type: 'director', x: 640, y: 430, w: 260, h: 180, z: 0,
+      cameras: [
+        { id: 'cam1', name: '机位一', yaw: 20, pitch: 10, dist: 2, focal: 32 },
+        { id: 'cam2', name: '机位二', yaw: 80, pitch: 20, dist: 1.5, focal: 50 },
+      ],
+    },
   ],
   edges: [],
   groups: [],
@@ -124,6 +133,15 @@ async function main() {
 
     check('box3d.bundle.js 已载入（window.QFrame3D 存在）',
       Boolean(await cdp.evaluate(`Boolean(window.QFrame3D && window.QFrame3D.dispatch)`)));
+
+    // 打开前必须是关着的：这条能拦住「模块加载就自动开窗」这类副作用
+    const initial = await cdp.evaluate(`(() => ({
+      open: window.QFrame3D.state.open,
+      view: document.getElementById('cv3DView').classList.contains('show'),
+      bridge: Boolean(window.mcodexBox3D),
+    }))()`);
+    check('打开前 3D-BOX 处于关闭态',
+      initial.open === false && initial.view === false, JSON.stringify(initial));
 
     const project = await cdp.evaluate(`api.createProject('verify_box3d')`);
     projects.push(project.id);
@@ -269,9 +287,55 @@ async function main() {
     check('dispatch node.list 与场景卡片一致', ops.listed.ok && ops.listed.nodes.length === SEED.nodes.length, `${ops.listed.nodes?.length}`);
     check('dispatch node.focus 收敛到目标节点', ops.focused.ok && ops.focused.target.z !== null, JSON.stringify(ops.focused.target));
     check('dispatch camera.list 结构合法', ops.cams.ok && Array.isArray(ops.cams.cameras), `${ops.cams.cameras?.length} 个机位`);
-    check('dispatch capture 返回 PNG dataURL', ops.shot.ok && ops.shot.len > 5000
-      && ops.shot.size.w >= 200 && ops.shot.size.h >= 100,
-      JSON.stringify({ ...ops.shot, dims: ops.dims }));
+    check('dispatch capture 出 PNG 且尺寸等于画布',
+      ops.shot.ok && ops.shot.len > 5000
+        // 截图尺寸必须等于画布属性尺寸（1×1 空图在这里过不去），且画布本身有真实布局尺寸
+        && ops.shot.size.w === ops.dims.attr.w && ops.shot.size.h === ops.dims.attr.h
+        && ops.dims.attr.w >= 200 && ops.dims.attr.h >= 100
+        && Math.abs(ops.dims.attr.w - ops.dims.client.w) <= 2
+        && Math.abs(ops.dims.attr.h - ops.dims.client.h) <= 2,
+      JSON.stringify({ shot: ops.shot.size, attr: ops.dims.attr, client: ops.dims.client }));
+
+    // 真实机位切换：切到导演台里的第二个机位，机位号要落到渲染态，视锥（像素）也要跟着变
+    const camSwitch = await cdp.evaluate(`(async () => {
+      const q = window.QFrame3D;
+      const frame = async () => {
+        const shot = q.capture();
+        const img = new Image();
+        img.src = shot.dataUrl;
+        await img.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      };
+      const list = q.dispatch('camera.list');
+      const ids = (list.cameras || []).map((cam) => cam.id);
+      if (ids.length < 2) return { ids, applied: { ok: false, error: '机位不足两个' } };
+      const before = await frame();
+      const applied = q.dispatch('camera.set', { id: ids[1] });
+      const after = await frame();
+      let diff = 0;
+      for (let i = 0; i < before.length; i += 4) {
+        if (Math.abs(before[i] - after[i]) > 8 || Math.abs(before[i + 1] - after[i + 1]) > 8) diff += 1;
+      }
+      const rejected = q.dispatch('camera.set', { id: 'no-such-cam' });
+      return {
+        ids,
+        applied,
+        cameraId: q.state.cameraId,
+        diff,
+        rejected: { ok: rejected.ok, error: rejected.error },
+      };
+    })()`);
+    check('dispatch camera.set 切到真实机位并重画视锥',
+      Boolean(camSwitch.ids.length >= 2 && camSwitch.applied.ok
+        && camSwitch.cameraId === camSwitch.ids[1]
+        && camSwitch.diff > 0
+        && camSwitch.rejected.ok === false && /没有机位/.test(String(camSwitch.rejected.error || ''))),
+      JSON.stringify(camSwitch));
 
     // 关闭后必须停止出帧
     const closed = await cdp.evaluate(`(async () => {
@@ -452,8 +516,13 @@ async function main() {
         kind: 'box', size: { x: 0.2, y: 0.2, z: 0.2 }, position: { x: 0.04, y: 0.25, z: 0 }, color: '#c8b27a',
       });
       steps.created = await call('state', {});
+      // 第三个盒子高度不同，才能区分「按中心对齐」和「按边界对齐」
+      steps.box3 = await call('prim.create', { kind: 'box', size: { x: 0.2, y: 0.5, z: 0.2 }, position: { x: 0.32, y: -0.3, z: 0 } });
       steps.moved = await call('object.transform', { id: steps.box1.id, position: { x: -0.08, y: -0.02, z: 0 } });
-      steps.aligned = await call('object.align', { ids: [steps.box1.id, steps.box2.id], axis: 'y', mode: 'center' });
+      steps.aligned = await call('object.align', { ids: [steps.box1.id, steps.box2.id, steps.box3.id], axis: 'y', mode: 'center' });
+      steps.afterAlign = await call('state', {});
+      steps.alignedMax = await call('object.align', { ids: [steps.box1.id, steps.box2.id, steps.box3.id], axis: 'y', mode: 'max' });
+      steps.afterAlignMax = await call('state', {});
       steps.extruded = await call('mesh.extrude', { id: steps.box1.id, depth: 0.24 });
       steps.afterExtrude = await call('state', {});
       steps.beveled = await call('mesh.bevel', { id: steps.box1.id, amount: 0.02 });
@@ -462,10 +531,16 @@ async function main() {
       steps.merged = await call('mesh.boolean', { a: steps.box2.id, b: steps.box1.id, op: 'subtract' });
       steps.afterMerge = await call('state', {});
       steps.exported = await call('model.export', { id: steps.merged.id, name: 'verify-box3d-model' });
+      // 单盒 GLB 只有 2KB 出头，导出这条要用球体这类顶点多的对象才验得到 10KB 门槛
+      steps.sphere = await call('prim.create', { kind: 'sphere', size: { x: 0.4, y: 0.4, z: 0.4 }, position: { x: -0.35, y: 0.3, z: 0.05 } });
+      steps.exportedBig = await call('model.export', { id: steps.sphere.id, name: 'verify-box3d-sphere' });
       steps.copy = await call('object.duplicate', { id: steps.merged.id });
       steps.grouped = await call('object.group', { ids: [steps.merged.id, steps.copy.id] });
       steps.afterGroup = await call('state', {});
       steps.deleted = await call('object.delete', { id: steps.grouped.id });
+      // 剩下的球体与第三个盒子也要清掉，否则「delete 清空场景」这条断不了
+      steps.deletedSphere = await call('object.delete', { id: steps.sphere.id });
+      steps.deletedBox3 = await call('object.delete', { id: steps.box3.id });
       steps.final = await call('state', {});
       return steps;
     })()`);
@@ -478,10 +553,27 @@ async function main() {
     check('object.transform 写入生效',
       Boolean(model.moved?.ok && movedBox && Math.abs(movedBox.position.x + 0.08) < 0.001),
       JSON.stringify({ moved: model.moved?.ok, position: movedBox?.position }));
-    const alignedBox = byId(model.afterExtrude, model.box2.id);
-    check('object.align 把两个物体的 y 中心对齐',
-      Boolean(model.aligned?.ok && alignedBox && movedBox && Math.abs(alignedBox.position.y - movedBox.position.y) < 0.001),
-      JSON.stringify({ aligned: model.aligned?.ok, y: [movedBox?.position.y, alignedBox?.position.y] }));
+    const centerY = (item) => item && item.position.y;
+    const topY = (item) => (item ? item.position.y + item.size.y / 2 : NaN);
+    const alignedBox = byId(model.afterAlign, model.box2.id);
+    const alignedBox3 = byId(model.afterAlign, model.box3.id);
+    const maxBox = byId(model.afterAlignMax, model.box1.id);
+    const maxBox2 = byId(model.afterAlignMax, model.box2.id);
+    const maxBox3 = byId(model.afterAlignMax, model.box3.id);
+    check('object.align 三个物体边界对齐（先中心后上沿）',
+      Boolean(model.aligned?.ok && movedBox && alignedBox && alignedBox3
+        && Math.abs(centerY(alignedBox) - centerY(movedBox)) < 0.002
+        && Math.abs(centerY(alignedBox3) - centerY(movedBox)) < 0.002
+        // 高度不同的第三件按中心对齐后上沿必然错开，按上沿对齐后必须重合
+        && Math.abs((alignedBox3.position.y + alignedBox3.size.y / 2) - (movedBox.position.y + movedBox.size.y / 2)) > 0.1
+        && model.alignedMax?.ok
+        && Math.abs(topY(maxBox2) - topY(maxBox)) < 0.002
+        && Math.abs(topY(maxBox3) - topY(maxBox)) < 0.002
+        && Math.abs(centerY(maxBox3) - centerY(maxBox)) > 0.1),
+      JSON.stringify({
+        center: [centerY(movedBox), centerY(alignedBox), centerY(alignedBox3)],
+        top: [topY(maxBox), topY(maxBox2), topY(maxBox3)],
+      }));
     const extrudedBox = byId(model.afterExtrude, model.box1.id);
     check('mesh.extrude 深度生效', Boolean(model.extruded?.ok && Math.abs((extrudedBox?.size.z ?? 0) - 0.24) < 0.01),
       JSON.stringify({ size: extrudedBox?.size }));
@@ -492,18 +584,73 @@ async function main() {
     check('material.set 改色生效', Boolean(model.painted?.ok && model.painted.color === '#3fa9f5'),
       JSON.stringify({ color: model.painted?.color }));
     check('mesh.boolean 合并成一个对象',
-      Boolean(model.merged?.ok && model.merged.vertices > 0 && model.afterMerge.modelCount === 1),
+      Boolean(model.merged?.ok && model.merged.vertices > 0
+        && model.afterMerge.modelCount === model.afterAlignMax.modelCount - 1),
       JSON.stringify({ id: model.merged?.id, vertices: model.merged?.vertices, count: model.afterMerge?.modelCount }));
     check('model.export 产出 GLB 并落盘',
       Boolean(model.exported?.ok && model.exported.file && fs.existsSync(model.exported.file)
         && fs.statSync(model.exported.file).size > 12),
       JSON.stringify({ file: model.exported?.file, bytes: model.exported?.bytes }));
+    // 方案要求导出物 >10KB：单盒 GLB 天然只有 2KB 出头，改用球体来验门槛
+    const bigFile = model.exportedBig && model.exportedBig.file;
+    const bigBytes = bigFile && fs.existsSync(bigFile) ? fs.statSync(bigFile).size : 0;
+    check('model.export 导出物超过 10KB（球体）',
+      Boolean(model.exportedBig?.ok && bigBytes > 10240),
+      JSON.stringify({ file: bigFile, bytes: bigBytes }));
+    if (bigFile && fs.existsSync(bigFile)) fs.unlinkSync(bigFile);
+    // 差集：包围盒与顶点数都必须跟被减对象不同，否则只是「换了个 id 的同一个盒子」
+    const subtractSource = byId(model.afterBevel, model.box2.id);
+    const mergedBox = byId(model.afterMerge, model.merged?.id);
+    check('mesh.boolean 差集后顶点数与包围盒都变了',
+      Boolean(model.merged?.ok && subtractSource && mergedBox
+        && mergedBox.vertices !== subtractSource.vertices
+        && Math.abs(mergedBox.size.x - subtractSource.size.x) > 0.01),
+      JSON.stringify({ source: { v: subtractSource?.vertices, size: subtractSource?.size }, merged: { v: mergedBox?.vertices, size: mergedBox?.size } }));
     if (model.exported && model.exported.file) fs.unlinkSync(model.exported.file);
     check('object.group 把两个对象收进一个组', Boolean(model.grouped?.ok
       && (byId(model.afterGroup, model.grouped.id)?.children ?? 0) === 2),
       JSON.stringify({ group: model.grouped?.id, children: byId(model.afterGroup, model.grouped.id)?.children }));
     check('object.delete 清空场景', Boolean(model.deleted?.ok && model.final.modelCount === 0),
       JSON.stringify({ count: model.final?.modelCount }));
+
+    /* ── 材质改色：不看字段，直接比像素均值（方案㉑） ── */
+    const pixel = await cdp.evaluate(`(async () => {
+      const q = window.QFrame3D;
+      const call = (op, params) => window.mcodexBox3D.handle({ id: 0, op, params });
+      // 先把视角归零，保证白色盒子稳定落在视口正中，避免上一次交互留下的目标点把它推出取景框
+      q.dispatch('reset');
+      const box = await call('prim.create', {
+        kind: 'box', size: { x: 0.6, y: 0.5, z: 0.3 }, position: { x: 0, y: 0, z: 0.3 }, color: '#ffffff',
+      });
+      q.dispatch('orbit', { yaw: 0, pitch: 0, dist: 1.6 });
+      const mean = async () => {
+        const shot = await q.capture();
+        const img = new Image();
+        img.src = shot.dataUrl;
+        await img.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        // 只取中心 30% 区域：避开工具栏、线框与底边信息栏
+        const w = Math.floor(canvas.width * 0.3);
+        const h = Math.floor(canvas.height * 0.3);
+        const data = ctx.getImageData(Math.floor(canvas.width * 0.35), Math.floor(canvas.height * 0.35), w, h).data;
+        let r = 0; let g = 0; let b = 0; let n = 0;
+        for (let i = 0; i < data.length; i += 4) { r += data[i]; g += data[i + 1]; b += data[i + 2]; n += 1; }
+        return { r: +(r / n).toFixed(1), g: +(g / n).toFixed(1), b: +(b / n).toFixed(1) };
+      };
+      const before = await mean();
+      const painted = await call('material.set', { id: box.id, color: '#ff2020' });
+      const after = await mean();
+      const removed = await call('object.delete', { id: box.id });
+      return { before, after, painted, removed };
+    })()`);
+    check('material.set 改色后像素均值真的变化',
+      Boolean(pixel.painted?.ok && pixel.removed?.ok
+        && (pixel.after.g + pixel.after.b) < (pixel.before.g + pixel.before.b) - 6),
+      JSON.stringify(pixel));
 
     /* ── 模型库：model.list / model.add / model.remove（用导出的真实 GLB 走一遍） ── */
     const library = await cdp.evaluate(`(async () => {

@@ -72,6 +72,7 @@ import { DesktopControl } from './desktopControl.js';
 import type { DesktopSelfTestKind } from './desktopControl.js';
 import { MCP_CATALOG } from './mcpCatalog.js';
 import { createDesktopTools } from '../tools/desktop.js';
+import { BOX3D_TOOLS } from '../tools/box3d.js';
 import type { AssistantPermission, AssistantSettings } from './assistant/types.js';
 import { DesktopPet } from './pet.js';
 import { Box3dBridge } from './box3dBridge.js';
@@ -537,7 +538,8 @@ function nativeEnabled(): boolean {
 }
 
 function nativeTools(): AgentTool[] {
-  return nativeEnabled() ? createDesktopTools(desktopControl) : [];
+  // 3D-BOX 与桌面能力同开关：都是「助手能直接操作本机」的能力面
+  return nativeEnabled() ? [...createDesktopTools(desktopControl), ...BOX3D_TOOLS] : [];
 }
 
 /** 设置页与 info() 用的能力清单：只报脚本是否存在 + 总开关，具体可用性靠自检 */
@@ -608,6 +610,37 @@ function assistantPlugins(): AssistantPluginStatus[] {
   });
 }
 
+/**
+ * 3D-BOX 请求桥：主进程只负责推 op、等回传、超时与模型落盘。
+ * 场景状态与自动打开都在渲染层，避免主进程维护一份会失真的窗口状态。
+ */
+const box3dBridge = new Box3dBridge({
+  send: (channel, payload) => {
+    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return false;
+    win.webContents.send(channel, payload);
+    return true;
+  },
+  userModelDir: () => path.join(dataDir(), 'models'),
+  packDir: () => {
+    // 打包态读 resources/models，开发态读代码库里的 assets/models
+    const packaged = path.join(process.resourcesPath || '', 'models');
+    return fs.existsSync(packaged) ? packaged : path.join(app.getAppPath(), 'assets', 'models');
+  },
+});
+box3dBridge.install();
+
+/** 助手工具侧的 3D 调用：回传里的 dataUrl 会撑爆上下文，只留尺寸与状态 */
+async function box3dCall(op: string, params: Record<string, unknown>): Promise<string> {
+  const result = await box3dBridge.request(op, params);
+  return JSON.stringify(
+    result,
+    (key, value) => (key === 'dataUrl' && typeof value === 'string'
+      ? `（PNG ${value.length} 字符已省略；需要图片请用画布上的「截图到节点」）`
+      : value),
+    2,
+  );
+}
+
 const assistantRuntime = new AssistantRuntime({
   store: assistantStore,
   bus,
@@ -620,6 +653,7 @@ const assistantRuntime = new AssistantRuntime({
   nativeTools,
   actionHost,
   commandPolicy,
+  box3d: box3dCall,
   applyPermission: applyAssistantPermission,
   integrations: readIntegrations,
   mcpServers: () => mcpManager.listStates(),
@@ -658,25 +692,6 @@ registerAssistantIpc({
     return true;
   },
 });
-
-/**
- * 3D-BOX 请求桥：主进程只负责推 op、等回传、超时与模型落盘。
- * 场景状态与自动打开都在渲染层，避免主进程维护一份会失真的窗口状态。
- */
-const box3dBridge = new Box3dBridge({
-  send: (channel, payload) => {
-    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return false;
-    win.webContents.send(channel, payload);
-    return true;
-  },
-  userModelDir: () => path.join(dataDir(), 'models'),
-  packDir: () => {
-    // 打包态读 resources/models，开发态读代码库里的 assets/models
-    const packaged = path.join(process.resourcesPath || '', 'models');
-    return fs.existsSync(packaged) ? packaged : path.join(app.getAppPath(), 'assets', 'models');
-  },
-});
-box3dBridge.install();
 
 function currentPack(): Pack | null {
   const { packDir } = readSettings();
@@ -5910,6 +5925,7 @@ register(CH_PRODUCE.start, async (_event, payload: { projectId?: string; script?
           maxOutput: cfg.maxOutput,
           pack,
           commandGate: commandPolicy,
+          box3d: box3dCall,
           app: async (action: string, params: Record<string, unknown>) =>
             JSON.stringify(await bus.run(action, params, actionHost(emitLog)), null, 2),
         };
@@ -6066,6 +6082,7 @@ ipcMain.handle(CH_IPC.studioRun, async (_event, req: RunRequest) => {
     pack,
     // 桌面端由提案审批面板接管确认，不再走终端式 ask
     commandGate: commandPolicy,
+    box3d: box3dCall,
     app: async (action: string, params: Record<string, unknown>) => {
       const res = await bus.run(action, params, actionHost((line) => send(logChannel, c.dim(`[动作] ${line}`))));
       return JSON.stringify(res, null, 2);

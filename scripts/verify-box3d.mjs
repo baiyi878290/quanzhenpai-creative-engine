@@ -8,7 +8,9 @@
  *    capture 的输出尺寸必须等于视口布局尺寸（不接受 1×1 空图）；
  * 4. 关闭后停止出帧；
  * 5. 双向通道：preload 四方法、渲染层串行桥、未开窗自动打开、模型索引与 GLB 落盘、
- *    未知 id 回传被忽略；全程无渲染脚本异常。
+ *    未知 id 回传被忽略；
+ * 6. 助手工具注入：本机能力开关下工具表含 box3d、关掉即退出、工具暴露的 op 渲染层全实现；
+ *    全程无渲染脚本异常。
  *
  * 用法：node scripts/verify-box3d.mjs
  */
@@ -353,6 +355,49 @@ async function main() {
       }
     })()`);
     check('未知 id 回传被忽略且不抛错', junkReply.ok === true, JSON.stringify(junkReply));
+
+    /* ── 助手工具注入：工具表可见 / 跟本机能力开关 / op 与渲染层一一对应 ── */
+    const tools = await cdp.evaluate(`(async () => {
+      const initial = Boolean((await api.desktop.capabilities()).enabled);
+      await api.desktop.setEnabled(true);
+      const on = (await api.learn.stats()).agentTools || [];
+      await api.desktop.setEnabled(false);
+      const off = (await api.learn.stats()).agentTools || [];
+      await api.desktop.setEnabled(initial);
+      const restored = (await api.learn.stats()).agentTools || [];
+      return { initial, on: on.includes('box3d'), off: off.includes('box3d'), restored: restored.includes('box3d') };
+    })()`);
+    check('本机能力开启时工具表含 box3d', tools.on, JSON.stringify(tools));
+    check('关闭本机能力后 box3d 退出工具表，重新开启能恢复', !tools.off && tools.restored, JSON.stringify(tools));
+
+    // 工具声明的 op 必须都在渲染层实现，否则助手会拿到「未知的 3D 操作」
+    const DECLARED_OPS = ['open', 'state', 'camera.list', 'node.list', 'orbit', 'zoom', 'pan',
+      'node.focus', 'camera.set', 'rebuild', 'capture', 'reset', 'close'];
+    const opProbe = await cdp.evaluate(`(() => {
+      const samples = {
+        orbit: { yaw: 30 }, zoom: { dist: 2 }, pan: { dx: 6, dy: 4 },
+        'camera.set': { id: 'not-exist' }, 'node.focus': { nodeId: 'b1' },
+      };
+      const out = {};
+      for (const op of ${JSON.stringify(DECLARED_OPS)}) {
+        const result = window.QFrame3D.dispatch(op, samples[op] || {});
+        out[op] = { ok: Boolean(result && result.ok), error: String((result && result.error) || '') };
+      }
+      return out;
+    })()`);
+    const unknownOps = DECLARED_OPS.filter((op) => (opProbe[op]?.error || '').includes('未知的 3D 操作'));
+    check('工具暴露的 op 渲染层全部实现', unknownOps.length === 0,
+      unknownOps.length ? `未实现：${unknownOps.join('/')}` : `${DECLARED_OPS.length} 个 op 全部有实现`);
+    check('工具会真的调到的视角/定位指令可执行',
+      ['orbit', 'zoom', 'pan', 'node.focus', 'capture'].every((op) => opProbe[op]?.ok),
+      JSON.stringify(Object.fromEntries(['orbit', 'zoom', 'pan', 'node.focus'].map((op) => [op, opProbe[op]]))));
+    // 探针最后一条是 close，此时相机与场景已释放：视角指令必须如实报错，不能解引用空相机
+    const closedGuard = await cdp.evaluate(`(() => {
+      const result = window.QFrame3D.dispatch('pan', { dx: 10, dy: 10 });
+      return { ok: Boolean(result && result.ok), error: String((result && result.error) || '') };
+    })()`);
+    check('关闭态视角指令如实报未打开而不是崩溃',
+      closedGuard.ok === false && /未打开/.test(closedGuard.error), JSON.stringify(closedGuard));
 
     check('全程无渲染脚本异常', cdp.errors.length === 0, cdp.errors.slice(0, 2).join(' | '));
   } finally {

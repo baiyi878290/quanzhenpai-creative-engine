@@ -15,6 +15,8 @@ export interface ToolContext {
   app?: (action: string, params: Record<string, unknown>) => Promise<string>;
   /** 桌面端命令提案闸门；存在时 shell 工具必须经提案审批，不走终端式确认 */
   commandGate?: CommandGate;
+  /** 3D-BOX 指令桥：op 由渲染层执行，返回可直接给模型看的文本；CLI 模式下没有 */
+  box3d?: (op: string, params: Record<string, unknown>) => Promise<string>;
 }
 
 /** 命令提案闸门：由 desktop/commandPolicy.ts 实现 */

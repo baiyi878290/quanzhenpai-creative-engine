@@ -75,6 +75,8 @@ export interface AssistantRuntimeDeps {
   nativeTools: () => AgentTool[];
   actionHost: (log: (line: string) => void) => ActionHost;
   commandPolicy: CommandPolicy;
+  /** 3D-BOX 指令桥；桌面端未接入时为空，box3d 工具会如实报「没有接入」 */
+  box3d?: (op: string, params: Record<string, unknown>) => Promise<string>;
   applyPermission: (permission: AssistantPermission) => void;
   integrations: () => IntegrationLike[];
   mcpServers: () => McpStateLike[];
@@ -283,6 +285,7 @@ export class AssistantRuntime {
           maxOutput,
           pack,
           commandGate: this.deps.commandPolicy,
+          box3d: this.deps.box3d,
           signal: controller.signal,
           app: appBridge,
         };
@@ -425,6 +428,7 @@ export class AssistantRuntime {
             maxOutput,
             pack,
             commandGate: this.deps.commandPolicy,
+            box3d: this.deps.box3d,
             signal: controller.signal,
             app: appBridge,
           },
@@ -572,6 +576,7 @@ export class AssistantRuntime {
           maxOutput: cfg.maxOutput,
           pack,
           commandGate: this.deps.commandPolicy,
+          box3d: this.deps.box3d,
           signal: controller.signal,
           app: async (action: string, params: Record<string, unknown>) => {
             const result = await this.deps.bus.run(action, params, this.deps.actionHost(() => {}));
@@ -779,6 +784,7 @@ export class AssistantRuntime {
           maxOutput: cfg.maxOutput,
           pack,
           commandGate: this.deps.commandPolicy,
+          box3d: this.deps.box3d,
           signal: controller.signal,
           app: async (action: string, params: Record<string, unknown>) => {
             const result = await this.deps.bus.run(action, params, this.deps.actionHost(() => {}));

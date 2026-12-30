@@ -80,9 +80,15 @@ export function reset() {
   return { ok: true, ...stateOf() };
 }
 
+/** 需要已打开场景的指令：关闭后 renderer/scene/camera 已释放，直接执行只会抛错 */
+const SCENE_OPS = new Set(['orbit', 'zoom', 'pan', 'reset', 'camera.set', 'node.focus', 'rebuild']);
+
 /** 供 AI 侧使用的统一入口：op + params，返回可直接序列化的结果 */
 export function dispatch(op, params) {
   const p = params || {};
+  if (SCENE_OPS.has(op) && (!S.open || !S.camera)) {
+    return { ok: false, error: '3D-BOX 未打开（先 op=open）' };
+  }
   switch (op) {
     case 'open': {
       const src = provider ? provider() : null;

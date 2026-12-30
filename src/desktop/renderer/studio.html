@@ -1858,6 +1858,16 @@
   .ig-plugin[data-state="needs-setup"] .ig-plugin-state{color:var(--accent-ink);border-color:rgba(var(--tint),.34);background:rgba(var(--tint),.10)}
   .ig-plugin[data-state="needs-setup"] .ig-plugin-state:hover{background:rgba(var(--tint),.18)}
   .ig-plugin[data-state="unavailable"] .ig-plugin-state{opacity:.6;cursor:not-allowed}
+  /* ── 深色皮肤固定墨色 ──
+     这些皮肤只换了表面与描边，正文色沿用基础深色主题；一旦切到亮色主题，
+     :root[data-theme="light"] 会把 --text 改成深墨，配深色表面就成了黑底黑字。
+     这里用水位相同的选择器补回墨色，靠文件顺序压过亮色主题，暗色主题下取值不变。 */
+  :root[data-skin="deepspace"],:root[data-skin="film"],:root[data-skin="graphite"],
+  :root[data-skin="ocean"],:root[data-skin="noir"],:root[data-skin="cinema"],
+  :root[data-skin="amber"]{
+    --text:#f0f0f2;--sub:#9c9ca4;--muted:#6a6a73;--brand:#f2f2f4;
+  }
+
   /* ── 设置：本机能力 ── */
   .np-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap: var(--space-4);margin:12px 0}
   .np-card{display:flex;align-items:center;gap: var(--space-5);background:var(--card);border:1px solid var(--border);border-radius:var(--r-ctrl);padding:10px 12px;min-width:0}

@@ -2153,9 +2153,6 @@
         <button class="nav-item" data-page="editor">
           <svg class="ico" viewBox="0 0 24 24"><path d="M12 3v18"/><path d="M3 12h18"/></svg>创作编辑器
         </button>
-        <button class="nav-item" data-page="integrations">
-          <svg class="ico" viewBox="0 0 24 24"><path d="M8 12h8"/><path d="M6 8v8M18 8v8"/><path d="M3 12h3M18 12h3"/></svg>扩展接入
-        </button>
       </div>
       <div class="nav-group">团队与学习</div>
       <div class="nav-set" data-set="team">
@@ -2166,8 +2163,11 @@
           <svg class="ico" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3 3-5 6-5s6 2 6 5"/><path d="M17 11a3 3 0 1 0 0-6"/></svg>制作组
         </button>
       </div>
-      <div class="nav-group is-collapsible" data-collapsible="system">系统</div>
+      <div class="nav-group is-collapsible" data-collapsible="system">系统设置</div>
       <div class="nav-set" data-set="system">
+        <button class="nav-item" data-page="integrations">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M8 12h8"/><path d="M6 8v8M18 8v8"/><path d="M3 12h3M18 12h3"/></svg>扩展接入
+        </button>
         <button class="nav-item" data-page="commands">
           <svg class="ico" viewBox="0 0 24 24"><path d="M4 6h10"/><path d="M4 12h6"/><path d="M4 18h8"/><path d="M16 10l4 4-4 4"/></svg>命令审批
         </button>
@@ -2180,14 +2180,14 @@
         <button class="nav-item" data-page="downloads">
           <svg class="ico" viewBox="0 0 24 24"><path d="M12 4v10"/><path d="m8 10 4 4 4-4"/><path d="M4 19h16"/></svg>下载与诊断
         </button>
+        <button class="nav-item" data-page="usage">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M4 19V9"/><path d="M10 19V5"/><path d="M16 19v-7"/><path d="M22 19H2"/></svg>用量统计
+        </button>
       </div>
     </nav>
     <div class="side-foot">
       <button class="nav-item" id="agentToggle">
         <svg class="ico" viewBox="0 0 24 24"><path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8z"/><path d="M18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z"/></svg>AI 助手
-      </button>
-      <button class="nav-item" data-page="usage">
-        <svg class="ico" viewBox="0 0 24 24"><path d="M4 19V9"/><path d="M10 19V5"/><path d="M16 19v-7"/><path d="M22 19H2"/></svg>用量统计
       </button>
       <button class="nav-item" id="btnOpenData">
         <svg class="ico" viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3z"/></svg>打开数据目录
@@ -4025,6 +4025,29 @@
               <div style="display:flex;justify-content:flex-end;gap:6px;margin:6px 0 8px">
                 <button class="btn" id="vdRunObjectRemove">主体消除并生成新节点</button>
                 <button class="btn" id="vdRunElementReplace">元素替换并生成新节点</button>
+              </div>
+            </div>
+
+            <div style="border-top:1px solid var(--border);margin-top:4px;padding-top:6px">
+              <div class="cv-set-row"><span>运动笔刷（图片局部运动）</span>
+                <span style="display:flex;align-items:center;gap:6px">
+                  <select id="vdMotionDir" aria-label="运动方向" style="width:92px">
+                    <option value="right" selected>向右</option>
+                    <option value="left">向左</option>
+                    <option value="up">向上</option>
+                    <option value="down">向下</option>
+                    <option value="up-right">右上</option>
+                    <option value="up-left">左上</option>
+                    <option value="down-right">右下</option>
+                    <option value="down-left">左下</option>
+                  </select>
+                  <input class="mini-input" id="vdMotionPower" type="number" min="2" max="400" step="1" value="28" aria-label="强度（像素/秒）" title="强度（像素/秒）" style="width:72px" />
+                  <input class="mini-input" id="vdMotionSec" type="number" min="0.5" max="20" step="0.5" value="3" aria-label="时长（秒）" title="时长（秒）" style="width:64px" />
+                </span>
+              </div>
+              <div style="font-size:10.5px;color:var(--muted)">选一张图片节点，框选区域后按方向与强度持续位移，原位置用邻域补全，输出局部运动短视频。全程本机 OpenCV + FFmpeg。</div>
+              <div style="display:flex;justify-content:flex-end;margin:6px 0 8px">
+                <button class="btn" id="vdRunMotionBrush">运动笔刷并生成新节点</button>
               </div>
             </div>
 

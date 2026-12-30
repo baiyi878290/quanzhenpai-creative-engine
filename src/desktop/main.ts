@@ -162,6 +162,8 @@ interface Settings {
   imageSize: string;
   ollamaUrl: string;
   ollamaModel: string;
+  /** 首页/画布对话选中的模型；空串或 auto 表示跟随接口默认 */
+  chatModel: string;
   chatProvider: 'cloud' | 'ollama';
   comfyUrl: string;
   comfyDir: string;
@@ -221,6 +223,7 @@ function defaultSettings(): Settings {
     imageSize: '1024x1024',
     ollamaUrl: 'http://127.0.0.1:11434',
     ollamaModel: 'qwen2.5:7b',
+    chatModel: '',
     chatProvider: 'cloud',
     comfyUrl: 'http://127.0.0.1:8188',
     comfyDir: '',
@@ -413,7 +416,7 @@ function normalizeSettingsPatch(next: Partial<Settings>): Partial<Settings> {
   normalizeVisualPresetLists(source, patch);
   const stringKeys = [
     'packDir', 'imageBaseUrl', 'imageModel', 'imageKey', 'imageSize',
-    'ollamaUrl', 'ollamaModel', 'comfyUrl', 'comfyDir', 'accountName', 'proxyUrl',
+    'ollamaUrl', 'ollamaModel', 'chatModel', 'comfyUrl', 'comfyDir', 'accountName', 'proxyUrl',
   ] as const;
   for (const key of stringKeys) {
     const value = source[key];
@@ -798,6 +801,9 @@ function chatConfig(workspace: string): ReturnType<typeof loadConfig> {
     cfg.apiKey = llm.apiKey || cfg.apiKey;
     cfg.model = llm.model || cfg.model;
   }
+  // 首页/画布的模型选择：空串或 auto 表示沿用上面的接口默认模型
+  const picked = (settings.chatModel || '').trim();
+  if (picked && picked !== 'auto') cfg.model = picked;
   return cfg;
 }
 

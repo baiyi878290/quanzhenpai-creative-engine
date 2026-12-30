@@ -312,12 +312,22 @@
   .prompt-box textarea{width:100%;height:72px;resize:none;background:none;border:none;outline:none;color:#e6e6e6;font-size: var(--fs-md);line-height:1.7;font-family:inherit}
   .prompt-bar{display:flex;align-items:center;gap: var(--space-4);margin-top: var(--space-2);flex-wrap:wrap;row-gap: var(--space-4)}
   .prompt-left{display:flex;gap: var(--space-3);flex-wrap:wrap;row-gap: var(--space-3)}
-  .prompt-right{margin-left:auto;display:flex;align-items:center;gap: var(--space-4);flex-wrap:wrap;row-gap: var(--space-4)}
+  .prompt-right{margin-left:auto;display:flex;align-items:center;gap: var(--space-4);flex-wrap:wrap;row-gap: var(--space-4);position:relative}
   /* 主按钮不参与收缩：窄窗下换行而不是被压成竖排文字 */
   .prompt-right .btn{flex:none;white-space:nowrap}
   .chip-btn{font-size: var(--fs-base);color:var(--gray-200);border:1px solid var(--gray-650);border-radius:999px;padding: var(--space-2) var(--space-5);white-space:nowrap}
   .chip-btn:hover{background:var(--gray-700);color:var(--gray-0)}
-  .model-chip{font-size: var(--fs-sm);color:var(--gold-strong);border:1px solid var(--gold-line-soft);background:var(--gray-850);border-radius:999px;padding: var(--space-1) var(--space-5);white-space:nowrap}
+  .model-chip{display:inline-flex;align-items:center;gap:6px;max-width:220px;font-size:var(--fs-sm);font-weight:600;color:var(--gold-ink-soft);border:1px solid var(--gold-line-soft);background:var(--gray-850);border-radius:999px;padding:4px 12px;white-space:nowrap;cursor:pointer;transition:border-color .14s,background .14s,color .14s}
+  .model-chip:hover,.model-chip[aria-expanded="true"]{border-color:var(--gold-line);background:var(--gray-800);color:var(--gold-strong)}
+  .model-chip .model-name{overflow:hidden;text-overflow:ellipsis}
+  .model-chip svg{width:11px;height:11px;flex:none;opacity:.9}
+  .model-menu{position:absolute;right:0;bottom:calc(100% + 8px);z-index:80;min-width:250px;max-height:320px;overflow:auto;padding:6px;border:1px solid var(--border);border-radius:12px;background:#141418;box-shadow:0 20px 44px rgba(0,0,0,.55)}
+  .model-menu[hidden]{display:none}
+  .model-menu button{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:var(--text);font-size:var(--fs-sm);text-align:left;cursor:pointer}
+  .model-menu button:hover{background:rgba(255,255,255,.06)}
+  .model-menu button[aria-selected="true"]{color:var(--gold-strong)}
+  .model-menu .model-hint{color:var(--muted);font-size:11px;white-space:nowrap}
+  .model-menu .model-empty{padding:10px;color:var(--muted);font-size:var(--fs-sm)}
   .pills{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;max-width:940px}
   .pill{font-size: var(--fs-base);color:#c9c9cf;background:rgba(255,255,255,.04);backdrop-filter:blur(10px);border:1px solid var(--border);border-radius:999px;padding: var(--space-3) var(--space-6);white-space:nowrap;transition:border-color .14s,background .14s}
   .pill:hover{border-color:var(--gold-line);color:var(--gold-ink-soft)}
@@ -2228,9 +2238,14 @@
               <div class="prompt-left">
                 <button class="chip-btn" id="homeAttach">＋ 素材</button>
                 <button class="chip-btn" id="homeCanvas">画布</button>
+                <button class="chip-btn" id="homeCmd" title="命令面板（Ctrl+K）">命令</button>
               </div>
               <div class="prompt-right">
-                <span class="model-chip" id="homeModel">deepseek-chat</span>
+                <button class="model-chip" id="homeModel" type="button" title="切换对话模型" aria-haspopup="listbox" aria-expanded="false">
+                  <span class="model-name" id="homeModelLabel">deepseek-chat</span>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+                <div class="model-menu" id="homeModelMenu" role="listbox" aria-label="选择对话模型" hidden></div>
                 <button class="btn" id="homeProduce">一键成片</button>
                 <button class="btn primary" id="homeSend">开始创作</button>
               </div>
@@ -5074,7 +5089,7 @@
         <button data-assistant-attach="folder"><span>文件夹</span><small>引用本地文件夹</small></button>
         <button data-assistant-attach="director"><span>3D-BOX</span><small>新建导演台并打开现有机位视图</small></button>
       </div>
-      <textarea id="assistantInput" rows="3" placeholder="询问或描述创作任务，输入 @ 引用节点和素材" aria-label="给助手发送消息"></textarea>
+      <textarea id="assistantInput" rows="3" placeholder="询问或描述创作任务，输入 @ 引用节点素材、输入 / 使用命令" aria-label="给助手发送消息"></textarea>
       <div class="assistant-controls">
         <div class="assistant-control-row">
           <button class="assistant-tool-btn" id="assistantAttach" title="添加附件或 3D-BOX" aria-label="添加附件或 3D-BOX" aria-expanded="false">＋</button>

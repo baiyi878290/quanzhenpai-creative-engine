@@ -239,7 +239,11 @@ const HOME_TPL = [
 ];
 
 function renderHome() {
-  $('homeModel').textContent = (state.info && state.info.model) || 'deepseek-chat';
+  const modelName = (state.info && state.info.model) || 'deepseek-chat';
+  const modelLabel = $('homeModelLabel');
+  if (modelLabel) modelLabel.textContent = modelName;
+  const modelChip = $('homeModel');
+  if (modelChip) modelChip.title = `切换对话模型（当前：${modelName}）`;
   $('homePackTip').textContent =
     state.info && state.info.packName
       ? `${state.info.packName} · ${state.info.packRoles} 位专家`
@@ -2642,7 +2646,74 @@ async function startFromHome() {
   toast('已带入编辑器，Ctrl+Enter 发送');
 }
 
+/** 首页对话模型下拉：候选 = 当前接口可用模型（含接口返回与已配置模型） */
+async function openHomeModelMenu() {
+  const chip = $('homeModel');
+  const menu = $('homeModelMenu');
+  if (!menu) return;
+  if (!menu.hidden) {
+    menu.hidden = true;
+    chip.setAttribute('aria-expanded', 'false');
+    return;
+  }
+  const current = (state.info && state.info.model) || '';
+  menu.innerHTML = '<div class="model-empty">读取模型列表…</div>';
+  menu.hidden = false;
+  chip.setAttribute('aria-expanded', 'true');
+  let models = [];
+  try {
+    const res = await api.assistant.models();
+    models = (res && res.models) || [];
+  } catch (err) {
+    menu.innerHTML = `<div class="model-empty">读取失败：${err && err.message ? err.message : String(err)}</div>`;
+    return;
+  }
+  if (!models.length) models = [{ id: current || 'deepseek-chat', name: current || 'deepseek-chat' }];
+  menu.innerHTML = '';
+  for (const model of models) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.setAttribute('role', 'option');
+    item.setAttribute('aria-selected', String(model.id === current));
+    item.append(Object.assign(document.createElement('span'), { textContent: model.name || model.id }));
+    if (model.description) {
+      item.append(Object.assign(document.createElement('span'), { className: 'model-hint', textContent: model.description }));
+    }
+    item.onclick = () => { void chooseHomeModel(model.id); };
+    menu.append(item);
+  }
+}
+
+async function chooseHomeModel(id) {
+  $('homeModelMenu').hidden = true;
+  $('homeModel').setAttribute('aria-expanded', 'false');
+  try {
+    const res = await api.saveSettings({ chatModel: id === 'auto' ? '' : id });
+    if (!res || res.ok === false) throw new Error((res && res.error) || '保存失败');
+    state.info = await api.info();
+    renderHome();
+    toast(`已切换对话模型：${id}`);
+  } catch (err) {
+    toast('模型切换失败：' + (err && err.message ? err.message : String(err)));
+  }
+}
+
+if ($('homeModel')) {
+  $('homeModel').onclick = (event) => {
+    event.stopPropagation();
+    void openHomeModelMenu();
+  };
+  document.addEventListener('click', (event) => {
+    const menu = $('homeModelMenu');
+    if (!menu || menu.hidden) return;
+    if (event.target.closest('#homeModelMenu') || event.target.closest('#homeModel')) return;
+    menu.hidden = true;
+    $('homeModel').setAttribute('aria-expanded', 'false');
+  });
+}
+
 $('homeSend').onclick = startFromHome;
+$('homeCmd').onclick = () => window.mcodexPalette && window.mcodexPalette.open();
 $('homePrompt').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
     e.preventDefault();
@@ -5531,6 +5602,12 @@ async function renderLearnCandidates() {
     { label: '资产与缓存', hint: '操作', run: () => go('assets') },
     { label: '打开数据目录', hint: '操作', run: () => $('btnOpenData')?.click() },
     { label: '快捷键说明', hint: '操作', run: () => $('cvShortcutBtn')?.click() },
+    // 命令：也可直接在面板里输入 / 开头快速定位
+    { label: '切换对话模型', hint: '命令 /model', aliases: ['/model'], run: () => { void openHomeModelMenu(); } },
+    { label: '打开设置', hint: '命令 /settings', aliases: ['/settings'], run: () => openSettings() },
+    { label: '桌面精灵设置', hint: '命令 /pet', aliases: ['/pet'], run: () => { openSettings(); switchSettingsPage('pet'); } },
+    { label: '回到首页', hint: '命令 /home', aliases: ['/home'], run: () => go('home') },
+    { label: '打开画布', hint: '命令 /canvas', aliases: ['/canvas'], run: () => go('canvas') },
   ];
 
   let panel = null;
@@ -5550,7 +5627,11 @@ async function renderLearnCandidates() {
 
   function render() {
     const q = input.value.trim().toLowerCase();
-    items = [...pageItems(), ...ACTIONS].filter((it) => !q || it.label.toLowerCase().includes(q));
+    items = [...pageItems(), ...ACTIONS].filter((it) => {
+      if (!q) return true;
+      if (it.label.toLowerCase().includes(q)) return true;
+      return (it.aliases || []).some((alias) => alias.startsWith(q));
+    });
     cursor = 0;
     listEl.innerHTML = '';
     if (!items.length) {
@@ -5580,7 +5661,10 @@ async function renderLearnCandidates() {
   function run() {
     const item = items[cursor];
     close();
-    if (item) item.run();
+    if (!item) return;
+    item.run();
+    // 命令类给出执行反馈，避免“点了没反应”的错觉
+    if (String(item.hint || '').startsWith('命令')) toast(`已执行：${item.label}`);
   }
 
   function build() {
@@ -5622,5 +5706,8 @@ async function renderLearnCandidates() {
     // 面板打开时 Esc 一律关闭，不依赖焦点是否落在输入框
     if (event.key === 'Escape' && panel && panel.classList.contains('show')) close();
   });
+
+  // 供首页「命令」入口复用同一套命令面板
+  window.mcodexPalette = { open };
 })();
 

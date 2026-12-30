@@ -1651,9 +1651,29 @@ body.assistant-detached #assistantInput::placeholder {
   color: #6c6c72;
 }
 
-body.assistant-detached .assistant-input-hint,
+body.assistant-detached .assistant-input-hint {
+  display: none;
+}
+
+/* 浮窗保留模型选择，思考强度与权限仍收进主窗口 */
 body.assistant-detached .assistant-select-wrap {
   display: none;
+}
+
+body.assistant-detached .assistant-select-wrap:has(#assistantModel) {
+  display: inline-flex;
+  grid-area: chips;
+  justify-self: start;
+}
+
+body.assistant-detached .assistant-select-wrap select {
+  max-width: 190px;
+  padding: 4px 8px;
+  border: 1px solid #2a2a2f;
+  border-radius: 10px;
+  background: #19191c;
+  color: #d8d8dd;
+  font-size: 12px;
 }
 
 body.assistant-detached .assistant-controls {

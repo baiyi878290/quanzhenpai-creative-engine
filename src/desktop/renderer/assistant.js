@@ -56,6 +56,10 @@ import DOMPurify from 'dompurify';
   const SLASH_COMMANDS = [
     { id: 'plan', kind: 'command', name: '/plan', detail: '只读调研 → 生成计划 → 批准后执行', insert: '/plan ' },
     { id: 'agent', kind: 'command', name: '/agent', detail: '多智能体编排：拆任务、排先后、跟进每步进度', insert: '/agent ' },
+    { id: 'new', kind: 'command', name: '/new', detail: '新建一个会话', action: 'new' },
+    { id: 'model', kind: 'command', name: '/model', detail: '切换当前模型', action: 'model' },
+    { id: 'stop', kind: 'command', name: '/stop', detail: '停止当前生成', action: 'stop' },
+    { id: 'help', kind: 'command', name: '/help', detail: '显示全部命令', action: 'help' },
   ];
   const state = {
     sessions: [],
@@ -1667,11 +1671,48 @@ import DOMPurify from 'dompurify';
     return true;
   }
 
+  /** 动作型斜杠命令：执行后用 toast 反馈，不写入对话内容 */
+  async function runSlashCommand(item) {
+    if (item.action === 'new') {
+      await createSession();
+      toast('已新建会话');
+      return;
+    }
+    if (item.action === 'model') {
+      const select = $('assistantModel');
+      const current = state.settings.model && state.settings.model !== 'auto' ? state.settings.model : '自动';
+      if (select) select.focus();
+      toast(`当前模型：${current}，在上方下拉里切换`);
+      return;
+    }
+    if (item.action === 'stop') {
+      await cancel();
+      toast('已停止当前生成');
+      return;
+    }
+    if (item.action === 'help') {
+      const input = $('assistantInput');
+      input.value = '/';
+      input.focus();
+      detectSlash();
+      toast('可用命令：/plan /agent /new /model /stop /help');
+    }
+  }
+
   async function chooseMention(index) {
     const item = state.mention.filtered[index];
     if (!item) return;
     if (state.mention.mode === 'command' && state.mention.start >= 0) {
       const input = $('assistantInput');
+      if (item.action) {
+        // 动作型命令：清掉输入里的 /xxx 直接执行，并用 toast 反馈结果
+        input.setRangeText('', state.mention.start, input.selectionStart, 'end');
+        state.mention.start = -1;
+        closeMenus();
+        updateComposer();
+        runSlashCommand(item).catch((error) => reportError(error));
+        return;
+      }
       input.setRangeText(item.insert || `/${item.id} `, state.mention.start, input.selectionStart, 'end');
       state.mention.start = -1;
       closeMenus();

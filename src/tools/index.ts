@@ -36,11 +36,13 @@ export const PACK_TOOLS: AgentTool[] = [
 /** 桌面端工作台动作（建项目/写剧本/拆分镜/生图/建时间线/导出） */
 export const APP_TOOLS: AgentTool[] = [studioActionTool];
 
-export function toolsFor(pack?: Pack | null, opts?: { app?: boolean; extra?: AgentTool[]; skills?: SkillLibrary }): AgentTool[] {
+export function toolsFor(pack?: Pack | null, opts?: { app?: boolean; native?: AgentTool[]; extra?: AgentTool[]; skills?: SkillLibrary }): AgentTool[] {
   const base = pack ? [...CORE_TOOLS, ...PACK_TOOLS] : [...CORE_TOOLS];
   const withApp = opts?.app ? [...base, ...APP_TOOLS] : base;
+  // 原生本机能力（截屏/鼠标/键盘/窗口/UIA）排在外部工具之前，避免被同名 MCP 工具遮蔽
+  const withNative = opts?.native?.length ? [...withApp, ...opts.native] : withApp;
   // Skills 常驻工具：与知识库、MCP 一起构成子 Agent 的长期能力
-  const withSkills = opts?.skills ? [...withApp, ...skillsTools(opts.skills)] : withApp;
+  const withSkills = opts?.skills ? [...withNative, ...skillsTools(opts.skills)] : withNative;
   // 外部注入的工具（如常驻 MCP）排在最后，避免遮蔽内置同名工具
   return opts?.extra?.length ? [...withSkills, ...opts.extra] : withSkills;
 }

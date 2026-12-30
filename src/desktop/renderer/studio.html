@@ -1858,6 +1858,26 @@
   .ig-plugin[data-state="needs-setup"] .ig-plugin-state{color:var(--accent-ink);border-color:rgba(var(--tint),.34);background:rgba(var(--tint),.10)}
   .ig-plugin[data-state="needs-setup"] .ig-plugin-state:hover{background:rgba(var(--tint),.18)}
   .ig-plugin[data-state="unavailable"] .ig-plugin-state{opacity:.6;cursor:not-allowed}
+  /* ── 设置：本机能力 ── */
+  .np-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap: var(--space-4);margin:12px 0}
+  .np-card{display:flex;align-items:center;gap: var(--space-5);background:var(--card);border:1px solid var(--border);border-radius:var(--r-ctrl);padding:10px 12px;min-width:0}
+  .np-card:hover{border-color:rgba(var(--tint),.26)}
+  .np-ico{width:32px;height:32px;flex:none;border-radius:8px;display:grid;place-items:center;background:rgba(var(--tint),.10);border:1px solid rgba(var(--tint),.26);color:var(--accent-ink)}
+  .np-ico svg{width:17px;height:17px}
+  .np-main{flex:1;min-width:0}
+  .np-name{font-size: var(--fs-base);font-weight:600;display:flex;align-items:center;gap: var(--space-3)}
+  .np-desc{font-size: var(--fs-xs);color:var(--muted);line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .np-state{flex:none;font-size: var(--fs-2xs);border-radius:999px;padding:1px 8px;border:1px solid var(--border);color:var(--muted)}
+  .np-card[data-ready="1"] .np-state{color:var(--success-ink);border-color:var(--success-line);background:var(--success-wash)}
+  .np-btn{flex:none;font:inherit;font-size: var(--fs-xs);color:var(--sub);border:1px solid var(--border);border-radius:999px;padding:2px 10px;background:none}
+  .np-btn:hover{color:var(--text);border-color:rgba(var(--tint),.34);background:rgba(var(--tint),.10)}
+  .np-list{display:flex;flex-direction:column;gap: var(--space-3);margin-top:10px}
+  .np-row{display:flex;align-items:center;gap: var(--space-5);padding:8px 10px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--main)}
+  .np-row-main{flex:1;min-width:0}
+  .np-row-name{font-size: var(--fs-base);font-weight:600;display:flex;align-items:center;gap: var(--space-3);flex-wrap:wrap}
+  .np-row-desc{font-size: var(--fs-xs);color:var(--muted);line-height:1.5}
+  .np-tag{font-size: var(--fs-2xs);border-radius:999px;padding:0 6px;border:1px solid var(--border);color:var(--muted)}
+  .np-tag.bad{color:var(--danger-ink);border-color:var(--danger-line);background:var(--danger-wash)}
   /* ── 预设与模板 ── */
   .ps-stats{display:flex;flex-wrap:wrap;gap: var(--space-2) var(--space-8);align-items:center;background:var(--main);border:1px solid var(--border);border-left:2px solid var(--gold);border-radius:10px;padding: var(--space-4) var(--space-6);margin-bottom:14px;font-size: var(--fs-sm);color:var(--sub);line-height:1.7}
   .ps-stats b{color:var(--text);font-weight:600}
@@ -4364,6 +4384,7 @@
         <button class="settings-nav-item" data-settings-target="memory">记忆</button>
         <button class="settings-nav-item" data-settings-target="assets">资产库</button>
         <button class="settings-nav-item" data-settings-target="comfy">ComfyUI</button>
+        <button class="settings-nav-item" data-settings-target="native">本机能力</button>
         <button class="settings-nav-item" data-settings-target="advanced">高级</button>
         <button class="settings-nav-item" data-settings-target="presets">预设与模板</button>
         <button class="settings-nav-item" data-settings-target="guide">新手跟练</button>
@@ -4605,6 +4626,19 @@
               <div class="field"><label>ComfyUI 安装目录</label><div class="settings-inline"><input id="sComfyDir" placeholder="例如 D:\ComfyUI_windows_portable\ComfyUI" /><button class="btn" id="sComfyDirPick">选择目录</button></div></div>
               <div class="settings-actions"><button class="btn primary" id="sComfySave">保存配置</button><button class="btn" id="sTestComfy">测试连通</button><button class="btn" id="sComfyStart">启动 ComfyUI</button><button class="btn" id="sComfyStop">停止</button></div><div class="status" id="sComfyState" style="margin-top:10px">尚未检测</div>
             </div>
+          </section>
+
+          <section class="settings-page" data-settings-page="native">
+            <div class="settings-page-head"><h4>本机能力</h4><p>截屏、鼠标、键盘、窗口与 UI 自动化由主进程原生执行，不依赖外部服务</p></div>
+            <div class="settings-card"><div class="settings-row"><div class="settings-copy"><div class="settings-label">启用本机能力</div><div class="settings-desc">开启后「操作电脑」插件直接可用；关闭后助手不再持有这些工具</div></div><div class="settings-control"><label class="settings-switch"><input type="checkbox" id="npEnabled" /><span></span></label></div></div></div>
+            <div class="np-grid" id="npGrid"></div>
+            <div class="settings-card padded">
+              <div class="settings-card-title">MCP 预设</div>
+              <div class="settings-desc">公开 MCP 实现，需要本机具备对应运行时；添加后到「MCP 服务」启停</div>
+              <div class="np-list" id="npCatalog"></div>
+            </div>
+            <div class="settings-notice">Windows 只有一套系统光标：多个助手会话同时操作时，写操作会排队串行执行，不会互相抢指针。</div>
+            <div class="skill-out" id="npOut"></div>
           </section>
 
           <section class="settings-page" data-settings-page="advanced">

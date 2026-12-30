@@ -127,14 +127,18 @@ async function main() {
 
     // 不伪造就绪：ready 的项必须在 integrations 里有同 id 且确实填了地址/命令
     const fakeReady = plugins.filter((item) => {
-      if (item.state !== 'ready' || item.id === 'comfyui') return false;
+      if (item.state !== 'ready' || item.id === 'comfyui' || item.id === 'computer-use') return false;
       const hit = (data.integrations || []).find((it) => it.id === item.id);
       if (!hit) return true;
       return hit.type === 'http' ? !String(hit.url || '').trim() : !String(hit.command || '').trim();
     });
     check('就绪状态均有真实配置', fakeReady.length === 0, fakeReady.map((item) => item.id).join(',') || '无伪造');
 
-    const unconfigured = plugins.filter((item) => item.id !== 'comfyui'
+    const computer = plugins.find((item) => item.id === 'computer-use');
+    check('操作电脑由原生能力直接点亮', computer?.state === 'ready' && String(computer.detail || '').includes('原生'),
+      computer ? `${computer.state} ${computer.detail}` : '未找到');
+
+    const unconfigured = plugins.filter((item) => item.id !== 'comfyui' && item.id !== 'computer-use'
       && !(data.integrations || []).some((it) => it.id === item.id));
     check('未配置项显示为待添加', unconfigured.every((item) => item.state === 'needs-setup'),
       `${unconfigured.length} 项待添加`);

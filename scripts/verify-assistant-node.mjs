@@ -450,8 +450,10 @@ async function main() {
     check('思考强度不支持时明确降级', mock.state.reasoningRejects === 1 && reasoning.message.events.some((item) => item.type === 'notice' && item.text.includes('不支持思考强度')));
 
     const plugins = await cdp.evaluate(`api.assistant.plugins()`);
+    // 「操作电脑」由原生本机能力直接点亮，其余未配置项仍必须是待添加
     check('十三类插件状态与未配置提示', plugins.length === 13 && plugins.every((item) => ['ready', 'needs-setup', 'unavailable'].includes(item.state))
-      && plugins.filter((item) => item.id !== 'comfyui').every((item) => item.state === 'needs-setup'));
+      && plugins.find((item) => item.id === 'computer-use')?.state === 'ready'
+      && plugins.filter((item) => item.id !== 'comfyui' && item.id !== 'computer-use').every((item) => item.state === 'needs-setup'));
 
     const browser = await cdp.evaluate(`api.assistant.browser({ visible: true, url: ${JSON.stringify(`http://127.0.0.1:${modelPort}/browser`)} })`);
     check('受限浏览器显示', browser.visible && browser.url.includes('/browser'));

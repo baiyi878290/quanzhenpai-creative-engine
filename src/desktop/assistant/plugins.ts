@@ -61,11 +61,16 @@ export function pluginStatuses(deps: {
   integrations: IntegrationLike[];
   mcpServers: McpStateLike[];
   comfyUrl?: string;
+  /** 原生桌面能力是否开启；开启时「操作电脑」直接可用，不需要任何集成条目 */
+  nativeReady?: boolean;
 }): AssistantPluginStatus[] {
   return ASSISTANT_PLUGINS.map((definition) => {
     if (definition.id === 'comfyui') {
       const ready = Boolean(deps.comfyUrl && /^https?:\/\//i.test(deps.comfyUrl));
       return { ...definition, state: ready ? 'ready' : 'needs-setup', detail: ready ? deps.comfyUrl! : '请配置 ComfyUI 地址' };
+    }
+    if (definition.id === 'computer-use' && deps.nativeReady) {
+      return { ...definition, state: 'ready', detail: '原生本机能力已就绪：截屏 / 鼠标 / 键盘 / 窗口 / UIA' };
     }
     const integration = deps.integrations.find((item) => key(item.id) === definition.id || key(item.name || '') === definition.id);
     const mcp = deps.mcpServers.find((item) => key(item.name) === definition.id || key(item.id) === definition.id);

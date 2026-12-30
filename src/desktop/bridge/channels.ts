@@ -140,7 +140,15 @@ export const CH_MCP = {
   restart: 'mcodex:mcp:restart',
   tools: 'mcodex:mcp:tools',
   call: 'mcodex:mcp:call',
+  catalog: 'mcodex:mcp:catalog',
   openDir: 'mcodex:mcp:open-dir',
+} as const;
+
+/** 原生桌面能力：状态 / 自检 / 总开关 */
+export const CH_DESKTOP = {
+  capabilities: 'mcodex:desktop:capabilities',
+  selfTest: 'mcodex:desktop:self-test',
+  setEnabled: 'mcodex:desktop:set-enabled',
 } as const;
 
 export type CommandChannel = (typeof CH_COMMAND)[keyof typeof CH_COMMAND];
@@ -264,6 +272,7 @@ export const CH_IPC = {
   mcodexLearnDismiss: 'mcodex:learn:dismiss',
   mcodexLearnStats: 'mcodex:learn:stats',
   mcodexMcpCall: 'mcodex:mcp:call',
+  mcodexMcpCatalog: 'mcodex:mcp:catalog',
   mcodexMcpChanged: 'mcodex:mcp:changed',
   mcodexMcpList: 'mcodex:mcp:list',
   mcodexMcpOpenDir: 'mcodex:mcp:open-dir',

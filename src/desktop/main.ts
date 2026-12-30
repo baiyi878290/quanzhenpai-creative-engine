@@ -37,7 +37,7 @@ import { FileGrants, type AccessMode, type GrantMode } from './fileGrants.js';
 import { CaptureService } from './capture.js';
 import { DownloadQueue } from './downloads.js';
 import { Diagnostics } from './diagnostics.js';
-import { CH_CAPTURE, CH_COMMAND, CH_DATA, CH_DIAG, CH_DOWNLOAD, CH_EVENT, CH_FILES, CH_IPC, CH_LEARN, CH_LOCAL, CH_MCP, CH_MEDIA, CH_PRODUCE } from './bridge/channels.js';
+import { CH_CAPTURE, CH_COMMAND, CH_DATA, CH_DESKTOP, CH_DIAG, CH_DOWNLOAD, CH_EVENT, CH_FILES, CH_IPC, CH_LEARN, CH_LOCAL, CH_MCP, CH_MEDIA, CH_PRODUCE } from './bridge/channels.js';
 import { runProduction, type RoleAgentRequest } from './production.js';
 import { emptyReport, machineCheck, writeQualityFiles } from './quality.js';
 import { learnStats, mineCandidates, recall, recallText } from './experience.js';
@@ -67,7 +67,11 @@ import { AssistantWindows } from './assistant/windows.js';
 import { registerAssistantIpc } from './assistant/ipc.js';
 import { pluginStatuses as assistantPluginStates } from './assistant/plugins.js';
 import type { AssistantPluginStatus } from './assistant/plugins.js';
-import { detectLocalTools } from './localTools.js';
+import { detectLocalTools, commandAvailable } from './localTools.js';
+import { DesktopControl } from './desktopControl.js';
+import type { DesktopSelfTestKind } from './desktopControl.js';
+import { MCP_CATALOG } from './mcpCatalog.js';
+import { createDesktopTools } from '../tools/desktop.js';
 import type { AssistantPermission, AssistantSettings } from './assistant/types.js';
 import { DesktopPet } from './pet.js';
 
@@ -171,6 +175,8 @@ interface Settings {
   memoryEnabled: boolean;
   memories: MemoryItem[];
   hardwareAcceleration: boolean;
+  /** 原生桌面能力（截屏/鼠标/键盘/窗口/UIA）总开关，默认开启 */
+  nativeEnabled: boolean;
   presetBindings: Record<string, PresetBinding>;
   presetDefaults: PresetDefaults;
   canvasPrefs: CanvasPrefs;
@@ -225,6 +231,7 @@ function defaultSettings(): Settings {
     memoryEnabled: true,
     memories: [],
     hardwareAcceleration: true,
+    nativeEnabled: true,
     presetBindings: {},
     recentVisualPresets: [],
     customVisualPresets: [],
@@ -374,7 +381,7 @@ function normalizeSettingsPatch(next: Partial<Settings>): Partial<Settings> {
   }
   const booleanKeys = [
     'floatingLayout', 'aiSuggestions', 'removeWatermark', 'openAtLogin', 'trayEnabled',
-    'memoryEnabled', 'hardwareAcceleration',
+    'memoryEnabled', 'hardwareAcceleration', 'nativeEnabled',
   ] as const;
   for (const key of booleanKeys) {
     const value = source[key];
@@ -446,7 +453,7 @@ function readSettings(): Settings {
       : fallback.networkMode;
     for (const key of [
       'floatingLayout', 'aiSuggestions', 'removeWatermark', 'openAtLogin', 'trayEnabled',
-      'memoryEnabled', 'hardwareAcceleration',
+      'memoryEnabled', 'hardwareAcceleration', 'nativeEnabled',
     ] as const) {
       merged[key] = typeof parsed[key] === 'boolean' ? parsed[key] : fallback[key];
     }
@@ -520,6 +527,37 @@ const hermes = new HermesRuntime(bus);
 const commandPolicy = new CommandPolicy(path.join(dataDir(), 'command-policy'));
 /** 常驻 MCP 会话：服务配置与 stderr 轨迹落盘到 dataDir()/mcp */
 const mcpManager = new McpSessionManager(path.join(dataDir(), 'mcp'));
+
+/** 原生桌面能力：脚本随仓库/安装包分发，缺失时自检会直接报出来 */
+const desktopControl = new DesktopControl(path.join(app.getAppPath(), 'scripts', 'desktop', 'desktop-control.ps1'));
+
+function nativeEnabled(): boolean {
+  return readSettings().nativeEnabled === true && desktopControl.available;
+}
+
+function nativeTools(): AgentTool[] {
+  return nativeEnabled() ? createDesktopTools(desktopControl) : [];
+}
+
+/** 设置页与 info() 用的能力清单：只报脚本是否存在 + 总开关，具体可用性靠自检 */
+function desktopCapabilities(): Record<string, unknown> {
+  const enabled = readSettings().nativeEnabled === true;
+  const available = desktopControl.available;
+  const ready = enabled && available;
+  return {
+    enabled,
+    available,
+    lastMs: desktopControl.stats().lastMs,
+    items: [
+      { kind: 'screen', name: '截屏', detail: '全屏或指定区域截图', ready },
+      { kind: 'input', name: '鼠标', detail: '移动 / 点击 / 拖拽 / 滚轮', ready },
+      { kind: 'keyboard', name: '键盘', detail: '输入文本 / 组合键', ready },
+      { kind: 'window', name: '窗口', detail: '列出 / 聚焦 / 关闭', ready },
+      { kind: 'uia', name: 'UI 自动化', detail: '控件树 / 查找 / 点击 / 读写', ready },
+      { kind: 'clipboard', name: '剪贴板', detail: '读 / 写', ready },
+    ],
+  };
+}
 /** 目录授权：工作区之外的读写必须先授权，配置落盘到 dataDir()/file-grants */
 const fileGrants = new FileGrants(path.join(dataDir(), 'file-grants'));
 setAccessGuard((abs, need) => fileGrants.assert(abs, need));
@@ -565,6 +603,7 @@ function assistantPlugins(): AssistantPluginStatus[] {
     integrations: readIntegrations(),
     mcpServers: mcpManager.listStates(),
     comfyUrl: settings.comfyUrl,
+    nativeReady: nativeEnabled(),
   });
 }
 
@@ -577,6 +616,7 @@ const assistantRuntime = new AssistantRuntime({
   pack: currentPack,
   skills: skillLib,
   mcpTools: mcpAgentTools,
+  nativeTools,
   actionHost,
   commandPolicy,
   applyPermission: applyAssistantPermission,
@@ -875,6 +915,7 @@ ipcMain.handle(CH_IPC.studioInfo, () => {
     canvasPrefs: settings.canvasPrefs,
     // 常驻插件清单及其状态，主窗口「扩展接入」直接渲染
     assistantPlugins: assistantPlugins(),
+    desktopCapabilities: desktopCapabilities(),
   };
 });
 
@@ -5386,6 +5427,29 @@ register(
 
 register(CH_MCP.openDir, () => shell.openPath(path.join(dataDir(), 'mcp')));
 
+/* ── 原生桌面能力 ── */
+
+register(CH_DESKTOP.capabilities, () => desktopCapabilities());
+
+register(CH_DESKTOP.selfTest, async (_event, payload: { kind?: string }) => {
+  const kind = String(payload?.kind || '') as DesktopSelfTestKind;
+  const legal: DesktopSelfTestKind[] = ['screen', 'input', 'keyboard', 'window', 'uia', 'clipboard', 'lock'];
+  if (!legal.includes(kind)) return { ok: false, ms: 0, detail: `未知自检项：${String(payload?.kind)}` };
+  return desktopControl.selfTest(kind);
+});
+
+register(CH_DESKTOP.setEnabled, (_event, payload: { enabled?: boolean }) => {
+  writeSettings({ nativeEnabled: payload?.enabled === true });
+  return desktopCapabilities();
+});
+
+register(CH_IPC.mcodexMcpCatalog, () =>
+  MCP_CATALOG.map((item) => ({
+    ...item,
+    available: item.requires.every((command) => commandAvailable(command)),
+  })),
+);
+
 /* ── 目录授权 ── */
 
 fileGrants.onChange(() => send(CH_EVENT.filesChanged, fileGrants.getPolicy()));
@@ -5833,7 +5897,7 @@ register(CH_PRODUCE.start, async (_event, payload: { projectId?: string; script?
           cfg,
           io,
           ctx,
-          tools: toolsFor(pack, { app: true, extra: mcpAgentTools(), skills: skillLib() }),
+          tools: toolsFor(pack, { app: true, native: nativeTools(), extra: mcpAgentTools(), skills: skillLib() }),
           role: req.roleName || `制片角色 ${req.stage}`,
           task: req.task,
           repoMap: '',
@@ -5930,7 +5994,7 @@ register(CH_LEARN.dismiss, (_event, payload: { id?: string }) => {
 register(CH_LEARN.stats, () => ({
   ...learnStats(dataDir(), skillLib()),
   // 只读快照：真实构造一次制片/对话同款工具表，便于验证 Skills 与常驻 MCP 的注入
-  agentTools: toolsFor(currentPack(), { app: true, extra: mcpAgentTools(), skills: skillLib() }).map((tool) => tool.schema.function.name),
+  agentTools: toolsFor(currentPack(), { app: true, native: nativeTools(), extra: mcpAgentTools(), skills: skillLib() }).map((tool) => tool.schema.function.name),
   enabledSkills: skillLib().list().filter((item) => item.enabled).map((item) => item.id),
   recallSample: recallText(recall(dataDir(), { roleId: 'production', tags: ['制片'], limit: 1 })),
 }));
@@ -5989,7 +6053,7 @@ ipcMain.handle(CH_IPC.studioRun, async (_event, req: RunRequest) => {
   };
 
   const repoMap = buildRepoMap(cfg.workspace);
-  const tools = toolsFor(pack, { app: true, extra: mcpAgentTools(), skills: skillLib() });
+  const tools = toolsFor(pack, { app: true, native: nativeTools(), extra: mcpAgentTools(), skills: skillLib() });
   const skills = skillLib().enabledText();
   const verify = cfg.verifyCommand ? { command: cfg.verifyCommand, rounds: cfg.repairRounds } : null;
 

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { CH_ASSISTANT, CH_EVENT, CH_IPC, CH_LOCAL, CH_MEDIA } from './bridge/channels.js';
+import { CH_ASSISTANT, CH_DESKTOP, CH_EVENT, CH_IPC, CH_LOCAL, CH_MEDIA } from './bridge/channels.js';
 import type { AssistantAttachment, AssistantSettings } from './assistant/types.js';
 
 contextBridge.exposeInMainWorld('studio', {
@@ -274,6 +274,11 @@ contextBridge.exposeInMainWorld('studio', {
       return () => ipcRenderer.removeListener(CH_IPC.mcodexCommandChanged, fn as never);
     },
   },
+  desktop: {
+    capabilities: () => ipcRenderer.invoke(CH_DESKTOP.capabilities),
+    selfTest: (kind: string) => ipcRenderer.invoke(CH_DESKTOP.selfTest, { kind }),
+    setEnabled: (enabled: boolean) => ipcRenderer.invoke(CH_DESKTOP.setEnabled, { enabled }),
+  },
   mcp: {
     list: () => ipcRenderer.invoke(CH_IPC.mcodexMcpList),
     upsert: (payload: { id?: string; name: string; command: string; args?: string; token?: string; enabled?: boolean }) =>
@@ -286,6 +291,7 @@ contextBridge.exposeInMainWorld('studio', {
     call: (serverId: string, tool: string, args?: Record<string, unknown>) =>
       ipcRenderer.invoke(CH_IPC.mcodexMcpCall, { serverId, tool, args }),
     openDir: () => ipcRenderer.invoke(CH_IPC.mcodexMcpOpenDir),
+    catalog: () => ipcRenderer.invoke(CH_IPC.mcodexMcpCatalog),
     onChange: (cb: (states: unknown) => void) => {
       const fn = (_event: unknown, payload: unknown) => cb(payload);
       ipcRenderer.on(CH_IPC.mcodexMcpChanged, fn as never);

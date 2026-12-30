@@ -2135,7 +2135,7 @@ async function sendTask() {
 /* ── 设置中心 ── */
 const SETTINGS_TITLES = {
   general: '通用', account: '账号管理', storage: '存储', network: '网络', models: '模型接入',
-  memory: '记忆', assets: '资产库', comfy: 'ComfyUI', advanced: '高级', presets: '预设与模板',
+  memory: '记忆', assets: '资产库', comfy: 'ComfyUI', native: '本机能力', advanced: '高级', presets: '预设与模板',
   guide: '新手跟练', updates: '软件更新',
 };
 let settingsPageCurrent = 'general';
@@ -2219,8 +2219,156 @@ function switchSettingsPage(page) {
   if (page === 'memory') renderMemories();
   if (page === 'updates') refreshUpdates();
   if (page === 'comfy') refreshComfyStatus();
+  if (page === 'native') renderNativePage();
   if (page === 'presets') renderPresetsPage();
 }
+
+/* ── 设置：本机能力 ──
+   能力清单来自主进程 info().desktopCapabilities，界面不自己猜状态；
+   「自检」直接调主进程跑一次真实动作，耗时与失败原文一起回显。 */
+const NP_ICONS = {
+  screen: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 20h8M12 17v3"/>',
+  mouse: '<path d="M6 9a6 6 0 0 1 12 0v6a6 6 0 0 1-12 0Z"/><path d="M12 4v6"/>',
+  keyboard: '<rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 11h.01M10 11h.01M14 11h.01M18 11h.01M7 14h10"/>',
+  window: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/>',
+  uia: '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/><path d="M11 7h4a2 2 0 0 1 2 2v4"/>',
+  clipboard: '<rect x="6" y="5" width="12" height="16" rx="2"/><path d="M9 5V4h6v1M9 11h6M9 15h4"/>',
+};
+
+function npIcon(kind) {
+  return NP_ICONS[kind] || NP_ICONS.screen;
+}
+
+async function renderNativePage() {
+  const caps = (state.info && state.info.desktopCapabilities) || { enabled: false, items: [] };
+  const toggle = $('npEnabled');
+  if (toggle) toggle.checked = caps.enabled === true;
+  const grid = $('npGrid');
+  if (grid) {
+    grid.innerHTML = '';
+    (caps.items || []).forEach((item) => {
+      const card = document.createElement('div');
+      card.className = 'np-card';
+      card.dataset.ready = item.ready ? '1' : '0';
+      const icon = document.createElement('div');
+      icon.className = 'np-ico';
+      icon.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${npIcon(item.kind)}</svg>`;
+      const main = document.createElement('div');
+      main.className = 'np-main';
+      const name = document.createElement('div');
+      name.className = 'np-name';
+      name.textContent = item.name;
+      const badge = document.createElement('span');
+      badge.className = 'np-state';
+      badge.textContent = item.ready ? '就绪' : '未启用';
+      name.appendChild(badge);
+      const desc = document.createElement('div');
+      desc.className = 'np-desc';
+      desc.textContent = item.detail || '';
+      main.append(name, desc);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'np-btn';
+      btn.textContent = '自检';
+      btn.disabled = !item.ready;
+      btn.onclick = () => runNativeSelfTest(item.kind, item.name, btn);
+      card.append(icon, main, btn);
+      grid.appendChild(card);
+    });
+  }
+  await renderMcpCatalog();
+}
+
+async function runNativeSelfTest(kind, name, btn) {
+  const out = $('npOut');
+  if (btn) btn.disabled = true;
+  if (out) out.textContent = `正在自检「${name}」…`;
+  try {
+    const result = await api.desktop.selfTest(kind);
+    const line = `[${new Date().toLocaleTimeString()}] ${name}：${result.ok ? '通过' : '失败'} · ${result.ms}ms · ${result.detail}`;
+    if (out) out.textContent = line;
+    toast(result.ok ? `${name}自检通过` : `${name}自检失败：${result.detail}`);
+  } catch (err) {
+    if (out) out.textContent = `[${new Date().toLocaleTimeString()}] ${name}：调用失败 · ${err.message}`;
+    toast(`自检失败：${err.message}`);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function renderMcpCatalog() {
+  const list = $('npCatalog');
+  if (!list) return;
+  let items = [];
+  try {
+    items = await api.mcp.catalog();
+  } catch {
+    list.textContent = '预设目录读取失败';
+    return;
+  }
+  list.innerHTML = '';
+  items.forEach((item) => {
+    const row = document.createElement('div');
+    row.className = 'np-row';
+    const main = document.createElement('div');
+    main.className = 'np-row-main';
+    const name = document.createElement('div');
+    name.className = 'np-row-name';
+    name.textContent = item.name;
+    (item.requires || []).forEach((dep) => {
+      const tag = document.createElement('span');
+      const missing = !item.available;
+      tag.className = `np-tag${missing ? ' bad' : ''}`;
+      tag.textContent = missing ? `缺 ${dep}` : dep;
+      name.appendChild(tag);
+    });
+    const offline = document.createElement('span');
+    offline.className = `np-tag${item.offline ? '' : ' bad'}`;
+    offline.textContent = item.offline ? '可离线' : '需联网';
+    name.appendChild(offline);
+    const desc = document.createElement('div');
+    desc.className = 'np-row-desc';
+    desc.textContent = item.description;
+    main.append(name, desc);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'np-btn';
+    btn.textContent = item.available ? '添加' : '缺运行时';
+    btn.disabled = !item.available;
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        await api.mcp.upsert({ id: item.id, name: item.name, command: item.command, args: item.args });
+        toast(`已添加 ${item.name}，到「MCP 服务」启停`);
+      } catch (err) {
+        toast(`添加失败：${err.message}`);
+      } finally {
+        btn.disabled = false;
+      }
+    };
+    row.append(main, btn);
+    list.appendChild(row);
+  });
+}
+
+async function toggleNativeEnabled(enabled) {
+  try {
+    const caps = await api.desktop.setEnabled(enabled);
+    if (state.info) state.info.desktopCapabilities = caps;
+    toast(enabled ? '本机能力已开启' : '本机能力已关闭');
+    await renderNativePage();
+    const plugins = await api.info();
+    if (plugins) state.info = { ...state.info, ...plugins };
+    if (typeof renderAssistantPlugins === 'function') renderAssistantPlugins();
+  } catch (err) {
+    toast(`切换失败：${err.message}`);
+  }
+}
+
+(() => {
+  const npToggle = $('npEnabled');
+  if (npToggle) npToggle.addEventListener('change', () => toggleNativeEnabled(npToggle.checked));
+})();
 
 function fillSettingsForm() {
   const info = state.info || {};

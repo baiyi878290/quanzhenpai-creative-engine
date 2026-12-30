@@ -71,6 +71,8 @@ export interface AssistantRuntimeDeps {
   pack: () => Pack | null;
   skills: () => SkillLibrary;
   mcpTools: () => AgentTool[];
+  /** 原生本机能力工具（截屏/鼠标/键盘/窗口/UIA），关闭时返回空数组 */
+  nativeTools: () => AgentTool[];
   actionHost: (log: (line: string) => void) => ActionHost;
   commandPolicy: CommandPolicy;
   applyPermission: (permission: AssistantPermission) => void;
@@ -249,6 +251,7 @@ export class AssistantRuntime {
         const pluginIds = req.attachments.map((item) => item.pluginId).filter((id): id is string => Boolean(id));
         const planTools = toolsFor(pack, {
           app: true,
+          native: this.deps.nativeTools(),
           extra: [
             ...this.deps.mcpTools(),
             ...integrationAgentTools(pluginIds, this.deps.pluginStatuses(), this.deps.runIntegration),
@@ -551,6 +554,7 @@ export class AssistantRuntime {
         const role = pack ? `${personaName} · ${pack.displayName} 创作助理` : `${personaName} 创作助理`;
         const tools = toolsFor(pack, {
           app: true,
+          native: this.deps.nativeTools(),
           extra: [
             ...this.deps.mcpTools(),
             ...integrationAgentTools(
@@ -757,7 +761,7 @@ export class AssistantRuntime {
           ...this.deps.mcpTools(),
           ...integrationAgentTools(selectedPlugins, this.deps.pluginStatuses(), this.deps.runIntegration),
         ];
-        const tools = toolsFor(pack, { app: true, extra, skills: this.deps.skills() });
+        const tools = toolsFor(pack, { app: true, native: this.deps.nativeTools(), extra, skills: this.deps.skills() });
         const io = {
           isTTY: false,
           print: (text: string) => {

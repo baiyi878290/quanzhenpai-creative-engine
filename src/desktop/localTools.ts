@@ -80,6 +80,11 @@ function resolveExecutable(hit: string): string {
   return hit;
 }
 
+/** 命令是否可执行（供 MCP 预设标注依赖可用性） */
+export function commandAvailable(command: string): boolean {
+  return Boolean(whereCommand(command));
+}
+
 /** 用 where 查命令，取第一条命中的可执行文件 */
 function whereCommand(command: string): string {
   try {

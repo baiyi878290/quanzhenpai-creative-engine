@@ -6918,6 +6918,50 @@
     if (menu) menu.classList.remove('show');
   }
 
+  /* ── 左栏分组二级菜单：图片 / 视频 / 音频 ── */
+  const RAIL_GROUPS = {
+    image: () => [
+      { label: '导入图片', run: () => void addMedia() },
+      { label: '图片生成', run: () => addKind('imageGen') },
+    ],
+    video: () => [
+      { label: '导入视频', run: () => void addVideoNode() },
+      { label: '视频生成', run: () => addKind('video') },
+    ],
+    audio: () => [
+      { label: '导入音频', run: () => void addAudioNode() },
+      { label: '配音（本地语音生成）', run: () => openTtsPanel() },
+    ],
+  };
+
+  function closeGroupMenu() {
+    const menu = $('cvGroupMenu');
+    if (menu) menu.classList.remove('show');
+  }
+
+  let groupAnchorId = '';
+
+  function openGroupMenu(kind, anchor) {
+    const menu = $('cvGroupMenu');
+    if (!menu || !anchor || !RAIL_GROUPS[kind]) return;
+    // 再点同一个分组按钮视为收起
+    if (menu.classList.contains('show') && groupAnchorId === anchor.id) { closeGroupMenu(); return; }
+    groupAnchorId = anchor.id;
+    closeMenu();
+    closeCanvasMenu();
+    closeAddMenu();
+    menu.textContent = '';
+    RAIL_GROUPS[kind]().forEach((item) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = item.label;
+      btn.onclick = () => { closeGroupMenu(); item.run(); };
+      menu.appendChild(btn);
+    });
+    const rect = anchor.getBoundingClientRect();
+    placeMenu(menu, rect.right + 8, rect.top);
+  }
+
   /** 菜单项复用左侧工具栏与顶栏已有的动作，不重复实现 */
   function bindAddMenu() {
     const menu = $('cvAddMenu');
@@ -6989,6 +7033,7 @@
       if (e.button === 2) return;
       if (!e.target.closest('#cvCanvasMenu')) closeCanvasMenu();
       if (!e.target.closest('#cvAddMenu')) closeAddMenu();
+      if (!e.target.closest('#cvGroupMenu') && !e.target.closest('.cv-rb[data-group]')) closeGroupMenu();
     });
   }
 
@@ -15258,13 +15303,13 @@
       if (!e.target.closest('.cv-img-pop') && !e.target.closest('.cv-img-pop-btn')) closeImageNodePopovers();
     });
     document.querySelectorAll('.seg-btn').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
-    $('cvAddImage').onclick = addMedia;
+    $('cvAddImage').onclick = () => openGroupMenu('image', $('cvAddImage'));
     $('cvAddImageGen').onclick = () => addKind('imageGen');
     $('cvAddVideoGen').onclick = () => addKind('video');
     $('cvAddText').onclick = addText;
     $('cvAddScript').onclick = () => addKind('script');
     $('cvAddDirector').onclick = () => addKind('director');
-    $('cvAddVideo').onclick = addVideoNode;
+    $('cvAddVideo').onclick = () => openGroupMenu('video', $('cvAddVideo'));
     $('cvUpload').onclick = addMedia;
     $('cvCapture').onclick = async () => {
       if (!window.mcodexCapture) return toast('录屏模块未加载');
@@ -15289,7 +15334,7 @@
       }
     };
     $('cvAddSubject').onclick = () => addKind('subject');
-    $('cvAddAudio').onclick = addAudioNode;
+    $('cvAddAudio').onclick = () => openGroupMenu('audio', $('cvAddAudio'));
     $('cvTts').onclick = openTtsPanel;
     $('cvTimeline').onclick = openCvTimeline;
     $('cvLibrary').onclick = openCvAssets;

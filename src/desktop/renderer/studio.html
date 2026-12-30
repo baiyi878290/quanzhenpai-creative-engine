@@ -559,6 +559,9 @@
   .cv-rb:hover{color:var(--cv-text);background:var(--ctl-hover)}
   .cv-rb span{font-size: var(--fs-2xs);line-height:1;max-width:40px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #cvUpload{display:none}
+  /* 图片 / 视频 / 音频 三组收进二级菜单：左栏按钮由 16 个减到 13 个，同一入口内选「导入 / 生成」 */
+  #cvAddImageGen,#cvAddVideoGen,#cvTts{display:none}
+  #cvGroupMenu{min-width:172px}
   #cvAddMenu{min-width:180px;max-height:70vh;overflow-y:auto}
   #cvAddMenu .cv-add-group{font-size: var(--fs-2xs);color:var(--cv-text-dim);padding:4px 8px 2px}
   #cvAddMenu .cv-add-group+.cv-add-group{border-top:1px solid var(--cv-border);margin-top:2px;padding-top:6px}
@@ -2874,11 +2877,11 @@
           <button class="cv-rb" id="cvAddText" title="文本">T<span>文本</span></button>
           <button class="cv-rb" id="cvAddScript" title="脚本节点：每行一个镜头">≣<span>脚本</span></button>
           <button class="cv-rb" id="cvAddDirector" title="导演台节点：保存机位">◈<span>导演台</span></button>
-          <button class="cv-rb" id="cvAddImage" title="图片">▧<span>图片</span></button>
+          <button class="cv-rb" id="cvAddImage" title="图片：点击展开「导入图片 / 图片生成」" data-group="image">▧<span>图片▾</span></button>
           <button class="cv-rb" id="cvAddImageGen" title="图片生成节点：按提示词、模型与比例生成 1–4 张图片">图<span>图片生成</span></button>
-          <button class="cv-rb" id="cvAddVideo" title="视频">▶<span>视频</span></button>
+          <button class="cv-rb" id="cvAddVideo" title="视频：点击展开「导入视频 / 视频生成」" data-group="video">▶<span>视频▾</span></button>
           <button class="cv-rb" id="cvAddVideoGen" title="视频生成节点：使用 ComfyUI 工作流或 Seedance 直连，可接入首帧图片">影<span>视频生成</span></button>
-          <button class="cv-rb" id="cvAddAudio" title="音频">♪<span>音频</span></button>
+          <button class="cv-rb" id="cvAddAudio" title="音频：点击展开「导入音频 / 配音」" data-group="audio">♪<span>音频▾</span></button>
           <button class="cv-rb" id="cvTts" title="本地语音生成（Edge-TTS）：文本转配音并落成音频节点">声<span>配音</span></button>
           <button class="cv-rb" id="cvTimeline" title="时间线">≡<span>时间线</span></button>
           <button class="cv-rb" id="cvAddSubject" title="主体">☺<span>主体</span></button>
@@ -3077,6 +3080,9 @@
           <button data-add="library">资产库</button>
           <button data-add="capture">录屏</button>
         </div>
+
+        <!-- 左栏分组的二级菜单：图片 / 视频 / 音频 -->
+        <div class="cv-menu" id="cvGroupMenu" aria-label="分组操作"></div>
 
         <!-- 生成历史等内容选择器 -->
         <div class="cv-pick" id="cvRefPicker">

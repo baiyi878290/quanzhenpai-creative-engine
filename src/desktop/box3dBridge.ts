@@ -22,6 +22,29 @@ const TIMEOUT_MS = 8000;
 const MAX_MODEL_BYTES = 120 * 1024 * 1024;
 /** 单次读进渲染层加载的上限：base64 会翻 1.33 倍，再大就把 IPC 撑爆 */
 const MAX_LOAD_BYTES = 24 * 1024 * 1024;
+/** 高斯泼溅背景上限：40MB 的文件转 base64 已经 53MB，再大不适合走 IPC */
+const MAX_SPLAT_BYTES = 40 * 1024 * 1024;
+
+/** 读背景位文件：只认 .splat / .ply，超限与读失败都原文报错 */
+function readSplatFile(file: string):
+  | { ok: true; base64: string; name: string; format: string }
+  | { ok: false; error: string } {
+  if (!/\.(splat|ply)$/i.test(file)) return { ok: false, error: `只支持 .splat / .ply 背景文件：${file}` };
+  try {
+    const bytes = fs.statSync(file).size;
+    if (bytes > MAX_SPLAT_BYTES) {
+      return { ok: false, error: `背景文件有 ${Math.round(bytes / 1024 / 1024)}MB，超过上限 ${MAX_SPLAT_BYTES / 1024 / 1024}MB` };
+    }
+    return {
+      ok: true,
+      base64: fs.readFileSync(file).toString('base64'),
+      name: path.basename(file),
+      format: /\.ply$/i.test(file) ? 'ply' : 'splat',
+    };
+  } catch (err) {
+    return { ok: false, error: `读背景文件失败：${(err as Error).message}` };
+  }
+}
 
 export interface Box3dResult {
   ok: boolean;
@@ -143,8 +166,15 @@ export class Box3dBridge {
    */
   async request(op: string, params: Record<string, unknown> = {}, timeoutMs = TIMEOUT_MS): Promise<Box3dResult> {
     if (!op || typeof op !== 'string') return { ok: false, error: '缺少 3D 操作名' };
+    // 背景位要的是本地文件字节，渲染层读不了盘：这里读好再带上 base64
+    let payload = params;
+    if (op === 'splat.load' && typeof params.file === 'string' && params.file.trim()) {
+      const prepared = readSplatFile(params.file.trim());
+      if (!prepared.ok) return prepared;
+      payload = { ...params, ...prepared };
+    }
     const id = ++this.seq;
-    if (!this.deps.send(CH_BOX3D.request, { id, op, params })) {
+    if (!this.deps.send(CH_BOX3D.request, { id, op, params: payload })) {
       return { ok: false, error: '3D-BOX 未就绪' };
     }
     return new Promise<Box3dResult>((resolve) => {

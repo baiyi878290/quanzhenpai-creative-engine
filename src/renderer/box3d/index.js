@@ -5,6 +5,7 @@ import { buildScene, cardWorldPosition, selectNode, paintDataset } from './scene
 import { bindControls, orbitBy, zoomBy, setView } from './controls.js';
 import { setCameras, currentCamera, setCamera } from './cameras.js';
 import { mountModels, modelOp, modelSummary } from './modeling.js';
+import { clearSplat, loadSplat, mountSplat, splatState } from './splat.js';
 
 const bound = new WeakSet();
 let provider = null;
@@ -30,6 +31,8 @@ function stateOf() {
     modelCount: S.open ? modelSummary().length : 0,
     // 建模层是 Session 级的：助手靠这里认领自己创建的物体 id
     models: S.open ? modelSummary() : [],
+    // 高斯泼溅背景位：没有就是 active:false，不假装有
+    splat: splatState(),
   };
 }
 
@@ -52,6 +55,8 @@ export function open(opts) {
   setCameras(opts.cameras || [], opts.camNode || null, opts.activeCamera || '');
   // 建模层跨开关保留：重开视口后把已有物体挂回新场景
   mountModels();
+  // 高斯泼溅背景同理：有就挂回，没有就静默跳过
+  mountSplat();
   if (!bound.has(canvas)) {
     bindControls(canvas);
     bound.add(canvas);
@@ -93,6 +98,8 @@ const SCENE_OPS = new Set([
   'prim.create', 'object.transform', 'object.duplicate', 'object.delete', 'object.group',
   'object.align', 'mesh.extrude', 'mesh.bevel', 'mesh.boolean', 'material.set',
   'texture.assign', 'model.add', 'model.remove', 'model.export',
+  // 背景位同样需要场景在场
+  'splat.load', 'splat.clear',
 ]);
 
 /** 供 AI 侧使用的统一入口：op + params，返回可直接序列化的结果 */
@@ -180,6 +187,22 @@ export function dispatch(op, params) {
       invalidate();
       return { ok: true, ...stateOf() };
     }
+    case 'splat.load': {
+      const result = loadSplat(p);
+      if (result.ok) {
+        invalidate();
+        renderNow();
+      }
+      return result;
+    }
+
+    case 'splat.clear': {
+      const result = clearSplat();
+      invalidate();
+      renderNow();
+      return result;
+    }
+
     default: {
       // 建模指令交给 modeling.js；不是建模指令才报未知
       const modeled = modelOp(op, p);

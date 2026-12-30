@@ -11,6 +11,8 @@
  *    未知 id 回传被忽略；
  * 6. 助手工具注入：本机能力开关下工具表含 box3d、关掉即退出、工具暴露的 op 渲染层全实现；
  * 7. 参数化建模：基础体、变换、对齐、挤出/倒角、布尔、材质、GLB 导出落盘、打组与删除；
+ * 8. 模型库与云建模：model.list/add/remove、模型包 GLB 结构自洽与抽样加载、
+ *    gen3d 未配置拒绝与 mock 全链路、高斯泼溅背景位两种格式；
  *    全程无渲染脚本异常。
  *
  * 用法：node scripts/verify-box3d.mjs
@@ -667,6 +669,67 @@ async function main() {
         mockTripo.close();
       }
     }
+
+    /* ── 高斯泼溅背景位：.splat 与 3DGS .ply 两种格式各解析一次，再清掉 ── */
+    const splatBytes = Buffer.alloc(32 * 3);
+    for (let i = 0; i < 3; i += 1) {
+      const base = i * 32;
+      splatBytes.writeFloatLE(0.1 * i, base);
+      splatBytes.writeFloatLE(-0.05 * i, base + 4);
+      splatBytes.writeFloatLE(0, base + 8);
+      splatBytes.writeFloatLE(Math.log(0.02), base + 12);
+      splatBytes.writeFloatLE(Math.log(0.02), base + 16);
+      splatBytes.writeFloatLE(Math.log(0.02), base + 20);
+      splatBytes.writeUInt8(200, base + 24);
+      splatBytes.writeUInt8(120 + i * 20, base + 25);
+      splatBytes.writeUInt8(60, base + 26);
+      splatBytes.writeUInt8(230, base + 27);
+    }
+    const plyProps = ['x', 'y', 'z', 'f_dc_0', 'f_dc_1', 'f_dc_2', 'opacity', 'scale_0', 'scale_1', 'scale_2', 'rot_0', 'rot_1', 'rot_2', 'rot_3'];
+    const plyHeader = ['ply', 'format binary_little_endian 1.0', 'element vertex 2',
+      ...plyProps.map((name) => `property float ${name}`), 'end_header', ''].join('\n');
+    const plyStride = plyProps.length * 4;
+    const plyBytes = Buffer.alloc(Buffer.byteLength(plyHeader, 'latin1') + 2 * plyStride);
+    plyBytes.write(plyHeader, 0, 'latin1');
+    let cursorPly = Buffer.byteLength(plyHeader, 'latin1');
+    for (let i = 0; i < 2; i += 1) {
+      for (const name of plyProps) {
+        const value = name === 'scale_0' || name === 'scale_1' || name === 'scale_2' ? -4 : (name === 'x' ? i * 0.1 : 0);
+        plyBytes.writeFloatLE(value, cursorPly);
+        cursorPly += 4;
+      }
+    }
+    const splatRun = await cdp.evaluate(`(async () => {
+      const bridge = window.mcodexBox3D;
+      const call = (op, params) => bridge.handle({ id: 0, op, params });
+      const before = await call('state', {});
+      const dot = await call('splat.load', { base64: ${JSON.stringify(splatBytes.toString('base64'))}, format: 'splat', name: 'verify.splat' });
+      const afterDot = await call('state', {});
+      const ply = await call('splat.load', { base64: ${JSON.stringify(plyBytes.toString('base64'))}, format: 'ply', name: 'verify.ply' });
+      const afterPly = await call('state', {});
+      const cleared = await call('splat.clear', {});
+      const afterClear = await call('state', {});
+      const bad = await call('splat.load', { base64: 'AAAA', format: 'splat' });
+      return {
+        before: before.splat, dot, afterDot: afterDot.splat,
+        ply, afterPly: afterPly.splat,
+        cleared, afterClear: afterClear.splat, bad,
+      };
+    })()`);
+    check('背景位初始为空且不伪造',
+      Boolean(splatRun.before && splatRun.before.active === false && splatRun.before.count === 0),
+      JSON.stringify(splatRun.before));
+    check('.splat 背景可解析并挂上',
+      Boolean(splatRun.dot?.ok && splatRun.afterDot?.active === true && splatRun.afterDot?.count === 3),
+      JSON.stringify({ count: splatRun.afterDot?.count, format: splatRun.afterDot?.format, error: splatRun.dot?.error }));
+    check('3DGS .ply 背景可解析并替换旧背景',
+      Boolean(splatRun.ply?.ok && splatRun.afterPly?.count === 2 && splatRun.afterPly?.format === 'ply'),
+      JSON.stringify({ count: splatRun.afterPly?.count, format: splatRun.afterPly?.format, error: splatRun.ply?.error }));
+    check('splat.clear 清掉背景',
+      Boolean(splatRun.cleared?.ok && splatRun.afterClear?.active === false && splatRun.afterClear?.count === 0),
+      JSON.stringify(splatRun.afterClear));
+    check('坏泼溅文件如实报错', Boolean(splatRun.bad?.ok === false && /不是 32 的倍数/.test(String(splatRun.bad.error || ''))),
+      JSON.stringify({ error: splatRun.bad?.error }));
 
     check('全程无渲染脚本异常', cdp.errors.length === 0, cdp.errors.slice(0, 2).join(' | '));
   } finally {

@@ -28,6 +28,9 @@ const SCENE_OPS: Record<string, OpSpec> = {
   'camera.list': {},
   'node.list': {},
   capture: {},
+  // 背景位只影响观感、不动场景内容，免确认
+  'splat.load': {},
+  'splat.clear': {},
   rebuild: {
     risk: () => '将按当前画布重建 3D 场景（卡片与机位会重新计算）',
   },
@@ -52,6 +55,7 @@ export const box3dTool: AgentTool = {
         '视角用绝对角度：yaw 0–360 度，pitch -80–80 度，dist 0.6–8；不确定现状就先 op=state，不要凭猜连续运镜。',
         '视口未打开时会自动打开；单条指令 8 秒内回传，超时会如实报错。',
         'capture 只返回尺寸与状态，不含像素；需要图片节点时让用户在画布上点「截图到节点」。',
+        'splat.load 给场景铺高斯泼溅背景（.splat 或 3DGS 的 .ply，file 传本机绝对路径），只影响观感；splat.clear 去掉背景。',
       ].join(''),
       parameters: {
         type: 'object',
@@ -78,6 +82,8 @@ export const box3dTool: AgentTool = {
               dy: { type: 'number', description: 'orbit 的增量转角 / pan 的垂直位移（像素）' },
               id: { type: 'string', description: 'camera.set：机位 id（先用 camera.list 取）' },
               nodeId: { type: 'string', description: 'node.focus：节点 id（先用 node.list 取）' },
+              file: { type: 'string', description: 'splat.load：本机 .splat / .ply 背景文件绝对路径' },
+              scale: { type: 'number', description: 'splat.load：点尺寸倍率，默认 1' },
             },
           },
         },

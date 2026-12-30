@@ -6859,6 +6859,25 @@
 
   /* ── 右键菜单 ── */
   let menuTarget = null;
+
+  /**
+   * 把菜单放到鼠标位置。
+   * 菜单是 position:absolute，坐标系是它的 offsetParent，而事件给的是视口坐标，
+   * 直接写 clientX/clientY 会整体偏出父容器的左上偏移（表现为"不跟随鼠标"）。
+   * 这里统一换算，并在右/下越界时把菜单收回到视口内。
+   */
+  function placeMenu(menu, x, y) {
+    menu.classList.add('show');
+    const width = menu.offsetWidth;
+    const height = menu.offsetHeight;
+    const vx = Math.min(Math.max(8, x), Math.max(8, window.innerWidth - width - 8));
+    const vy = Math.min(Math.max(8, y), Math.max(8, window.innerHeight - height - 8));
+    const parent = menu.offsetParent || document.body;
+    const base = parent.getBoundingClientRect();
+    menu.style.left = Math.round(vx - base.left - parent.clientLeft + parent.scrollLeft) + 'px';
+    menu.style.top = Math.round(vy - base.top - parent.clientTop + parent.scrollTop) + 'px';
+  }
+
   function openMenu(x, y) {
     const menu = $('cvMenu');
     closeCanvasMenu();
@@ -6872,9 +6891,7 @@
     if (ungroupBtn) {
       ungroupBtn.style.display = cv.nodes.some((n) => cv.sel.has(n.id) && n.group) ? '' : 'none';
     }
-    menu.style.left = x + 'px';
-    menu.style.top = y + 'px';
-    menu.classList.add('show');
+    placeMenu(menu, x, y);
   }
 
   function closeMenu() {
@@ -6889,9 +6906,7 @@
     if (!menu) return;
     closeMenu();
     canvasMenuPoint = { x, y };
-    menu.style.left = x + 'px';
-    menu.style.top = y + 'px';
-    menu.classList.add('show');
+    placeMenu(menu, x, y);
   }
 
   function closeCanvasMenu() {

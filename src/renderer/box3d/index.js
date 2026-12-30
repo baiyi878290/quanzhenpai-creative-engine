@@ -125,9 +125,15 @@ export function dispatch(op, params) {
       return { ok: true, ...stateOf() };
     case 'reset':
       return reset();
-    case 'orbit':
-      if (Number.isFinite(p.yaw) || Number.isFinite(p.pitch)) {
-        setView(p.yaw, p.pitch, undefined);
+    case 'orbit': {
+      // 允许 "30" 这类数字字符串（模型常这么传），但真不是数字时报错而不是静默不生效
+      const num = (value) => (value === undefined || value === null || value === '' ? null : Number(value));
+      const yaw = num(p.yaw);
+      const pitch = num(p.pitch);
+      if (yaw !== null && !Number.isFinite(yaw)) return { ok: false, error: `yaw 必须是数字（收到 ${JSON.stringify(p.yaw)}）` };
+      if (pitch !== null && !Number.isFinite(pitch)) return { ok: false, error: `pitch 必须是数字（收到 ${JSON.stringify(p.pitch)}）` };
+      if (yaw !== null || pitch !== null) {
+        setView(yaw === null ? undefined : yaw, pitch === null ? undefined : pitch, undefined);
       }
       if (Number.isFinite(p.dx) || Number.isFinite(p.dy)) {
         orbitBy(Number(p.dx) || 0, Number(p.dy) || 0);
@@ -135,6 +141,7 @@ export function dispatch(op, params) {
       snapView();
       renderNow();
       return { ok: true, ...stateOf() };
+    }
     case 'zoom':
       zoomBy(Number(p.factor) || 1, Number(p.dist));
       snapView();

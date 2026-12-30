@@ -173,9 +173,16 @@ export class DesktopControl {
       }
       if (kind === 'clipboard') {
         const token = `QFRAME-${Date.now().toString(36)}`;
-        const wrote = await this.runLocked('clipboard.write', { text: token });
-        const read = await this.run('clipboard.read');
-        return done(Boolean(wrote.ok) && read.text === token, `剪贴板往返 ${String(read.text).slice(0, 32) || '(空)'}`);
+        await this.runLocked('clipboard.write', { text: token });
+        // 系统剪贴板可能被其他应用（输入法、剪贴板工具）瞬时改写，读三次内命中即算通过
+        let last = '';
+        for (let i = 0; i < 3; i += 1) {
+          const read = await this.run('clipboard.read');
+          last = String(read.text ?? '');
+          if (last === token) return done(true, `剪贴板往返 ${last}`);
+          await new Promise((resolve) => setTimeout(resolve, 120));
+        }
+        return done(false, `剪贴板被改写，读到「${last.slice(0, 32) || '空'}」`);
       }
       // uia：用当前前台窗口取一层树，确认 UIA 通路可用
       const list = await this.run('window.list');

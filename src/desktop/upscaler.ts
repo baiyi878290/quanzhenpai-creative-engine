@@ -167,6 +167,10 @@ export async function upscaleVideo(
 ): Promise<{ width: number; height: number; frames: number; provider: string; factor: number }> {
   if (!fs.existsSync(input)) throw new Error(`源视频不存在：${input}`);
   const { width, height, fps, duration } = await probe(input);
+  // 静态图片同样能被 ffprobe 读出宽高，用时长把"不是视频"的输入挡在推理之前
+  if (!Number.isFinite(duration) || duration <= 0) {
+    throw new Error('输入不是可解码的视频（未读到时长，可能是静态图片或损坏文件）');
+  }
   const { session, provider } = await getSession();
   const outW = width * factor;
   const outH = height * factor;

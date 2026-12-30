@@ -68,8 +68,7 @@ async function getSession(): Promise<{ session: import('onnxruntime-node').Infer
   throw new Error('发丝级抠像模型加载失败（DirectML 与 CPU 均不可用）');
 }
 
-function probe(file: string): Promise<{ width: number; height: number; fps: number; duration: number }> {
-  return new Promise((resolve, reject) => {
+function probe(file: string): Promise<{ width: number; height: number; fps: number; duration: number }> {  return new Promise((resolve, reject) => {
     execFile(
       'ffprobe',
       ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,r_frame_rate:format=duration', '-of', 'json', file],
@@ -173,6 +172,10 @@ function writeAsync(stream: NodeJS.WritableStream, chunk: Buffer): Promise<void>
 export async function matteVideo(input: string, output: string, onProgress?: (percent: number) => void): Promise<MatteResult> {
   if (!fs.existsSync(input)) throw new Error(`源视频不存在：${input}`);
   const { width, height, fps, duration } = await probe(input);
+  // 静态图片也能被 ffprobe 读出宽高，必须用时长把"不是视频"的输入挡在推理之前
+  if (!Number.isFinite(duration) || duration <= 0) {
+    throw new Error('输入不是可解码的视频（未读到时长，可能是静态图片或损坏文件）');
+  }
   const { session, provider } = await getSession();
   const frameBytes = width * height * 4;
   const totalFrames = Math.max(1, Math.round(duration * fps));

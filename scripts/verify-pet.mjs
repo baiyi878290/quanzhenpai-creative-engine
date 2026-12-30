@@ -94,22 +94,14 @@ function checkAssets() {
   check('素材总量 ≤ 8MB', bytes <= 8 * 1024 * 1024, `${(bytes / 1024 / 1024).toFixed(2)}MB`);
 }
 
-/** 数据目录候选：优先跟随用户设置的 data-dir.json 指针，再退回默认目录 */
-function dataDirs() {
-  const home = os.homedir();
-  const dirs = [];
-  const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
-  try {
-    const pointer = JSON.parse(fs.readFileSync(path.join(appData, 'mCodex', 'data-dir.json'), 'utf8'));
-    if (pointer && typeof pointer.dir === 'string' && path.isAbsolute(pointer.dir)) dirs.push(pointer.dir);
-  } catch { /* 没有自定义数据目录 */ }
-  dirs.push(path.join(home, 'Documents', 'mCodex Studio'), path.join(home, 'Documents', 'mCodex-Studio'));
-  return dirs;
-}
-
 /** 找到数据目录下的文件（dataDir 可能被用户改过，做几处候选探测） */
 function findDataFile(name) {
-  return dataDirs().map((dir) => path.join(dir, name)).find((file) => fs.existsSync(file)) || null;
+  const home = os.homedir();
+  const candidates = [
+    path.join(home, 'Documents', 'mCodex Studio', name),
+    path.join(home, 'Documents', 'mCodex-Studio', name),
+  ];
+  return candidates.find((file) => fs.existsSync(file)) || null;
 }
 
 async function main() {

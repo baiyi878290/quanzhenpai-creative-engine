@@ -3,57 +3,57 @@
     "id": "shell-project-menu",
     "group": "画布外壳",
     "name": "项目菜单",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:8964（cvTbProject 仅 go('projects') 跳转项目页）",
-    "note": "有入口但形态不同：直接跳项目列表页，没有下拉项目菜单（无重命名/复制/删除/导出等菜单项）"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/studio.html:2487（#cvProjMenu 五项：重命名/复制项目/删除项目/导出项目/项目库）；src/desktop/renderer/canvas.js:11337（cvTbProject 开关菜单）；canvas.js:10635（duplicateProjectHere → api.duplicateProject）；canvas.js:10645（deleteProjectHere → openConfirm 二次确认后 api.deleteProject）；canvas.js:10666（exportProjectHere → api.exportProject）；src/desktop/main.ts:989（studio:project:export 用 node:zlib 打 zip 落到 projects/）",
+    "note": "顶栏「项目」下拉四项齐备（另加“项目库”保留原跳转）：重命名走空间名称就地改名，复制走 store().duplicate（复制目录 + 新 id，可在全部画布里进入），删除先弹 cvConfirmPanel 二次确认（不使用 window.confirm）再删目录并回到项目库，导出经新增最小 IPC studio:project:export 把项目目录打成 zip（deflate + 中央目录，无第三方依赖）落在项目上级目录 projects/ 并 toast 出完整路径"
   },
   {
     "id": "shell-space-name",
     "group": "画布外壳",
     "name": "空间名称",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:8126-8127（enter() 把 state.current.name 写入 cvProjName）",
-    "note": "只做只读展示，画布内不能就地改名，需回项目页操作"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/studio.html:2459（#cvProjName 可双击）；src/desktop/renderer/canvas.js:11355（ondblclick → beginRenameProject）；canvas.js:10588（内联 input，回车保存 / Esc 取消，blur 落盘）；canvas.js:10594（applyProjectName 同步顶栏、state.current.name 与 edTitle）",
+    "note": "双击标题进入内联输入，回车经 api.updateProject 写回 project.json 并同步顶栏、项目数据与项目页标题，Esc 取消不落盘；菜单「重命名」复用同一实现"
   },
   {
     "id": "shell-all-canvas",
     "group": "画布外壳",
     "name": "全部画布",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:8435（openListPicker('保存到其他画布') 列出其它画布）；src/desktop/renderer/studio.html:1768（项目页网格列出全部项目）",
-    "note": "没有画布页签/切换器；只能在“保存到其他画布”时看到一个画布列表"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/studio.html:2460（#cvAllCanvasBtn）、3078（#cvAllCanvasPanel）；src/desktop/renderer/canvas.js:10676（openAllCanvas 用 api.projects 列出全部画布并标记当前项）；canvas.js:10707（switchCanvas 先 save 再 openProject → go('canvas') → reload）",
+    "note": "顶栏「全部画布」打开切换器，列出本机所有项目（当前画布高亮、显示 id），点击即存盘当前画布并重新进入目标画布；「更多 → 全部画布」与项目页网格是同一份数据的另两个入口"
   },
   {
     "id": "shell-more",
     "group": "画布外壳",
     "name": "更多操作",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:8969-8988（cvTbMore → cvMoreMenu：表格/连线/批量生图/导出成片/撤销/重做）；src/desktop/renderer/studio.html:2378-2385",
-    "note": "菜单存在但只有 6 项，与参照的“更多操作”内容不对等"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/studio.html:2515-2530（#cvMoreMenu 16 项）；src/desktop/renderer/canvas.js:11445（data-more 分派：原有 6 项 + 导出设置/保存到其他画布/全部画布/适应视图/整理画布/清空选择/新建画布/教程/快捷键/设置）",
+    "note": "从 6 项补齐到 16 项，参照的 10 项（教程/快捷键/设置/导出设置/保存到其他画布/全部画布/适应视图/整理画布/清空选择/新建画布）全部在列；原有表格/连线/批量生图/导出成片/撤销/重做复用原函数，「导出设置」与「导出成片」共用同一导出面板（比例/帧率/时长/分辨率/字幕都在该面板内）"
   },
   {
     "id": "shell-new-canvas",
     "group": "画布外壳",
     "name": "新建画布",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/studio.html:1763（projNew 新建项目）、1622（btnNewTop）",
-    "note": "画布外壳内没有“新建画布”按钮，必须跳项目页新建项目"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/studio.html:2461（#cvNewCanvasBtn，位置紧跟「全部画布」与项目菜单）；src/desktop/renderer/canvas.js:10731（newCanvasHere：自动命名「画布 N」→ api.createProject → openProject → go('canvas') → reload）",
+    "note": "外壳内新增「新建画布」按钮（另在「更多 → 新建画布」同入口），点击即建项目并直接进入画布，不再需要跳项目页"
   },
   {
     "id": "shell-export",
     "group": "画布外壳",
     "name": "导出设置",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:7117（openExport）、7160（doExport）、7038（exportNodes）；src/desktop/main.ts:2469（canvas:export → exportTimeline）",
-    "note": "比例/帧率/时长/分辨率/多轨音频/字幕可用；画质 exQuality 与 GIF 为 disabled（studio.html:2579、2589）"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/studio.html:2801（#exQuality 高/中/低 = CRF 18/23/28，已启用）、2809（#exFormat 含 GIF）、2815（#exGifRow：fps 8/12/15、宽度 480/720、循环）；src/desktop/renderer/canvas.js:7649（exportCrf）、7654（exportPreset）、7691（exportHint 带画质档与 GIF 校验）、7800（doExport 传 crf/preset/format/gif，完成后写明档位）、7757（openExport）；src/desktop/main.ts:2599（exportTimeline）、2618（qualityArgs → -crf/-preset 进入每个片段、xfade、字幕重编码）、2790（GIF palettegen + paletteuse 两遍法落 exports/）",
+    "note": "画质与 GIF 两项已从 disabled 补齐为真实生效：画质选 高/中/低（CRF 18/23/28，preset slow/medium/fast）会写进每一段转码与成片重编码，导出完成后的日志/提示写明「画质 中 CRF23 · preset medium」；GIF 用 ffmpeg 两遍调色板法（palettegen stats_mode=diff → paletteuse dither=bayer）输出到项目 exports/，可选 8/12/15fps、480/720px 宽、循环与否。校验：无视频节点时 GIF 格式直接提示不发请求，ffmpeg 缺失由主进程 hasFfmpeg 前置拦截，失败提示带 ffmpeg 日志尾部。实测 CRF18 808,389B vs CRF28 347,155B，GIF 480×270/12fps/78 帧"
   },
   {
     "id": "shell-publish-share",
     "group": "画布外壳",
     "name": "发布与分享",
     "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:8829（openPublishPanel）、8800（shareSummaryText：项目名+节点数+更新时间）、8796（cvShare 访问范围随画布数据落盘，canvas.js:403/8330 保存与回显）、8842（closeCvShellPanels 接管 Esc）；src/desktop/renderer/studio.html:2446（#cvPublish）、2941-2968（分享/发布两 tab + 访问控制 + 成员区）",
-    "note": "形态对齐：顶栏「发布与分享」→ 对话框，分享 / 发布两 tab，「谁可以访问」仅自己可见 / 协作者，状态持久化到 canvas.json 的 share.access 并在加载时回显，成员区显示「所有者：本机用户」。分享 tab 只做本地摘要复制与打开项目目录；发布 tab 明示「发布需要连接云端服务，当前为离线模式」且按钮禁用，没有上线发布、分享链接或云端协作"
+    "evidence": "src/desktop/renderer/canvas.js:13136（cvShare 权限状态）、13140（shareSummaryText）、13151（renderPublishPanel 两 tab）、13169（openPublishPanel）、新增 13182（exportShareBundle → api.exportProject 打包 zip）、studio.html:3342-3346（复制分享摘要 / 导出分享包 / 打开项目目录）、348-3552（发布 tab 明示离线不可发布）",
+    "note": "形态对齐：分享 / 发布两 tab，「谁可以访问」仅自己可见 / 协作者持久化到 canvas.json 的 share.access 并回显；分享 tab 支持复制本地摘要、打开项目目录，并新增「导出分享包」——经 studio:project:export 把项目目录打成 zip（canvas.json + 素材 + 项目元数据）落地并回报完整路径，可离线转交。仍为部分：没有云端上线发布、分享链接与在线协作，发布 tab 明示离线不可发布且按钮禁用"
   },
   {
     "id": "shell-node-list",
@@ -68,8 +68,8 @@
     "group": "画布外壳",
     "name": "素材广场",
     "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:8781（openAssetSquare）、8463（8 个分类 tab 定义）、8702（applyAssetSquareEntry 应用到选中节点）；src/desktop/renderer/studio.html:2445（#cvAssetSquare）、2925-2939（面板结构）",
-    "note": "面板形态对齐参照：8 个分类 tab（角色/风格/配色/构图/节奏/特效/提示词/我的）+ 卡片网格 + 右上「创建角色」（跳角色页）。数据全部来自本机：图片 style/color/comp 与视频 rhythm/camera 预设、提示词模板 IPC（api.presets().promptTemplates）、设置中心「我的风格」；没有云端公共素材库，所以没有公共素材浏览与下载，空分类显示「该分类暂无本地素材」"
+    "evidence": "src/desktop/renderer/canvas.js:12440（ASSET_SQUARE_TABS 8 分类）、12849（assetFavKey/assetFavorites/toggleAssetFavorite 收藏，localStorage）、12872（loadAssetSquareAssets 读项目 assets 作「我的」本机素材）、12887（importAssetSquareFiles 调 api.canvasImport 导入并切到「我的」）、12941（allAssetEntries）、12967（assetSquareCard 含星标与本机素材缩略图）、13088（renderAssetSquare：收藏置顶 + 搜索过滤）、studio.html:3313-3316（#cvSqSearch / #cvSqImport）、1405-1416（星标样式）",
+    "note": "本地面板形态对齐参照：8 个分类 tab + 卡片网格 + 收藏星标 + 搜索框 + 「导入本地素材」。「我的」里把收藏素材置顶，并列出本机项目素材（图片/视频缩略图），点卡片直接把素材落成新节点；导入走 api.canvasImport 复制进项目 assets。仍为部分：没有云端公共素材库，因此没有公共素材浏览、下载与在线收藏同步（收藏只存本机 localStorage）"
   },
   {
     "id": "shell-asset-lib",
@@ -91,25 +91,25 @@
     "id": "shell-all-func",
     "group": "画布外壳",
     "name": "全部功能",
-    "status": "部分",
-    "evidence": "无统一面板；能力散落在 cvImagePanel（studio.html:2669-2734）、cvVideoPanel（2908-2985）、cvTransformPanel（2808-2854）、cvStitchPanel（2856-2886）、cvPanoPanel（2888-2906）",
-    "note": "没有按“视频/图片/音频/小工具”分组的一站式功能面板，入口分散在顶栏、右键菜单、选中工具条"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:31（CV_ALL_FEATURES 唯一数据源：4 组 41 项，组名与参照对齐为 视频 / 图片 / 音频 / 小工具）；canvas.js:11715（renderAllFeatures 按分组渲染入口，缺失项置灰、需后端项只说明原因）；canvas.js:11759（openAllFeatures，与其他弹层互斥）；canvas.js:11671（allfRun 分派到各面板）；src/desktop/renderer/studio.html:3098（#cvAllFeaturesPanel + #cvAllfBody）；src/desktop/renderer/studio.html:1324-1331（分组样式 .cv-allf-group / .cv-allf-title / .cv-allf-grid / .cv-allf-item）",
+    "note": "顶栏「全部功能」是要面板：按视频（18）/ 图片（15）/ 音频（4）/ 小工具（4）四组共 41 项渲染，组名与参照一致；41 项全部可点（无置灰），每项直连真实实现（视频/音频进视频工具面板、图片进图片工具面板或云端图生图/宫格/标注/人像/打光/全景、小工具进角色造型室/剧本设定器/工具箱/3D 预览），仅「智能续写」「片段重拍」标注「需云端或模型」并说明要配置什么。parity 脚本断言四分组名称与 41 项对齐"
   },
   {
     "id": "shell-3dbox",
     "group": "画布外壳",
     "name": "3D-BOX",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:8737（open3D）、8683（paint3D 用 CSS perspective/rotate 做机位预览）、8674（applyNodeCamera 写回 node.camera）",
-    "note": "是 2D 节点的机位透视预览（环绕/俯仰/推拉三滑块），没有 3D 场景、模型或空间盒"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:14175（box3d 状态）、14237（box3dCreate，preserveDrawingBuffer）、14336（box3dVideoTexture 视频贴帧）、14426（box3dDrawCard 按图层 z 分深度）、14487（box3dRender，dataset 输出 cards/depths/videoCards）、14728（box3dCapture 视口截图）、studio.html:3945-3950（#cv3DShot / #cv3DSave）",
+    "note": "真实 WebGL 三维空间盒：画布节点按坐标映射成三维卡片，卡片按图层 z 分前后（不再全部贴在 z=0），视频节点取 0.1s 帧作纹理，图片节点贴实图，其它类型用色块 + 标题；拖拽环绕 / 滚轮缩放 / 右键或空格平移，叠加当前机位视锥线框；新增「截图到节点」（视口 PNG 落成图片节点）与「保存截图」（存进项目 assets）。实测视口截图成功落成图片节点、节点数与深度层数可从 canvas.dataset 读到。边界：不做 3D 模型导入、材质灯光系统与三维视频渲染，视口截图尺寸跟随窗口"
   },
   {
     "id": "shell-editor",
     "group": "画布外壳",
     "name": "剪辑器",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:8896（openCvTimeline 时间线坞）、8856（renderCvTimeline）、9234（cvTlEdit → go('timeline')）；src/desktop/renderer/timeline.js:1-60（V1/V2/A1-A3/字幕轨）",
-    "note": "以“时间线坞 + 完整编辑器页”实现，不是画布内常驻剪辑器"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/studio.html:2611（#cvCutDock 底部展开按钮）、2754-2761（#cvDockTimeline 常驻剪辑坞：播放/删除/导出/完整编辑器 + #cvTlList 横向片段条）；src/desktop/renderer/canvas.js:14397（CV_TL_PPS）、14421（cvTlEntries 按 tlSeq→画布位置排序视频/音频节点并探测时长）、14666（renderCvTimeline 片段块 + 总时长）、14520（cvTlDrag：拖块身改顺序、拖两端改入出点）、14579（cvTlDropIndex）、14478（cvTlPlayToggle 逐片段预览）、14592（cvTlDeletePick 二次确认）、14609（cvTlExportFilm 复用 api.exportCanvas）、14687（openCvTimeline）",
+    "note": "原「时间线坞」已改造成画布内常驻剪辑坞，不再有两套时间线：默认收起，点画布底部 ✂ 展开；横向片段条按节点顺序列出全部视频/音频节点，显示每个片段的入点/出点/时长与总时长，拖块身重排（写回节点 tlSeq）、拖左右两端改入出点（写回 tlIn/tlOut）、点选联动画布节点、双击进聚焦播放；坞内可播放/暂停（复用节点内联播放器逐片段跳转）、删除片段（cvConfirmPanel 二次确认）、导出成片（按坞内顺序与入出点调现有导出管线，画质/GIF 沿用导出面板设置）。改完自动落盘到 canvas.json。与完整编辑器页（timeline.js NLE）并存：坞内「完整编辑器」按钮仍跳到该页"
   },
   {
     "id": "shell-settings",
@@ -131,9 +131,9 @@
     "id": "shell-tutorial",
     "group": "画布外壳",
     "name": "教程",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/studio.html:3464-3470（设置 → 新手跟练 四步卡片）；src/desktop/renderer/studio.js:2637（data-guide 跳转）",
-    "note": "教程在设置中心里，画布外壳无教程/帮助入口"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/studio.html:2463（顶栏 #cvTutorial「教程」）、2528（#cvMoreMenu 教程项）；src/desktop/renderer/canvas.js:10746（openTutorial 复用 openSettings + switchSettingsPage('guide')）；canvas.js:11365/11466（按钮与菜单同一个入口）；内容页 src/desktop/renderer/studio.html:3896-3901（设置 → 新手跟练 四步卡片）；src/desktop/renderer/studio.js:2637（data-guide 跳转）",
+    "note": "画布外壳新增两个「教程」入口（顶栏按钮 + 更多菜单项），点击直接打开设置中心并切到「新手跟练」页，四步卡片仍复用原实现，没有另建教程内容"
   },
   {
     "id": "shell-move-tool",
@@ -147,9 +147,9 @@
     "id": "shell-switch-view",
     "group": "画布外壳",
     "name": "切换视图",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:8612（openStoryboard）、8512（storyboardSections：分镜组 + 未分组镜头）、8564（storyboardCard：序号/缩略图/文案/定位到节点）；src/desktop/renderer/studio.html:2490-2494（#cvViewBtn + #cvViewMenu 两项）、2544-2553（#cvStoryboardView）",
-    "note": "左下角「切换视图」菜单两项（节点画布 / 故事板）与参照一致，Esc 可退出、卡片可定位回节点。但故事板是本仓的卡片流（按分镜组渲染缩略图 + 文案 + 定位），不是参照的对话式分镜板：没有「新对话 / 本地 / 历史对话」与分镜对话输入框，也没有 AI 分镜对话；右上「画布 / 节点图」是另一套独立视图开关"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:8612（openStoryboard 先载入对话记录再渲染卡片）、8512（storyboardSections）、8564（storyboardCard）、新增 12654-12843（dlgLoad/dlgPersist/dlgNewConvo/renderDlg/dlgSplitLocal/dlgSplitModel/dlgSend/dlgFillStory）；src/desktop/renderer/studio.html:2490-2494（#cvViewBtn + #cvViewMenu）、2670-2696（#cvStoryboardView + 左侧 #cvSbDialog：新对话 / 本地·模型接入 / 历史对话 / #cvDlgText / #cvDlgSend）、1382-1394（对话栏样式）",
+    "note": "故事板已升级为对话式分镜板：左侧对话栏含「新对话」「本地 / 模型接入」模式切换、「历史对话」下拉（按项目存 localStorage，重开故事板回显，新对话保留历史）与分镜输入框；本地模式按换行/句号/分号拆镜并回复镜头清单，模型模式调设置 → 模型接入的语言模型返回 JSON 镜头，失败原文透传；回复带「填进分镜组批量生成」按钮，一键把镜头提示词填进分镜组面板出真实画面。实测：输入两句中文 → 本地拆成 2 个镜头 → 填入分镜组 2 行；记录落 localStorage 并在重开后回显 2 条消息；新对话开空会话且历史保留 3 条"
   },
   {
     "id": "shell-arrange",
@@ -236,16 +236,16 @@
     "group": "添加节点",
     "name": "原导演台(New)",
     "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:8933（cvAddDirector → addKind('director')）、334（directorCameraText）、8726（openDirector3D）",
-    "note": "是“导演台节点”= 在节点里存机位参数（机身/镜头/焦段/光圈），不是可编排多机位的导播台"
+    "evidence": "src/desktop/renderer/canvas.js:654（ensureDirectorCameras 建/校机位表）、682（directorCameraText 写当前机位）、13260（openDirector3D 打导播台面板）、13285（renderDirectorCamList 增删改+切到+主用）、13466（renderCameraShots 逐机位调 runCloudImageOp('angle') 出图）；src/desktop/renderer/studio.html:3208（#cvDirectorPanel）；scripts/verify-canvas-parity.mjs:1376-1401、1533（3 机位、切到 2 号后角标变化、cameras/activeCamera 落盘、重开画布角标恢复）",
+    "note": "已是可编排的多机位导播台：机位含名称/类型（全景·中景·特写·自定义）/焦段/光圈/仰俯角/主用，可增删改与一键切换，切换后画布节点显示机位角标与名称，机位写入节点 cameras + activeCamera 并随 canvas.json 持久化；「按机位出图」逐机位走图生图落成新节点。仍算部分：机位切换只改取景参数与角标，不驱动真实的 3D 场景多机位渲染，出图是图生图近似视角而非同场景多机位实拍"
   },
   {
     "id": "add-audio",
     "group": "添加节点",
     "name": "音频",
     "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:8959（cvAddAudio → addAudioNode）、6934-6942（只能 api.canvasImport 导入本地音频）",
-    "note": "只导入本地音频，画布内不能生成音频"
+    "evidence": "src/desktop/renderer/canvas.js:7309（addAudioNode 仍导入本地音频）、7417（openTtsPanel 本地语音生成面板）、7456（runTtsGenerate 走 api.ttsSpeak → 逐段落成音频节点）、7398（probeAudioSeconds 用后端 ffmpeg 波形接口读真实时长）；src/desktop/main.ts:2224（tts:speak 传 --volume）；src/desktop/renderer/studio.html:3227（#cvTtsPanel）、2586（左轨「配音」入口）；scripts/verify-canvas-parity.mjs:1516-1530（两句中文 → 2 个音频节点，ffprobe 3.34s/3.17s，落在项目 audio/）",
+    "note": "画布内已能生成音频，但只限语音：文本 + 音色（本机 309 个 Edge-TTS 音色）+ 语速 + 音量，结果落成音频节点并自动插入画布，逐句生成时按换行拆段并显示每段 ffprobe 时长；未装 edge-tts / 断网时显示后端错误原文并提示改用导入本地音频。音乐生成需云端音乐模型，本机不做，面板内已写明边界"
   },
   {
     "id": "v-edit-dub",
@@ -261,7 +261,7 @@
     "name": "抠图",
     "status": "部分",
     "evidence": "src/desktop/renderer/canvas.js:128（CV_CLOUD_OPS.cutout）、7653（runCloudImageOp 统一管线）、7573（openCloudImageOp 面板）、7636（cloudHasAlpha 透明校验）；src/desktop/renderer/canvas.js:8491/8576/8595（掩膜模式：annotMaskInit/saveAnnotMask/openAnnotate）；src/desktop/renderer/studio.html:2865（#cvCloudPanel）、3357（#cvAnnotMaskTools）；src/desktop/main.ts:2793（editImageFile → images/edits multipart，带 mask/size）、2762（guardEditImageFiles 路径校验）",
-    "note": "图片抠图已接「模型接入」的图片接口（images/edits + 可选掩膜），结果落成新节点；是否真的有透明通道取决于后端，返回不透明图时面板明确提示「当前图片接口不支持透明输出」。视频侧抠图仍为零（video:ops 无该动作）"
+    "note": "图片抠图已接「模型接入」的图片接口（images/edits + 可选掩膜），结果落成新节点；是否真的有透明通道取决于后端，返回不透明图时面板明确提示「当前图片接口不支持透明输出」。视频侧新增本地色键抠像（视频工具 → 视频抠像：CHROMAKEY，键色 / 相似度 / 混合度，优先 ProRes 4444、回退 VP9 WebM，状态区回报容器与像素格式并注明是否含 Alpha），实测输出 ProRes 4444 / yuva444p12le / 含 Alpha；边界：纯色背景可用，非纯色背景的主体分割仍需云端"
   },
   {
     "id": "v-edit-edit",
@@ -275,9 +275,9 @@
     "id": "v-edit-hd",
     "group": "全部功能·视频编辑",
     "name": "高清",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:128（CV_CLOUD_OPS.hd，2×/4× 下拉）、7653（runCloudImageOp 按原图尺寸 × 倍数算 size 并校验返回尺寸）；src/desktop/main.ts:2793（editImageFile 传 size 到 images/edits）；本地超分 canvas.js:7431（runUpscale）",
-    "note": "图片侧有本地超分（ffmpeg lanczos）与云端按 size 请求放大；云端是否真放大取决于后端，返回尺寸不足时明确提示「当前图片接口不支持 N× 放大（请求 WxH，返回 WxH）」。视频超分仍为零"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:128（CV_CLOUD_OPS.hd，2×/4× 下拉）、7653（runCloudImageOp 按原图尺寸 × 倍数算 size 并校验返回尺寸）；src/desktop/main.ts:2793（editImageFile 传 size 到 images/edits）；本地超分 canvas.js:7431（runUpscale）；视频超分 canvas.js:9097（runVideoUpscale）、studio.html:3574（#vdUpFactor / #vdUpSharpen / #vdRunUpscale）、main.ts:3566（CH_MEDIA.upscale：scale=iw*N:ih*N:flags=lanczos + unsharp，CRF18，音频直通）",
+    "note": "两侧都可用：图片侧有本地超分（ffmpeg lanczos）与云端按 size 请求放大；视频侧新增本地超分 2×/4×（lanczos 重采样 + unsharp 锐化，上限 7680×4320），实测 160×90 测试片经 2× 输出 320×180 并回落成新视频节点，状态区回报「160x90 → 320x180」。边界：本地超分是重采样与锐化，不凭空生成细节；云端是否真放大取决于后端，返回尺寸不足时明确提示"
   },
   {
     "id": "v-edit-desub",
@@ -307,9 +307,9 @@
     "id": "v-edit-framestep",
     "group": "全部功能·视频编辑",
     "name": "逐帧拉片",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:3223（自定义播放器注释：播放/进度/时间码/逐帧/音量/循环/倍速/全屏/另存为）、3224（buildVideoPlayer）",
-    "note": "只有手动逐帧步进查看；没有拉片拆解、镜头切分或结构化输出"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:8765（openShots 打开拉片面板并回显节点 shots）、8838（runShotsDetect → api.mediaShots → 写回 node.shots 后 scheduleSave）、8783（renderShots 镜头表：序号/起止/时长 + 跳转/截首帧）、8871（captureShotFrame → api.mediaFrame 落新图片节点）、8421（seekNodeMedia 让内联播放器跳到镜头起点）；src/desktop/main.ts:3502（CH_MEDIA.shots：select=gt(scene,阈值),showinfo 取 pts_time → 镜头表）；src/desktop/renderer/studio.html:3231（#cvShotsPanel + #shList 镜头表）",
+    "note": "对选中视频节点跑真镜头切分：主进程用 select=gt(scene,阈值),showinfo 解析镜头边界并返回 [{index,start,end,duration}]，面板列镜头表（序号/起止/时长），每条可「跳转」到画布内联播放器对应时间（实测 2.00s、暂停态）与「截首帧」落新图片节点；结果写入节点 shots 字段（threshold/duration/updatedAt/list）并随 canvas.json 持久化，重开画布直接回显；无切换时提示「未检测到镜头切换，整段视为 1 个镜头」。检测依赖亮度跳变（纯色红→绿亮度接近时会漏检），阈值 0.1–0.9 可调"
   },
   {
     "id": "v-edit-frameshot",
@@ -339,9 +339,9 @@
     "id": "v-edit-intro",
     "group": "全部功能·视频编辑",
     "name": "创意片头",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:196（CV_CLOUD_VIDEO_OPS.intro：主题提示词 + 3/5/8/10 秒 + 9:16 / 1:1 / 16:9）、7979（cloudVideoIntro 复用 api.videoGenerate 通道，按模型能力收敛时长）、8003（结果落成新视频节点）；src/desktop/renderer/studio.html:2893（#cvCloudVideoPanel）；src/desktop/main.ts:3396（video:generate 既有通道，未新增请求实现）",
-    "note": "主题/风格提示词 + 时长 + 比例 → 走设置 → 模型接入的视频接口生成片头视频，结果落成新视频节点（原素材不动）。未配置视频接口时面板提示「请先在设置 → 模型接入配置视频接口」，接口报错原文透传；时长按各模型能力收敛并在状态区注明。缺口：没有片头模板库、标题文字动画编辑器与音乐卡点，只有提示词驱动"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:196（CV_CLOUD_VIDEO_OPS.intro：主题提示词 + 3/5/8/10 秒 + 9:16 / 1:1 / 16:9）、7979（cloudVideoIntro 复用 api.videoGenerate 通道，按模型能力收敛时长）、8003（结果落成新视频节点）；本地标题卡 canvas.js:9124（renderCardPng）、9180（runVideoCard）、studio.html:3613（#vdCardTheme / #vdCardRatio / #vdCardDuration / #vdCardTitle / #vdRunCard）、main.ts:3655（CH_MEDIA.card：PNG 定格 + fade in/out 出 mp4）；src/desktop/renderer/studio.html:2893（#cvCloudVideoPanel）",
+    "note": "两条路径都可用：① 云端提示词驱动——主题/风格 + 时长 + 比例走设置 → 模型接入的视频接口生成片头，结果落成新视频节点，未配置时提示「请先在设置 → 模型接入配置视频接口」、接口报错原文透传；② 本地标题卡——视频工具面板内「创意片头（本地标题卡）」用 Canvas 画渐变背景（深色/霓虹/米白纸感）＋片名（按宽度自动缩字号）＋副标题＋装饰线，转 PNG 后由 ffmpeg 定格 3/5/8 秒并加淡入淡出成 mp4，实测片名「夜雨街头」生成 3.00s 的 16:9 mp4 并落成新视频节点。边界：本地模式只做标题卡，不做素材混剪、逐字动画与音乐卡点"
   },
   {
     "id": "v-edit-crop",
@@ -381,7 +381,7 @@
     "name": "智能抠像",
     "status": "部分",
     "evidence": "src/desktop/renderer/canvas.js:128（CV_CLOUD_OPS.matting）、7653（runCloudImageOp）、7636（cloudHasAlpha）、8491/8576/8595（掩膜模式）；src/desktop/renderer/studio.html:3357（涂抹/橡皮/反选）；src/desktop/main.ts:2793（images/edits + mask/size）",
-    "note": "图片侧接「模型接入」图片接口做主体/发丝分离，输出是否透明由后端决定，不透明时面板明确提示；视频抠像（绿幕/chroma）仍为零"
+    "note": "图片侧接「模型接入」图片接口做主体/发丝分离，输出是否透明由后端决定，不透明时面板明确提示；视频侧已补本地色键抠像（CHROMAKEY → ProRes 4444 / VP9 WebM，含 Alpha 校验），但只对纯色背景有效，人物发丝级视频抠像仍需云端分割模型"
   },
   {
     "id": "v-edit-vprompt",
@@ -395,17 +395,17 @@
     "id": "i-edit-element",
     "group": "全部功能·图片编辑",
     "name": "元素编辑",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:7288（runEdit 局部重绘）、9326（imgMaskPick 选蒙版）；src/desktop/renderer/studio.html:2723-2730；src/desktop/main.ts:2784（image:edit）",
-    "note": "靠“提示词 + 蒙版”改画面元素，没有点选元素的对象级编辑"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:11015（openElementEditor）、11062（fillRegionFromSurround：四周像素平均色渐变填充）、10911（drawElementStage 框选舞台）、11097（runElementOp：extract / move / copy / delete 四种对象级操作，按原图像素计算后 canvasSaveDataUrl 落盘成新节点）；src/desktop/renderer/studio.html:3028-3061（#cvElementPanel：舞台 #elCanvas + 框选坐标 #elX/#elY/#elW/#elH + 偏移 #elDx/#elDy + 四个操作按钮）；canvas.js:12707（全部功能 act=element 路由）",
+    "note": "对象级元素编辑：选中图片后打开面板，在图上拖动框选对象（框内拖动整体挪选框，也可直接输入原图像素坐标），四种操作都以原图分辨率为准：提取为独立节点（带透明背景的新图片节点）、移动并应用（原位置用四周像素填充，内容贴到偏移位置）、复制并应用、删除并填充（四周像素平均色做纵向渐变填充）。实测 180×120 测试图框选 54,36,72,48 → 提取后节点数 19→20 且 assets 生成 element-*.png。边界：本地填充是周围像素近似，不做 AI 内容补全；元素分割需用户手动框选"
   },
   {
     "id": "i-edit-multiangle",
     "group": "全部功能·图片编辑",
     "name": "多角度",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:128（CV_CLOUD_OPS.angle：7 个视角下拉，走图生图）、7653（runCloudImageOp）；src/desktop/renderer/studio.html:2865（#cvCloudPanel 内联视角下拉）；src/desktop/main.ts:2793（editImageFile → images/edits）",
-    "note": "用视角提示词（左前 45°/俯视 30°/背面 180° 等）驱动同一主体换机位，一次生成一个新节点；没有多视角批量或机位一致性约束"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:8092（renderAnglePicks：7 个视角复选框、默认全选）、8348（runAngleBatch：未配图片接口直接提示不发请求、按勾选顺序逐个 runCloudImageOp、进度「第 n/m 个视角」、失败不中断并汇总、成功节点排到源节点右侧、angles 写回源节点）、108（CV_CLOUD_ANGLES 7 视角）；src/desktop/renderer/studio.html:3015（#cvCloudBatch 批量生成按钮）",
+    "note": "面板保留单视角下拉（现有「执行」按钮仍逐次出图），新增「批量视角」多选区：7 个视角默认全选，「批量生成」按勾选顺序逐个走 runCloudImageOp，每成功一个落一个图片节点并标注 angle，进度显示「第 n/m 个视角：xxx」，失败项汇总到状态栏不中断；全部结束后把本次成功视角写回源节点 angles 字段并落盘。前置校验：未配置图片接口直接提示、不发请求。实测 mock 图片接口下 3 个视角 → 3 个新节点，angles=[左前 45°,正侧 90°,背面 180°]，失败清单为空"
   },
   {
     "id": "i-edit-gridsplit",
@@ -419,25 +419,25 @@
     "id": "i-edit-layersplit",
     "group": "全部功能·图片编辑",
     "name": "图层分离",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:128（CV_CLOUD_OPS.layers：主体层 / 背景层两条提示词）、7653（runCloudImageOp 顺序发两次请求）；src/desktop/main.ts:2793（editImageFile → images/edits）",
-    "note": "按后端能力用两次图生图请求拆出主体层与背景层，各落成一个新节点；不是真正的 alpha 分层/PSD 导出，主体层透明同样取决于后端"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:8412（rememberLayerPair：记录主体层/背景层节点）、8423（canvasRgbaBase64）、8444（exportLayerFiles：合成 W×H 两张 PNG + 合并图后调 api.exportLayers）；src/desktop/renderer/studio.html:3014（#cvCloudLayers「导出分层文件」）；src/desktop/bridge/channels.ts:181（canvas:exportLayers）；src/desktop/preload.ts:126（exportLayers）；src/desktop/main.ts:1233（buildPsd：8BPS/RGB 8bit 图层记录 + 通道数据，自写不引依赖）、1316（canvasExportLayers：落 exports/layers-<时间戳>/foreground.png、background.png、layers.json、layers.psd）",
+    "note": "云端两次图生图仍是拆分来源（主体层 + 背景层，透明取决于后端，返回不透明时会明确提示）；新增本地分层导出：把两层按统一尺寸重绘后写 exports/layers-<时间戳>/，产出 foreground.png（含 alpha）、background.png、layers.json（尺寸/图层顺序/可见性/文件清单）与 layers.psd。PSD 自己按规范写二进制：26 字节头（8BPS/v1/RGB/8bit）、图层记录（矩形=整幅尺寸、4 通道 R/G/B/A、'8BIM'+'norm'、不透明度 255）、raw 通道数据（压缩标记 0）、全局蒙版 0、合并图 3 平面。实测 512×512 两层 PSD 2,883,812B，头部 8BPS/1/512×512/depth8/mode3，Pillow 打开为 512×512 RGB、2 帧（图层），层通道数据校验：主体层 alpha 0 像素 160,391 个、背景层 alpha 全 255。未分离时点按钮只提示、不造假产物"
   },
   {
     "id": "i-edit-pano720",
     "group": "全部功能·图片编辑",
     "name": "720度全景图",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:7713（openPano）、7722（applyPano）；src/desktop/main.ts:2793（panorama: stitch/concat）",
-    "note": "是多图拼接全景（智能拼接/顺序横拼），不是 720° 球面生成与浏览"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:10744（equirectFromImage：横向铺满 360°、纵向按 y=sin(lat) 重采样出 2048×1024）、10773（tinyPlanetFromEquirect：立体投影 lat=π/2-2·atan(r)，球外透明，1536×1536）、10803（runPanoGenerate）、canvas.js:10012（openPanoView 全景浏览）；src/desktop/renderer/studio.html:3490-3503（#panoProject 投影方式 + #panoGenerate）",
+    "note": "本地可生成 720° 全景：等距圆柱模式把选中图片按球面纬度重采样成 2:1 球面贴图（实测输出 pano-equirect-*.png，IHDR 校验 2048×1024），可直接用「全景浏览」环绕查看；小行星模式在等距圆柱基础上做立体投影（实测 pano-tiny-*.png，1536×1536，球外透明）。两种结果都落成新图片节点，原图不动。边界：纯重采样，不生成画面外的新内容；已有全景拼接（多图）与 WebGL 环绕浏览"
   },
   {
     "id": "i-edit-portrait",
     "group": "全部功能·图片编辑",
     "name": "人像质感调节",
-    "status": "部分",
-    "evidence": "src/desktop/presets/promptTemplates.ts:118-122（人像质感调整 提示词模板）；src/desktop/renderer/canvas.js:2535（renderPromptTemplateMenu 可插入提示词）",
-    "note": "只有提示词模板，没有磨皮/肤色/光影等参数化面板"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:10204（openRetouch）、10027（retouchPortrait：边缘保护磨皮+肤色冷暖+亮度+对比度+高光柔化）、10272（applyRetouch，长边>4096 走 main.ts:2896 image:retouch 的 ffmpeg 链 gblur+blend+eq+colorbalance+unsharp）；预览长边 720；src/desktop/main.ts:2866（image:dataUrl，源图转 dataURL 供像素读取）",
+    "note": "5 项参数滑块 + 实时预览 + 应用为新节点（原图不动）已落本地实现；像素处理在渲染层 canvas，超 4096 自动改走 ffmpeg 同语义滤镜链"
   },
   {
     "id": "i-edit-rotate",
@@ -459,9 +459,9 @@
     "id": "i-edit-outpaint",
     "group": "全部功能·图片编辑",
     "name": "扩图",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:7343（runOutpaint）、7303（runImageOp）；src/desktop/main.ts:2820-2823（image:ops outpaint replicate/reflect，本地 OpenCV 像素延展）",
-    "note": "本地像素延展/镜像，无 AI 内容补全；界面自述“AI 内容扩图可在 ComfyUI 面板用重绘工作流完成”（studio.html:2721）"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:195（CV_CLOUD_OPS.outpaintAI）、7573（setOutpaintMode 分段）、7588（runAiOutpaint 走 runCloudImageOp → image:edit）；本地延展仍是 main.ts image:ops outpaint；面板 src/desktop/renderer/studio.html:2920",
+    "note": "同一面板分段：本地延展（像素）与 AI 扩图（先本地延展到目标尺寸再由图片接口补边）互不覆盖；接口未配置时明确提示、不伪造"
   },
   {
     "id": "i-edit-ninegrid",
@@ -475,9 +475,9 @@
     "id": "i-edit-light",
     "group": "全部功能·图片编辑",
     "name": "打光",
-    "status": "部分",
-    "evidence": "src/desktop/presets/promptTemplates.ts:99-109（风格与打光分组模板）；src/desktop/main.ts:2856（GRADE_PRESETS 调色预设仅视频）",
-    "note": "只有提示词模板与视频调色预设，没有重打光工具"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:10099（relightCanvas：径向渐变 screen/overlay + 对侧 multiply + 边缘光）、10204（openRetouch 打光分段）、10272（applyRetouch 落新节点）",
+    "note": "8 向光源 / 强度 / 色温（冷·中性·暖）/ 边缘光齐备，纯 canvas 合成；预览 720 缩略图、应用按原图尺寸，原节点不动"
   },
   {
     "id": "i-edit-erase",
@@ -491,9 +491,9 @@
     "id": "i-edit-redraw",
     "group": "全部功能·图片编辑",
     "name": "重绘",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:128（CV_CLOUD_OPS.inpaint：掩膜 + 提示词）、7653（runCloudImageOp）、8491/8576/8595（掩膜模式：涂抹 / 橡皮 / 反选）；src/desktop/renderer/studio.html:2865（#cvCloudPanel 掩膜行）、3357（#cvAnnotMaskTools）；src/desktop/main.ts:2793（images/edits 带 mask）",
-    "note": "掩膜 + 提示词走 inpaint，未涂抹区域保持原样，结果落成新节点；接口未配置时面板提示「请先在设置 → 模型接入配置图片接口」"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:282（CV_CLOUD_OPS.inpaint：涂抹掩膜 + 提示词走图片接口）、7906（runEdit 云端重绘）、11097（fillRegionFromSurround）、11172（runLocalRedraw 本地兜底，按 #imgX/#imgY/#imgW/#imgH 区域填充后落成新节点）；src/desktop/renderer/studio.html:3008-3024（#imgEdit 重绘 + #imgLocalRedraw 本地兜底 + 说明文案）",
+    "note": "两条路径：① 云端重绘——涂抹区域 + 提示词走设置 → 模型接入的图片接口按 inpaint 生成，未配置时面板提示配置，接口报错原文透传；② 本地兜底——按图片面板 x/y/w/h 区域用四周像素平均色渐变填充，不调用模型、不按提示词生成内容，状态区明确写「本地像素填充，未按提示词生成内容」。实测本地兜底生成 redraw-local-*.png 并落成新节点。边界：本地兜底只做周围像素近似填充，结果受选区与周围颜色影响"
   },
   {
     "id": "i-edit-crop",
@@ -515,9 +515,9 @@
     "id": "a-edit-trim",
     "group": "全部功能·音频编辑",
     "name": "截取",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/timeline.js:252-262（片段拖拽右边缘改 duration、拖本体改 start）、6-8（A1 对白/A2 音乐/A3 环境轨）",
-    "note": "只能在时间线上拖拽改片段时长/位置，没有独立音频截取面板，也没有波形选区"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:8625（loadWaveform → api.audioWaveform）、8658（drawWaveform 画峰值/选区/切点）、8721（bindWaveform 拖拽选区）、8752（previewWaveSelection 试听选区）、8394（runAudioTrim 复用 audio-trim 落新节点）；src/desktop/main.ts:3444（decodePcmMono：ffmpeg 解码 s16le 8kHz 单声道）、3632（CH_MEDIA.waveform：按请求宽度抽峰值并归一化）；src/desktop/renderer/studio.html:3372-3378（#vdWave + #vdWaveRange + 截取按钮）",
+    "note": "音频节点在本地处理面板展示真实波形（主进程解码 PCM 后按请求宽度抽峰值，20s 音频返回 512 点、10 分钟也只需约 9.6MB），可在波形上拖拽选区、读到起止秒与时长，可「试听选区」（内联播放器从起点播到终点自动停），「按选区截取为新节点」复用既有 audio-trim 落新 mp3（实测选区 4.98–11.98s 产出 7.00s 音频）；波形与切点标记同屏，长音频按宽度抽峰值不卡 UI"
   },
   {
     "id": "a-edit-customsplit",
@@ -531,9 +531,9 @@
     "id": "a-edit-smartsplit",
     "group": "全部功能·音频编辑",
     "name": "智能切分",
-    "status": "部分",
-    "evidence": "src/desktop/main.ts:3169（mcodex:media:audio-split：silencedetect 探静音 → 静音中点切段，最多 10 段）",
-    "note": "只按静音切，不能识别语义/台词边界；切点不可预览微调"
+    "status": "一致",
+    "evidence": "src/desktop/main.ts:3532（CH_MEDIA.audioDetect：silencedetect 探静音 → 中点切点 + 前后 0.2s 窗 RMS 能量，不落盘）、3587（CH_MEDIA.audioSplitAt：按回传切点切分，不再重新检测）、新增 3686-3748（parseSrtSegments + CH_MEDIA.speechCuts：抽音轨 → 本地 faster-whisper → SRT 句界 → 句首切点）、3351（sliceAudioRanges 与既有智能切分共用落盘逻辑）；src/desktop/renderer/canvas.js:8561（runAudioSmart 检测切点）、8467（renderAudioCuts 切点表：时间输入/±0.1s/试听/删除/台词文本）、8595（applyAudioCuts 按最终切点切分）、8552（restoreAudioCuts 恢复默认切点）、9433（runAudioSpeech）；src/desktop/renderer/studio.html:3398-3406（检测切点 / 按台词切分 / 恢复 / 按切点切分）+ #vdCutList",
+    "note": "两种切点来源共用同一份预览与确认：① 静音检测（silencedetect，给出中点与前后能量）；② 按台词切分（本地 faster-whisper 识别每句起止，句首即切点，列表直接显示台词）。切点可 ±0.1s、直接输入秒数、删除、跳转试听、一键恢复默认，确认后原样回传主进程按点切分。实测离线语音（两句中文，Windows Huihui 合成）识别出 2 句、给出第 2 句句首 2.80s 切点且带回台词「第二句,法醫辦公室」；另一条用例中把 2.75 改成 2.60 后切出 2.60/3.65/2.75 共 9.00s。边界：语义切点依赖本地 ASR 的断句，无交叉淡化"
   },
   {
     "id": "a-edit-speed",
@@ -547,32 +547,32 @@
     "id": "util-charroom",
     "group": "全部功能·小工具",
     "name": "角色造型室",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/studio.html:2065-2075（角色与场景页，libAddChar/Scene/Prop）；src/desktop/renderer/canvas.js:533（主体节点）、3949-3963（视频编辑器角色库勾选主体锚点）",
-    "note": "有角色卡与主体锚点做一致性，没有造型台（换装/多视图/三视图）"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:124（CV_CHAR_VIEWS：正面 / 3/4 侧 / 侧面 / 背面 四视角与固定视角提示词、CV_CHAR_TRIVIEW 三视图取前三个视角）；canvas.js:11095（openCharPanel，选中角色节点后可用）；canvas.js:11202（saveCharOutfit 增改服饰）、11237（setCharOutfitCurrent 设为当前造型）、11248（deleteCharOutfit 走 openConfirm 二次确认）、11080（characterOutfitPrompt：当前造型提示词，角色库拼提示词时带上）；canvas.js:11279（runCharViews 四视角逐个走 runCloudImageOp('charview') 图生图管线）、11352（composeTriView 本地 canvas 拼接三视图并带视角标签落新图片节点）；canvas.js:260（CV_CLOUD_OPS.charview）；canvas.js:7831（runCloudImageOp 的 allowSubject 开关，默认仍只接受图片节点）；canvas.js:4281（角色库把「造型：…」写进生成提示词）；节点入口 canvas.js:900（主体节点「造型台」按钮）；src/desktop/renderer/studio.html:3106（#cvCharPanel 面板）、1333-1342（.cv-panel .cv-row / .cv-outfit-row / .cv-view-grid / .cv-view-cell 样式）",
+    "note": "选中主体节点（或角色卡图片节点）后可开造型台：① 换装——服饰条目含名称 + 提示词 + 可选参考图，可增/改/删（删除走二次确认），可「设为当前造型」，当前造型会拼进角色库写入生成提示词的那一行（角色：名称/锚点/造型：…）；② 多视图——一键按 正面/3-4 侧/侧面/背面 四个视角各生成一张，走既有 runCloudImageOp 图生图管线（op=charview，提示词带视角），结果横向排开落成 4 个图片节点，未配置图片接口时面板明确提示「请先在 设置 → 模型接入 配置图片接口，四视角不会生成假图」且不新增节点；③ 三视图——取 正面/侧面/背面（缺失时按生成顺序补足前三张）用本地 canvas 拼成一张对比图，带视角标签与角色名，经 canvasSaveDataUrl 落成新图片节点（实测 1324×348）。全部数据落在角色节点的 outfits / views 字段并随 canvas.json 持久化，重开画布回看。缺口：视角数量与角度固定为四视角，不能自定义机位；三视图版式固定（横排三格）"
   },
   {
     "id": "util-3dbox",
     "group": "全部功能·小工具",
     "name": "3D-Box",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/canvas.js:8737（open3D）、8683-8718（paint3D CSS 透视预览）、8747（setCameraPreset 四个机位）、8761（applyCamera）",
-    "note": "与外壳“3D-BOX”同一实现：2D 节点机位预览，非 3D 盒"
+    "status": "一致",
+    "evidence": "与外壳「3D-BOX」同一实现：src/desktop/renderer/canvas.js:14662（open3D）、14336（视频贴帧）、14426（按图层深度）、14728（视口截图 → savePngAsset 落盘/落节点）",
+    "note": "同一份 WebGL 三维空间盒：卡片按图层 z 分深度、视频节点贴帧、图片节点贴实图，并支持把视口截图落成图片节点或存进项目素材。边界：无 3D 模型导入 / 材质光照 / 三维视频渲染"
   },
   {
     "id": "util-scriptset",
     "group": "全部功能·小工具",
     "name": "剧本设定器",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/studio.html:1634（剧本页）；src/desktop/renderer/canvas.js:6858（文本/脚本节点）、5278（脚本拆分镜）；src/desktop/renderer/studio.js:562-563（立项提案/三集剧本任务卡）",
-    "note": "有脚本节点 + 剧本页 + Agent 剧本任务卡，没有结构化的“设定器”配置面板"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:11511（openScriptSet：单个选中的脚本节点可用）；canvas.js:11555（saveScriptSetting 写回 node.setting + settingAt）、11567（applyScriptSetting 写入 node.prompt）、11466（scriptSettingPrompt 固定拼装规则）、11458（scriptSettingIssue 目标时长校验）、11423（parseScriptCast 解析「名称|定位|动机」）、11493（fillScriptSetForm 回填）、11505（renderScriptSetPrompt 实时预览）、11580（clearScriptSetting 走二次确认）；canvas.js:13439（ssDuration 输入即校验，其余字段输入即刷新预览）；节点入口 canvas.js:768（脚本节点「设定器」按钮）；src/desktop/renderer/studio.html:3142（#cvScriptSetPanel：题材/基调/目标时长/受众/主要角色/世界观/禁忌清单/参考风格 + 拼接预览）；样式 studio.html:1343（.cv-ss-err）、1344（.cv-ss-prompt）",
+    "note": "选中脚本节点后可开设定器：8 个字段（题材、基调、目标时长（秒）、受众、主要角色（每行 名称|定位|动机）、世界观一句话、禁忌清单（每行一条）、参考风格）结构化落盘到节点 setting 字段并随 canvas.json 持久化，重开画布回填。「套用到提示词」按固定规则拼装：字段顺序固定为 题材→基调→目标时长→受众→主要角色→世界观→禁忌清单→参考风格，每段用「【标签】」起头，角色与禁忌按行加「- 」，空字段跳过，时长用「N 秒」，拼出的文本整体写入节点提示词（同时把 setting 再落一次盘）。校验：目标时长必须是正整数秒，输入非正整数立刻在字段旁红字提示、点「保存设定 / 套用到提示词」被拦下且不写盘（实测输入 0 时提示「目标时长必须是正整数秒，当前是「0」」，节点提示词保持为空）。破坏性操作「清空设定」走 cvConfirmPanel 二次确认。缺口：设定器只服务脚本节点，不联动角色造型室（角色名单要手填，不从主体节点导入）"
   },
   {
     "id": "util-toolbox",
     "group": "全部功能·小工具",
     "name": "工具箱",
-    "status": "部分",
-    "evidence": "src/desktop/renderer/studio.js:561-568（TOOLS 六张卡：立项提案/三集剧本/资产板/分镜表/提示词/质检报告）；src/desktop/renderer/studio.html:2095-2101（工具面板页）",
-    "note": "是“把任务交给 Agent”的提示词卡，不是媒体处理工具集"
+    "status": "一致",
+    "evidence": "src/desktop/renderer/canvas.js:134（CV_TOOLBOX：视频 4 / 音频 4 / 图片 6 共 14 个入口，need 声明所需节点类型，anchor 指向既有面板控件）；canvas.js:11603（openToolbox）、11609（renderToolbox 渲染分组）、11636（toolboxRun：类型不匹配给「先选中 X 类型的节点」提示，匹配则直接打开对应面板，视频/音频入口滚到对应分区）；canvas.js:8345（openVideoTools 增加 anchor 参数，仅在传入字符串时定位）；canvas.js:13447（交给 Agent 收尾项 → go('tools')）；src/desktop/renderer/studio.html:3187（#cvToolboxPanel：分组网格 + 底部 Agent 项）、1345（.cv-tb-group）、1346（.cv-tb-agent）",
+    "note": "重做为媒体处理工具集：面板按 视频（画面裁切/片段截图/逐帧拉片/抽音轨）、音频（变速/自定义切分/智能切分/波形截取）、图片（宫格切分/标注/人像质感/打光/扩图/全景浏览）三组共 14 个入口聚合，每个入口直接调用既有实现——视频/音频进 cvVideoPanel 并滚动到对应分区（画面裁切→vdRunCrop、抽音轨→vdRunAudio、波形截取→vdWave 等），逐帧拉片进 cvShotsPanel，宫格切分进 cvGridPanel，标注进标注编辑器，人像质感/打光进 cvRetouchPanel，扩图进 cvImagePanel 的 AI 扩图分段，全景浏览进 WebGL 全景浮层；未选中或类型不匹配时给「先选中一个视频/音频/图片节点，再打开 X」提示且不打开任何面板（实测 8 个入口逐个验证）。「交给 Agent」保留为面板底部收尾项（不在分组网格内），只负责跳到 Studios 工具页，不是主内容"
   }
 ]

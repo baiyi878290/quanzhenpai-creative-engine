@@ -1584,7 +1584,11 @@ async function main() {
     fs.existsSync(path.join(produceDir, 'quality.json')) && fs.existsSync(qualityMd) && fs.readFileSync(qualityMd, 'utf8').includes('镜 2'),
   );
 
-  /* 全流程：换成 3 个合格镜头；LLM 指向不可达地址，角色阶段应降级 fallback */
+  /* 全流程：换成 3 个合格镜头；LLM 临时指向不可达地址，角色阶段应降级 fallback */
+  // 语言模型配置先备份再改：不能用「用户本机恰好没配 LLM」来制造降级，
+  // 否则用户一配好真实模型（如 DeepSeek），这条断言就会因为真连上而误报
+  const llmBackup = await cdp.evaluate(`api.apiConfigList().then((res) => (res && res.configs && res.configs.llm) || null)`).catch(() => null);
+  await cdp.evaluate(`api.apiConfigSave('llm', { enabled: true, baseUrl: 'http://127.0.0.1:9/v1', apiKey: 'none', model: 'none' })`).catch(() => null);
   fs.writeFileSync(
     path.join(produceDir, 'board.json'),
     JSON.stringify([mkShot(1, goodImg), mkShot(2, goodImg), mkShot(3, goodImg)], null, 2),
@@ -1795,8 +1799,11 @@ async function main() {
   const comfyPick = await cdp.evaluate(`!!document.getElementById('sComfyDirPick')`);
   check('P10 ComfyUI 目录选择按钮已接入', comfyPick);
 
-  /* 清理：恢复聊天配置、经验库、测试项目 */
+  /* 清理：恢复聊天配置、语言模型配置、经验库、测试项目 */
   await cdp.evaluate(`api.saveSettings({ chatProvider: ${JSON.stringify(settingsBackup.chatProvider)}, ollamaUrl: ${JSON.stringify(settingsBackup.ollamaUrl)} })`);
+  if (llmBackup) {
+    await cdp.evaluate(`api.apiConfigSave('llm', ${JSON.stringify(llmBackup)})`).catch(() => null);
+  }
   if (runsBackup === null) {
     try { fs.rmSync(path.join(dataRootNow, 'experience'), { recursive: true, force: true }); } catch { /* 忽略 */ }
   } else {

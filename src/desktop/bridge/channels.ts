@@ -113,13 +113,21 @@ export const CH_LOCAL = {
   cacheClear: 'mcodex:local:cache-clear',
 } as const;
 
-/** 本地媒体处理（FFmpeg）：画面裁切 / 片段截图 / 音频变速 / 音频切分 / 智能切分 */
+/** 本地媒体处理（FFmpeg）：画面裁切 / 片段截图 / 音频变速 / 音频切分 / 智能切分 / 镜头切分 / 波形 */
 export const CH_MEDIA = {
   crop: 'mcodex:media:crop',
   frame: 'mcodex:media:frame',
   audioSpeed: 'mcodex:media:audio-speed',
   audioTrim: 'mcodex:media:audio-trim',
   audioSplit: 'mcodex:media:audio-split',
+  shots: 'mcodex:media:shots',
+  audioDetect: 'mcodex:media:audio-detect',
+  audioSplitAt: 'mcodex:media:audio-split-at',
+  waveform: 'mcodex:media:waveform',
+  upscale: 'mcodex:media:upscale',
+  chroma: 'mcodex:media:chroma',
+  card: 'mcodex:media:card',
+  speechCuts: 'mcodex:media:speech-cuts',
 } as const;
 
 /** 常驻 MCP 会话 */
@@ -174,6 +182,7 @@ export const CH_IPC = {
   audioLog: 'audio:log',
   canvasAddPaths: 'canvas:addPaths',
   canvasExport: 'canvas:export',
+  canvasExportLayers: 'canvas:exportLayers',
   canvasGenerate: 'canvas:generate',
   canvasImport: 'canvas:import',
   canvasLoad: 'canvas:load',
@@ -196,8 +205,10 @@ export const CH_IPC = {
   hermesDispatch: 'hermes:dispatch',
   hermesIntents: 'hermes:intents',
   hermesLog: 'hermes:log',
+  imageDataUrl: 'image:dataUrl',
   imageDescribe: 'image:describe',
   imageEdit: 'image:edit',
+  imageRetouch: 'image:retouch',
   imageOps: 'image:ops',
   imageProcess: 'image:process',
   integrationLog: 'integration:log',
@@ -312,6 +323,7 @@ export const CH_IPC = {
   studioProjectCreate: 'studio:project:create',
   studioProjectDelete: 'studio:project:delete',
   studioProjectDuplicate: 'studio:project:duplicate',
+  studioProjectExport: 'studio:project:export',
   studioProjectGet: 'studio:project:get',
   studioProjectImport: 'studio:project:import',
   studioProjectUpdate: 'studio:project:update',

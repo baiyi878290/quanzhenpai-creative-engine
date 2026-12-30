@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import zlib from 'node:zlib';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { loadConfig } from '../config.js';
 import { runAgent } from '../agent/agent.js';
@@ -886,6 +887,122 @@ ipcMain.handle(CH_IPC.studioProjectDuplicate, (_event, payload: { id: string }) 
   return store().duplicate(payload.id);
 });
 
+/* 项目导出：用 Node 内置 zlib 把项目目录打成 zip（不引第三方依赖） */
+const ZIP_CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    let value = i;
+    for (let bit = 0; bit < 8; bit += 1) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+    table[i] = value >>> 0;
+  }
+  return table;
+})();
+
+function zipCrc32(buf: Buffer): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i += 1) crc = ZIP_CRC_TABLE[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function zipDosStamp(date: Date): { time: number; date: number } {
+  return {
+    time: (date.getHours() << 11) | (date.getMinutes() << 5) | Math.floor(date.getSeconds() / 2),
+    date: ((date.getFullYear() - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate(),
+  };
+}
+
+/** 递归收集项目目录下的文件，相对路径统一用正斜杠 */
+function collectZipFiles(root: string, sub = '', out: Array<{ name: string; file: string }> = []) {
+  let entries: fs.Dirent[] = [];
+  try {
+    entries = fs.readdirSync(sub ? path.join(root, sub) : root, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    const rel = sub ? `${sub}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) collectZipFiles(root, rel, out);
+    else if (entry.isFile()) out.push({ name: rel, file: path.join(root, rel) });
+  }
+  return out;
+}
+
+/** 最小 zip 写入：deflate + 中央目录，足够资源管理器/解压工具直接打开 */
+function buildZip(files: Array<{ name: string; file: string }>): Buffer {
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const item of files) {
+    const raw = fs.readFileSync(item.file);
+    const data = zlib.deflateRawSync(raw);
+    const name = Buffer.from(item.name, 'utf8');
+    const stamp = zipDosStamp(fs.statSync(item.file).mtime);
+    const crc = zipCrc32(raw);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt16LE(stamp.time, 10);
+    local.writeUInt16LE(stamp.date, 12);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(raw.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    local.writeUInt16LE(0, 28);
+    locals.push(local, name, data);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0x0800, 8);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt16LE(stamp.time, 12);
+    central.writeUInt16LE(stamp.date, 14);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(raw.length, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt16LE(0, 30);
+    central.writeUInt16LE(0, 32);
+    central.writeUInt16LE(0, 34);
+    central.writeUInt16LE(0, 36);
+    central.writeUInt32LE(0, 38);
+    central.writeUInt32LE(offset, 42);
+    centrals.push(central, name);
+    offset += local.length + name.length + data.length;
+  }
+  const centralBuf = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(0, 4);
+  end.writeUInt16LE(0, 6);
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(centralBuf.length, 12);
+  end.writeUInt32LE(offset, 16);
+  end.writeUInt16LE(0, 20);
+  return Buffer.concat([Buffer.concat(locals), centralBuf, end]);
+}
+
+/** 导出项目到「项目上级目录」（projects/），返回落盘路径 */
+ipcMain.handle(CH_IPC.studioProjectExport, (_event, payload: { id: string }) => {
+  try {
+    const dir = store().dir(payload.id);
+    if (!fs.existsSync(dir)) return { ok: false, error: '项目目录不存在' };
+    const meta = store().get(payload.id);
+    const files = collectZipFiles(dir);
+    const buf = buildZip(files);
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
+    const base = String((meta && meta.name) || payload.id).replace(/[\\/:*?"<>|]/g, '_').slice(0, 40);
+    const out = path.join(dataDir(), 'projects', `${base}_${stamp}.zip`);
+    fs.writeFileSync(out, buf);
+    return { ok: true, path: out, files: files.length, bytes: buf.length };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+});
+
 ipcMain.handle(CH_IPC.studioProjectImport, async (_event, payload: { id: string }) => {
   const result = await dialog.showOpenDialog({
     title: '选择要导入项目的素材',
@@ -1095,6 +1212,179 @@ ipcMain.handle(CH_IPC.canvasSaveDataUrl, (_event, payload: { id: string; name: s
   store().touch(payload.id);
   return { ok: true, path: path.join('assets', file), name: file, bytes: buffer.length };
 });
+
+/* ── 分层导出：两张 PNG + layers.json + 最小 PSD（8BPS / RGB 8bit / 不压缩），不引依赖 ── */
+interface PsdLayerInput {
+  name: string;
+  /** 图层平面像素：W×H×4（RGBA） */
+  rgba: Buffer;
+}
+
+/** PSD 图层名：Pascal 串，整体补齐到 4 字节 */
+function psdPascalName(name: string): Buffer {
+  const raw = Buffer.from(String(name || 'Layer'), 'utf8');
+  const len = Math.min(raw.length, 200);
+  const body = Buffer.concat([Buffer.from([len]), raw.subarray(0, len)]);
+  const pad = (4 - (body.length % 4)) % 4;
+  return Buffer.concat([body, Buffer.alloc(pad)]);
+}
+
+/** 写入最小合法 PSD：header + color mode + resources + layer records/channel data + 合并图 */
+function buildPsd(width: number, height: number, layers: PsdLayerInput[], composite: Buffer): Buffer {
+  const header = Buffer.alloc(26);
+  header.write('8BPS', 0, 'ascii');
+  header.writeUInt16BE(1, 4); // version
+  header.writeUInt16BE(3, 12); // 合并图通道数：RGB
+  header.writeUInt32BE(height, 14);
+  header.writeUInt32BE(width, 18);
+  header.writeUInt16BE(8, 22); // depth
+  header.writeUInt16BE(3, 24); // RGB 颜色模式
+  const colorMode = Buffer.alloc(4);
+  const resources = Buffer.alloc(4);
+
+  const planeLen = width * height;
+  const records: Buffer[] = [];
+  const channelData: Buffer[] = [];
+  // PSD 图层记录按自下而上存放：调用方传入的顺序即「背景 → 前景」
+  layers.forEach((layer) => {
+    const record = Buffer.alloc(16 + 2 + 4 * 6 + 12 + 4);
+    record.writeInt32BE(0, 0); // top
+    record.writeInt32BE(0, 4); // left
+    record.writeInt32BE(height, 8); // bottom
+    record.writeInt32BE(width, 12); // right
+    record.writeUInt16BE(4, 16); // 通道数 R/G/B/A
+    const ids = [0, 1, 2, -1];
+    ids.forEach((id, index) => {
+      const at = 18 + index * 6;
+      record.writeInt16BE(id, at);
+      record.writeUInt32BE(planeLen + 2, at + 2); // 含 2 字节压缩标记
+    });
+    record.write('8BIM', 18 + 4 * 6, 'ascii');
+    record.write('norm', 22 + 4 * 6, 'ascii');
+    record.writeUInt8(255, 26 + 4 * 6); // opacity
+    record.writeUInt8(0, 27 + 4 * 6); // clipping
+    record.writeUInt8(0, 28 + 4 * 6); // flags
+    record.writeUInt8(0, 29 + 4 * 6); // filler
+    const nameBuf = psdPascalName(layer.name);
+    const extra = Buffer.alloc(4 + 4 + nameBuf.length);
+    extra.writeUInt32BE(0, 0); // 图层蒙版数据：无
+    extra.writeUInt32BE(0, 4); // 混合范围：无
+    nameBuf.copy(extra, 8);
+    record.writeUInt32BE(extra.length, 30 + 4 * 6);
+    records.push(record, extra);
+
+    // 通道数据：R/G/B/A 各一段，压缩方式 0（raw）+ 原样像素
+    for (let plane = 0; plane < 4; plane += 1) {
+      const body = Buffer.alloc(2 + planeLen);
+      body.writeUInt16BE(0, 0);
+      for (let i = 0; i < planeLen; i += 1) body[2 + i] = layer.rgba[i * 4 + plane];
+      channelData.push(body);
+    }
+  });
+
+  const layerInfoBody = Buffer.concat([
+    (() => {
+      const count = Buffer.alloc(2);
+      count.writeInt16BE(layers.length, 0);
+      return count;
+    })(),
+    ...records,
+    ...channelData,
+  ]);
+  // 层信息长度需为偶数（这里按 4 对齐，Photoshop 与其他解析器都能接受）
+  const layerInfoPad = Buffer.alloc((4 - (layerInfoBody.length % 4)) % 4);
+  const layerInfoLenField = Buffer.alloc(4);
+  layerInfoLenField.writeUInt32BE(layerInfoBody.length + layerInfoPad.length, 0);
+  const globalMask = Buffer.alloc(4); // 全局图层蒙版：长度 0
+  const layerMaskBody = Buffer.concat([layerInfoLenField, layerInfoBody, layerInfoPad, globalMask]);
+  const layerMaskLen = Buffer.alloc(4);
+  layerMaskLen.writeUInt32BE(layerMaskBody.length, 0);
+
+  const imageHeader = Buffer.alloc(2); // 合并图压缩方式 0（raw）
+  const compositePlanes: Buffer[] = [];
+  for (let plane = 0; plane < 3; plane += 1) {
+    const body = Buffer.alloc(planeLen);
+    for (let i = 0; i < planeLen; i += 1) body[i] = composite[i * 4 + plane];
+    compositePlanes.push(body);
+  }
+  const imageData = Buffer.concat([imageHeader, ...compositePlanes]);
+
+  return Buffer.concat([header, colorMode, resources, layerMaskLen, layerMaskBody, imageData]);
+}
+
+ipcMain.handle(
+  CH_IPC.canvasExportLayers,
+  (
+    _event,
+    payload: {
+      id: string;
+      stamp?: string;
+      width: number;
+      height: number;
+      layers: { name: string; role: string; visible?: boolean; order?: number; png: string; rgba: string }[];
+      composite: string;
+    },
+  ) => {
+    try {
+      const width = Math.round(Number(payload?.width) || 0);
+      const height = Math.round(Number(payload?.height) || 0);
+      if (!(width > 0 && height > 0)) return { ok: false, error: '分层尺寸无效' };
+      if (width > 8192 || height > 8192) return { ok: false, error: '分层尺寸超过 8192，暂不支持' };
+      const list = Array.isArray(payload.layers) ? payload.layers : [];
+      if (list.length < 2) return { ok: false, error: '至少需要前景层与背景层两张图' };
+      const planeLen = width * height * 4;
+      const decoded = list.map((item) => {
+        const png = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(item.png || ''));
+        if (!png) throw new Error(`图层「${item.name || item.role}」的 PNG 数据无效`);
+        const rgba = Buffer.from(String(item.rgba || ''), 'base64');
+        if (rgba.length !== planeLen) throw new Error(`图层「${item.name || item.role}」像素长度不符（${rgba.length}≠${planeLen}）`);
+        return { name: String(item.name || item.role || 'layer'), role: String(item.role || 'layer'), visible: item.visible !== false, order: Number(item.order) || 0, png: Buffer.from(png[1], 'base64'), rgba };
+      });
+      const comp = Buffer.from(String(payload.composite || ''), 'base64');
+      if (comp.length !== planeLen) return { ok: false, error: '合并图像素长度不符' };
+
+      const stamp = String(payload.stamp || '').replace(/[^\w\-]/g, '') || new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+      const dir = path.join(store().dir(payload.id), 'exports', `layers-${stamp}`);
+      fs.mkdirSync(dir, { recursive: true });
+      const files: string[] = [];
+      decoded.forEach((item) => {
+        const file = `${item.role.replace(/[^\w\-]/g, '') || 'layer'}.png`;
+        fs.writeFileSync(path.join(dir, file), item.png);
+        files.push(file);
+      });
+      const psdFile = 'layers.psd';
+      // PSD 图层名用 ASCII（role），避免非 ASCII 名字在 Photoshop / 解析器里变乱码；中文名保留在 layers.json
+      const psd = buildPsd(
+        width,
+        height,
+        decoded.map((item) => ({ name: item.role, rgba: item.rgba })),
+        comp,
+      );
+      fs.writeFileSync(path.join(dir, psdFile), psd);
+      const meta = {
+        version: 'layers-1',
+        width,
+        height,
+        createdAt: new Date().toISOString(),
+        psd: { file: psdFile, signature: '8BPS', magic: '8BPS', version: 1, colorMode: 'RGB', depth: 8, layers: decoded.length },
+        files: [...files, psdFile, 'layers.json'],
+        layers: decoded.map((item, index) => ({
+          name: item.name,
+          role: item.role,
+          file: `${item.role}.png`,
+          visible: item.visible,
+          order: item.order ?? index,
+          size: { width, height },
+        })),
+      };
+      fs.writeFileSync(path.join(dir, 'layers.json'), JSON.stringify(meta, null, 2), 'utf8');
+      store().touch(payload.id);
+      return { ok: true, dir, files: meta.files, psd: path.join(dir, psdFile), psdBytes: psd.length };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+  },
+);
 
 ipcMain.handle(CH_IPC.openExternal, (_event, payload: { url: string }) => {
   try {
@@ -2108,9 +2398,11 @@ ipcMain.handle(
   'tts:speak',
   async (
     event,
-    payload: { projectId?: string; text: string; voice?: string; rate?: string },
+    payload: { projectId?: string; text: string; voice?: string; rate?: string; volume?: string },
   ) => {
     if (!payload.text.trim()) return { ok: false, error: '文本为空' };
+    // 语速 / 音量按 Edge-TTS 的 ±百分比格式校验，非法值回落到 +0%
+    const percent = (value: string | undefined) => (/^[+-]\d{1,3}%$/.test(String(value || '')) ? String(value) : '+0%');
     const dir = payload.projectId
       ? path.join(store().dir(payload.projectId), 'audio')
       : path.join(dataDir(), 'audio');
@@ -2124,7 +2416,8 @@ ipcMain.handle(
       [
         '--text-file', textFile,
         '--voice', payload.voice || 'zh-CN-XiaoxiaoNeural',
-        '--rate', payload.rate || '+0%',
+        '--rate', percent(payload.rate),
+        '--volume', percent(payload.volume),
         '--out', outFile,
       ],
       'audio:log',
@@ -2207,6 +2500,12 @@ interface ExportRequest {
   audios?: ExportAudio[];
   subtitle?: string;
   fade?: boolean;
+  /** 画质：CRF 数值档（18/23/28）与 x264 preset，直接决定成片体积 */
+  crf?: number;
+  preset?: string;
+  /** 输出容器：mp4（默认）或 gif（两遍调色板法） */
+  format?: 'mp4' | 'gif';
+  gif?: { fps?: number; width?: number; loop?: boolean };
 }
 
 function runFfmpeg(args: string[], onLog: (line: string) => void, cwd?: string): Promise<boolean> {
@@ -2302,11 +2601,22 @@ async function exportTimeline(
   log: (line: string) => void,
 ): Promise<{ ok: boolean; path?: string; dir?: string; error?: string }> {
   if (!payload.items.length) return { ok: false, error: '没有可导出的图片或视频' };
+  if (!hasFfmpeg()) return { ok: false, error: FFMPEG_MISSING };
 
   const dir = path.join(store().dir(payload.id), 'exports');
   fs.mkdirSync(dir, { recursive: true });
   const tmp = path.join(dir, 'tmp-' + Date.now());
   fs.mkdirSync(tmp, { recursive: true });
+
+  // 画质档：CRF 越小越清晰、体积越大；preset 与画质同档位一起给出
+  const crf = Math.min(51, Math.max(0, Math.round(Number(payload.crf) || 23)));
+  const preset = /^(ultrafast|superfast|veryfast|faster|fast|medium|slow|slower|veryslow)$/.test(
+    String(payload.preset || ''),
+  )
+    ? String(payload.preset)
+    : 'medium';
+  const qualityArgs = ['-crf', String(crf), '-preset', preset];
+  log(`画质：CRF ${crf} · preset ${preset}`);
 
   const [w, h] = (payload.size || '1280x720').split('x').map((n) => parseInt(n, 10) || 0);
   const W = w || 1280;
@@ -2336,7 +2646,7 @@ async function exportTimeline(
           '-t', String(seconds),
           '-i', item.path,
           '-vf', vf, '-r', String(fps),
-          '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-an', clip,
+          '-c:v', 'libx264', '-pix_fmt', 'yuv420p', ...qualityArgs, '-an', clip,
         ];
       } else {
         const trim: string[] = [];
@@ -2345,7 +2655,7 @@ async function exportTimeline(
         args = [
           '-y', ...trim, '-i', item.path,
           '-vf', baseVf, '-r', String(fps),
-          '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-an', clip,
+          '-c:v', 'libx264', '-pix_fmt', 'yuv420p', ...qualityArgs, '-an', clip,
         ];
       }
       const ok = await runFfmpeg(args, log);
@@ -2386,7 +2696,7 @@ async function exportTimeline(
             ...args,
             '-filter_complex', parts.join(';'),
             '-map', '[vout]',
-            '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast',
+            '-c:v', 'libx264', '-pix_fmt', 'yuv420p', ...qualityArgs,
             '-r', String(fps), path.join(tmp, 'xfade.mp4'),
           ],
           log,
@@ -2424,7 +2734,7 @@ async function exportTimeline(
       const subbed = path.join(tmp, 'subbed.mp4');
       log('烧录字幕…');
       const ok = await runFfmpeg(
-        ['-y', '-i', current, '-vf', `subtitles=sub${ext}`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-an', subbed],
+        ['-y', '-i', current, '-vf', `subtitles=sub${ext}`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', ...qualityArgs, '-an', subbed],
         log,
         tmp,
       );
@@ -2475,6 +2785,34 @@ async function exportTimeline(
       if (!ok) throw new Error('多轨混音失败');
     } else {
       fs.copyFileSync(current, outFile);
+    }
+
+    if (payload.format === 'gif') {
+      // 两遍法：先用 palettegen 统计调色板，再用 paletteuse 上色，避免 256 色抖成噪点
+      const gifFps = Math.min(30, Math.max(1, Math.round(Number(payload.gif?.fps) || 12)));
+      const gifW = Math.min(1920, Math.max(64, Math.round(Number(payload.gif?.width) || 480)));
+      const gifScale = `scale=${gifW}:-1:flags=lanczos`;
+      const palette = path.join(tmp, 'palette.png');
+      const gifFile = path.join(dir, `成片-${stamp}.gif`);
+      log(`转 GIF：${gifW}px 宽 · ${gifFps}fps · ${payload.gif?.loop === false ? '不循环' : '循环'}`);
+      const pass1 = await runFfmpeg(
+        ['-y', '-i', outFile, '-vf', `fps=${gifFps},${gifScale},palettegen=stats_mode=diff`, palette],
+        log,
+      );
+      if (!pass1) throw new Error('GIF 调色板生成失败');
+      const pass2 = await runFfmpeg(
+        [
+          '-y', '-i', outFile, '-i', palette,
+          '-lavfi', `fps=${gifFps},${gifScale}[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5`,
+          '-loop', payload.gif?.loop === false ? '-1' : '0',
+          gifFile,
+        ],
+        log,
+      );
+      if (!pass2) throw new Error('GIF 合成失败');
+      log('完成：' + gifFile);
+      store().touch(payload.id);
+      return { ok: true, path: gifFile, dir };
     }
 
     log('完成：' + outFile);
@@ -2737,6 +3075,90 @@ ipcMain.handle(
       const buffer = fs.readFileSync(tmpOut);
       const saved = saveImageResult(payload.id, payload.action === 'upscale' ? 'upscale' : 'delogo', buffer);
       return saved;
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    } finally {
+      fs.rmSync(tmpOut, { force: true });
+    }
+  },
+);
+
+/** 项目内图片 → dataURL：渲染层做像素级处理 / 全景贴图必须先拿到同源数据，file:// 会污染 canvas */
+ipcMain.handle(CH_IPC.imageDataUrl, (_event, payload: { id: string; file: string }) => {
+  const id = String(payload?.id || '');
+  const file = String(payload?.file || '');
+  if (!id) return { ok: false, error: '缺少项目 ID' };
+  if (!file) return { ok: false, error: '缺少源图片路径' };
+  const root = path.resolve(store().dir(id)) + path.sep;
+  const source = path.resolve(file);
+  if (!source.startsWith(root)) return { ok: false, error: '源图片必须位于当前项目目录内' };
+  if (!fs.existsSync(source)) return { ok: false, error: '源图片不存在' };
+  const stat = fs.statSync(source);
+  if (stat.size > 80 * 1024 * 1024) return { ok: false, error: '图片超过 80MB，无法在画布内做像素处理' };
+  const ext = path.extname(source).toLowerCase();
+  const mime = ext === '.jpg' || ext === '.jpeg'
+    ? 'image/jpeg'
+    : ext === '.webp'
+      ? 'image/webp'
+      : ext === '.gif'
+        ? 'image/gif'
+        : ext === '.bmp'
+          ? 'image/bmp'
+          : 'image/png';
+  try {
+    return { ok: true, dataUrl: `data:${mime};base64,${fs.readFileSync(source).toString('base64')}`, bytes: stat.size };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+});
+
+/** 人像质感（超大图专用）：gblur 磨皮 + blend 回原图 + eq 亮度对比度 + colorbalance 冷暖 + unsharp 收尾 */
+ipcMain.handle(
+  CH_IPC.imageRetouch,
+  async (
+    _event,
+    payload: { id: string; file: string; params?: Record<string, number> },
+  ) => {
+    const id = String(payload?.id || '');
+    const file = String(payload?.file || '');
+    if (!id) return { ok: false, error: '缺少项目 ID' };
+    const root = path.resolve(store().dir(id)) + path.sep;
+    const source = path.resolve(file);
+    if (!source.startsWith(root)) return { ok: false, error: '源图片必须位于当前项目目录内' };
+    if (!fs.existsSync(source)) return { ok: false, error: '源图片不存在' };
+    const p = payload?.params || {};
+    const num = (value: unknown, fallback: number): number => {
+      const n = Number(value);
+      return Math.max(0, Math.min(100, Number.isFinite(n) ? n : fallback));
+    };
+    const smooth = num(p.smooth, 40);
+    const warm = num(p.warm, 50);
+    const bright = num(p.bright, 50);
+    const contrast = num(p.contrast, 50);
+    const highlight = num(p.highlight, 30);
+    const sigma = (0.5 + (smooth / 100) * 3.5).toFixed(2);
+    const opacity = ((smooth / 100) * 0.75).toFixed(3);
+    const eqBright = (((bright - 50) / 50) * 0.22).toFixed(3);
+    const eqContrast = (0.55 + (contrast / 100) * 0.9).toFixed(3);
+    const shift = ((warm - 50) / 50) * 0.18;
+    const softHigh = ((highlight / 100) * 1.1).toFixed(2);
+    const chain = [
+      `[0:v]format=rgba,gblur=sigma=${sigma}[b]`,
+      `[0:v]format=rgba[o]`,
+      `[o][b]blend=all_mode=normal:all_opacity=${opacity}[s]`,
+      `[s]eq=brightness=${eqBright}:contrast=${eqContrast}[e]`,
+      `[e]colorbalance=rs=${shift.toFixed(3)}:bs=${(-shift).toFixed(3)}[c]`,
+      highlight > 1 ? `[c]unsharp=7:7:-${softHigh}[v]` : `[c]null[v]`,
+    ].join(';');
+    const tmpOut = path.join(store().dir(id), `tmp-retouch-${Date.now()}.png`);
+    const logs: string[] = [];
+    try {
+      const ok = await runFfmpeg(
+        ['-y', '-i', source, '-filter_complex', chain, '-map', '[v]', '-frames:v', '1', tmpOut],
+        (line) => logs.push(line),
+      );
+      if (!ok) throw new Error('ffmpeg 处理失败：' + (logs.slice(-4).join(' | ') || '无输出'));
+      return saveImageResult(id, 'portrait', fs.readFileSync(tmpOut));
     } catch (err) {
       return { ok: false, error: (err as Error).message };
     } finally {
@@ -3133,6 +3555,196 @@ ipcMain.handle(CH_MEDIA.crop, async (_event, payload: { id: string; file: string
   return { ok: true, name, path: `file:///${target.replace(/\\/g, '/')}`, size: `${cw}x${ch}` };
 });
 
+/** 读首条视频流的像素格式，用于确认抠像输出是否真的带 Alpha 通道 */
+function probePixFmt(file: string): string {
+  try {
+    return execFileSync(
+      'ffprobe',
+      ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=pix_fmt', '-of', 'csv=p=0', file],
+      { encoding: 'utf8' },
+    ).trim();
+  } catch {
+    return '';
+  }
+}
+
+/** 视频超分（本地）：lanczos 重采样 + unsharp 锐化，输出新 mp4；不冒充 AI 超分模型 */
+ipcMain.handle(CH_MEDIA.upscale, async (_event, payload: { id: string; file: string; factor: number; sharpen?: number }) => {
+  const source = projectSource(payload?.id, payload?.file);
+  if (!source) return { ok: false, error: '源视频不存在或不在项目目录内' };
+  const factor = Number(payload?.factor);
+  if (factor !== 2 && factor !== 4) return { ok: false, error: '放大倍数只支持 2 倍或 4 倍' };
+  if (!hasFfmpeg()) return { ok: false, error: FFMPEG_MISSING };
+  const size = probeVideoSize(source);
+  if (!size.width || !size.height) return { ok: false, error: '读取源视频尺寸失败，无法超分' };
+  const width = size.width * factor;
+  const height = size.height * factor;
+  if (width > 7680 || height > 4320) {
+    return { ok: false, error: `放大后尺寸超出上限 7680×4320（本次 ${width}×${height}）` };
+  }
+  const sharpen = Math.min(1.5, Math.max(0, Number(payload?.sharpen ?? 0.6) || 0));
+  const outDir = path.join(store().dir(payload.id), 'exports');
+  fs.mkdirSync(outDir, { recursive: true });
+  const name = `upscale-${Date.now()}.mp4`;
+  const target = path.join(outDir, name);
+  const filter = `scale=${width}:${height}:flags=lanczos${sharpen > 0 ? `,unsharp=5:5:${sharpen.toFixed(2)}` : ''}`;
+  const logs: string[] = [];
+  const ok = await runFfmpeg(
+    ['-y', '-i', source, '-vf', filter, '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast',
+      '-c:a', 'copy', '-movflags', '+faststart', target],
+    (line) => logs.push(line),
+  );
+  if (!ok || !fs.existsSync(target)) return { ok: false, error: 'FFmpeg 超分失败：' + ffmpegTail(logs) };
+  store().touch(payload.id);
+  return {
+    ok: true,
+    name,
+    path: `file:///${target.replace(/\\/g, '/')}`,
+    from: `${size.width}x${size.height}`,
+    size: `${width}x${height}`,
+  };
+});
+
+/** 视频抠像（本地色键）：chromakey 抠掉纯色背景，优先 ProRes 4444（带 Alpha），失败回退 VP9 WebM */
+ipcMain.handle(CH_MEDIA.chroma, async (
+  _event,
+  payload: { id: string; file: string; color?: string; similarity?: number; blend?: number },
+) => {
+  const source = projectSource(payload?.id, payload?.file);
+  if (!source) return { ok: false, error: '源视频不存在或不在项目目录内' };
+  if (!hasFfmpeg()) return { ok: false, error: FFMPEG_MISSING };
+  const hex = String(payload?.color || '#00ff00').replace(/^#/, '').toLowerCase();
+  if (!/^[0-9a-f]{6}$/.test(hex)) return { ok: false, error: '键色需为 #RRGGBB 格式' };
+  const similarity = Math.min(1, Math.max(0.01, Number(payload?.similarity ?? 0.25) || 0.25));
+  const blend = Math.min(1, Math.max(0, Number(payload?.blend ?? 0.1)));
+  const outDir = path.join(store().dir(payload.id), 'exports');
+  fs.mkdirSync(outDir, { recursive: true });
+  const filter = `chromakey=0x${hex}:${similarity.toFixed(2)}:${blend.toFixed(2)},format=yuva444p10le`;
+  const stamp = Date.now();
+  const attempts = [
+    {
+      name: `chroma-${stamp}.mov`,
+      args: ['-c:v', 'prores_ks', '-profile:v', '4444', '-pix_fmt', 'yuva444p10le', '-c:a', 'copy'],
+    },
+    {
+      name: `chroma-${stamp}.webm`,
+      args: ['-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-b:v', '2M', '-auto-alt-ref', '0', '-c:a', 'libopus'],
+    },
+  ];
+  const logs: string[] = [];
+  for (const attempt of attempts) {
+    const target = path.join(outDir, attempt.name);
+    const ok = await runFfmpeg(['-y', '-i', source, '-vf', filter, ...attempt.args, target], (line) => logs.push(line));
+    if (!ok || !fs.existsSync(target)) continue;
+    store().touch(payload.id);
+    const pixFmt = probePixFmt(target);
+    return {
+      ok: true,
+      name: attempt.name,
+      path: `file:///${target.replace(/\\/g, '/')}`,
+      color: `#${hex}`,
+      pixFmt: pixFmt || 'unknown',
+      alpha: /yuva|rgba|argb|abgr/.test(pixFmt),
+      container: attempt.name.endsWith('.mov') ? 'mov' : 'webm',
+    };
+  }
+  return { ok: false, error: 'FFmpeg 抠像失败：' + ffmpegTail(logs) };
+});
+
+/** 创意片头（本地模板）：渲染层画好标题卡 PNG → ffmpeg 定格 + 淡入淡出成 mp4 */
+ipcMain.handle(CH_MEDIA.card, async (_event, payload: { id: string; dataUrl: string; duration: number; fade?: number }) => {
+  const match = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(payload?.dataUrl || ''));
+  if (!match) return { ok: false, error: '仅支持 PNG 图片数据' };
+  const duration = Number(payload?.duration);
+  if (![3, 5, 8].includes(duration)) return { ok: false, error: '片头时长只支持 3 / 5 / 8 秒' };
+  if (!hasFfmpeg()) return { ok: false, error: FFMPEG_MISSING };
+  const dir = store().dir(payload.id);
+  const image = path.join(dir, `tmp-card-${Date.now()}.png`);
+  fs.writeFileSync(image, Buffer.from(match[1], 'base64'));
+  const outDir = path.join(dir, 'exports');
+  fs.mkdirSync(outDir, { recursive: true });
+  const name = `card-${Date.now()}.mp4`;
+  const target = path.join(outDir, name);
+  const fade = Math.min(duration / 2, Math.max(0.2, Number(payload?.fade ?? 0.8) || 0.8));
+  const logs: string[] = [];
+  try {
+    const ok = await runFfmpeg(
+      ['-y', '-loop', '1', '-i', image, '-t', String(duration),
+        '-vf', `fade=t=in:st=0:d=${fade.toFixed(2)},fade=t=out:st=${(duration - fade).toFixed(2)}:d=${fade.toFixed(2)},format=yuv420p`,
+        '-r', '30', '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-movflags', '+faststart', target],
+      (line) => logs.push(line),
+    );
+    if (!ok || !fs.existsSync(target)) return { ok: false, error: 'FFmpeg 片头渲染失败：' + ffmpegTail(logs) };
+    store().touch(payload.id);
+    return { ok: true, name, path: `file:///${target.replace(/\\/g, '/')}`, duration, fade };
+  } finally {
+    fs.rmSync(image, { force: true });
+  }
+});
+
+/** 解析 SRT 为「起止秒 + 台词」列表，供按台词边界切分使用 */
+function parseSrtSegments(text: string): { start: number; end: number; text: string }[] {
+  const toSeconds = (stamp: string): number => {
+    const match = /(\d+):(\d{2}):(\d{2})[,.](\d{1,3})/.exec(stamp);
+    if (!match) return 0;
+    return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]) + Number(match[4].padEnd(3, '0')) / 1000;
+  };
+  const segments: { start: number; end: number; text: string }[] = [];
+  String(text || '').split(/\r?\n\r?\n/).forEach((block) => {
+    const lines = block.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const timeLine = lines.find((line) => line.includes('-->'));
+    if (!timeLine) return;
+    const [from, to] = timeLine.split('-->').map((part) => part.trim());
+    const body = lines.filter((line) => line !== timeLine && !/^\d+$/.test(line)).join(' ');
+    if (!body) return;
+    segments.push({ start: toSeconds(from), end: toSeconds(to), text: body });
+  });
+  return segments;
+}
+
+/** 智能切分（台词边界）：本地 faster-whisper 识别每句起止，句首作为切点返回，供预览微调 */
+ipcMain.handle(CH_MEDIA.speechCuts, async (_event, payload: { id: string; file: string; language?: string }) => {
+  const source = projectSource(payload?.id, payload?.file);
+  if (!source) return { ok: false, error: '源音频不存在或不在项目目录内' };
+  if (!hasFfmpeg()) return { ok: false, error: FFMPEG_MISSING };
+  const dir = store().dir(payload.id);
+  const audioDir = path.join(dir, 'audio');
+  fs.mkdirSync(audioDir, { recursive: true });
+  const stamp = Date.now();
+  const wav = path.join(audioDir, `speech-src-${stamp}.mp3`);
+  const logs: string[] = [];
+  try {
+    const extracted = await runFfmpeg(['-y', '-i', source, '-vn', '-c:a', 'libmp3lame', '-q:a', '3', wav],
+      (line) => logs.push(line));
+    if (!extracted || !fs.existsSync(wav)) return { ok: false, error: '抽音轨失败：' + ffmpegTail(logs) };
+    const srt = path.join(audioDir, `speech-${stamp}.srt`);
+    const language = String(payload?.language || 'auto');
+    const asr = await spawnPython(
+      mediaScript('asr.py'),
+      ['--input', wav, '--out', srt, '--model', 'small', '--language', language],
+      'audio:log',
+      { send: () => undefined },
+    );
+    if (!asr.ok) return { ok: false, error: '本地语音识别失败：' + asr.output.slice(-400) };
+    if (!fs.existsSync(srt)) return { ok: false, error: '语音识别未产出文本，无法按台词切分' };
+    const segments = parseSrtSegments(fs.readFileSync(srt, 'utf8'));
+    if (!segments.length) return { ok: false, error: '语音识别没有识别到台词（可能整段无人声）' };
+    const duration = probeSeconds(source);
+    const cuts: { time: number; text: string }[] = [];
+    segments.slice(1).forEach((seg) => {
+      const time = Number(seg.start.toFixed(3));
+      if (time <= 0.05 || (duration > 0 && time >= duration - 0.05)) return;
+      if (cuts.length && time - cuts[cuts.length - 1].time <= 0.05) return;
+      cuts.push({ time, text: seg.text.slice(0, 24) });
+    });
+    if (!cuts.length) return { ok: false, error: `只识别到 ${segments.length} 句，没有可用的句间切点` };
+    store().touch(payload.id);
+    return { ok: true, duration: duration || segments[segments.length - 1].end, srt, segments, cuts };
+  } finally {
+    fs.rmSync(wav, { force: true });
+  }
+});
+
 /** 片段截图：按时间点取一帧 PNG 落到项目 assets */
 ipcMain.handle(CH_MEDIA.frame, async (_event, payload: { id: string; file: string; at: number }) => {
   const source = projectSource(payload?.id, payload?.file);
@@ -3230,6 +3842,41 @@ function parseSilences(lines: string[], duration: number): { start: number; end:
   return list;
 }
 
+/** 按给定区间切出多段 mp3：智能切分与「按预览切点切分」共用同一落盘逻辑 */
+async function sliceAudioRanges(
+  id: string,
+  source: string,
+  ranges: { start: number; end: number }[],
+  prefix: string,
+): Promise<{ ok: true; items: { name: string; path: string; start: number; end: number; duration: number }[] } | { ok: false; error: string }> {
+  const outDir = path.join(store().dir(id), 'audio');
+  fs.mkdirSync(outDir, { recursive: true });
+  const stamp = Date.now();
+  const items: { name: string; path: string; start: number; end: number; duration: number }[] = [];
+  for (let index = 0; index < ranges.length; index += 1) {
+    const range = ranges[index];
+    const name = `${prefix}-${stamp}-${String(index + 1).padStart(2, '0')}.mp3`;
+    const target = path.join(outDir, name);
+    const logs: string[] = [];
+    const ok = await runFfmpeg(
+      ['-y', '-ss', range.start.toFixed(3), '-i', source, '-t', (range.end - range.start).toFixed(3),
+        '-vn', '-c:a', 'libmp3lame', '-q:a', '2', target],
+      (line) => logs.push(line),
+    );
+    if (!ok || !fs.existsSync(target)) {
+      return { ok: false, error: `第 ${index + 1} 段切分失败：` + ffmpegTail(logs) };
+    }
+    items.push({
+      name,
+      path: `file:///${target.replace(/\\/g, '/')}`,
+      start: range.start,
+      end: range.end,
+      duration: Number((range.end - range.start).toFixed(3)),
+    });
+  }
+  return { ok: true, items };
+}
+
 /** 智能切分：silencedetect 探静音段，按静音中点切成多段音频 */
 ipcMain.handle(
   CH_MEDIA.audioSplit,
@@ -3277,35 +3924,233 @@ ipcMain.handle(
     if (duration - from >= 0.2) ranges.push({ start: from, end: duration });
     if (!ranges.length) return { ok: false, error: '静音段都集中在首尾或间隔过短，切不出有效片段，请调整阈值后再试' };
     const limited = ranges.slice(0, 10);
-    const outDir = path.join(store().dir(payload.id), 'audio');
-    fs.mkdirSync(outDir, { recursive: true });
-    const stamp = Date.now();
-    const items: { name: string; path: string; start: number; end: number; duration: number }[] = [];
-    for (let index = 0; index < limited.length; index += 1) {
-      const range = limited[index];
-      const name = `split-${stamp}-${String(index + 1).padStart(2, '0')}.mp3`;
-      const target = path.join(outDir, name);
-      const logs: string[] = [];
-      const ok = await runFfmpeg(
-        ['-y', '-ss', range.start.toFixed(3), '-i', source, '-t', (range.end - range.start).toFixed(3),
-          '-vn', '-c:a', 'libmp3lame', '-q:a', '2', target],
-        (line) => logs.push(line),
-      );
-      if (!ok || !fs.existsSync(target)) {
-        return { ok: false, error: `第 ${index + 1} 段切分失败：` + ffmpegTail(logs) };
-      }
-      items.push({
-        name,
-        path: `file:///${target.replace(/\\/g, '/')}`,
-        start: range.start,
-        end: range.end,
-        duration: Number((range.end - range.start).toFixed(3)),
-      });
-    }
+    const sliced = await sliceAudioRanges(payload.id, source, limited, 'split');
+    if (!sliced.ok) return { ok: false, error: sliced.error };
+    const items = sliced.items;
     store().touch(payload.id);
     return { ok: true, items, total: items.length, truncated: ranges.length > limited.length };
   },
 );
+
+/** 波形与能量采样率：8kHz 单声道足够画峰值包络，10 分钟音频也只要约 9.6MB 内存 */
+const PCM_RATE = 8000;
+
+/** 解码成 16bit 单声道 PCM（写临时 raw 再读回，避免二进制走日志通道） */
+async function decodePcmMono(
+  id: string,
+  source: string,
+): Promise<{ ok: true; data: Int16Array } | { ok: false; error: string }> {
+  const tmp = path.join(store().dir(id), `tmp-pcm-${Date.now()}.raw`);
+  const logs: string[] = [];
+  try {
+    const ok = await runFfmpeg(
+      ['-y', '-i', source, '-vn', '-ac', '1', '-ar', String(PCM_RATE), '-f', 's16le', tmp],
+      (line) => logs.push(line),
+    );
+    if (!ok || !fs.existsSync(tmp)) return { ok: false, error: '音频解码失败：' + ffmpegTail(logs) };
+    const buf = fs.readFileSync(tmp);
+    const bytes = buf.length - (buf.length % 2);
+    if (!bytes) return { ok: false, error: '音频为空（解码后没有采样数据）' };
+    const view = buf.subarray(0, bytes);
+    if (view.byteOffset % 2 === 0) {
+      return { ok: true, data: new Int16Array(view.buffer, view.byteOffset, bytes / 2) };
+    }
+    const copy = new Int16Array(bytes / 2);
+    for (let i = 0; i < copy.length; i += 1) copy[i] = view.readInt16LE(i * 2);
+    return { ok: true, data: copy };
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+/** 指定时间窗的 RMS 能量（dBFS，-80 表示近乎静音） */
+function windowDb(data: Int16Array, from: number, to: number): number | null {
+  const start = Math.max(0, Math.floor(from * PCM_RATE));
+  const end = Math.min(data.length, Math.ceil(to * PCM_RATE));
+  if (end <= start) return null;
+  let sum = 0;
+  for (let i = start; i < end; i += 1) {
+    const v = data[i] / 32768;
+    sum += v * v;
+  }
+  const rms = Math.sqrt(sum / (end - start));
+  if (!(rms > 0)) return -80;
+  return Math.max(-80, Math.round(20 * Math.log10(rms) * 10) / 10);
+}
+
+/** 从 showinfo 日志里还原镜头切换时间点（相邻过近的合并，首尾各留 0.05 秒余量） */
+function parseSceneTimes(lines: string[], duration: number): number[] {
+  const list: number[] = [];
+  for (const line of lines) {
+    const hit = /pts_time:\s*(-?[\d.]+)/.exec(line);
+    if (!hit) continue;
+    const t = Number(hit[1]);
+    if (!Number.isFinite(t) || t <= 0.05) continue;
+    if (duration > 0 && t >= duration - 0.05) continue;
+    if (list.length && t - list[list.length - 1] < 0.15) continue;
+    list.push(Number(t.toFixed(3)));
+  }
+  return list.sort((a, b) => a - b);
+}
+
+/** 逐帧拉片：select 场景切分 + showinfo 取时间点，返回镜头表 */
+ipcMain.handle(CH_MEDIA.shots, async (_event, payload: { id: string; file: string; threshold?: number }) => {
+  const source = projectSource(payload?.id, payload?.file);
+  if (!source) return { ok: false, error: '源视频不存在或不在项目目录内' };
+  const raw = Number(payload?.threshold);
+  const threshold = Number.isFinite(raw) ? Math.min(0.9, Math.max(0.1, raw)) : 0.4;
+  if (!hasFfmpeg()) return { ok: false, error: FFMPEG_MISSING };
+  const duration = probeSeconds(source);
+  if (duration <= 0) return { ok: false, error: '读取视频时长失败，无法做镜头切分' };
+  const logs: string[] = [];
+  const ok = await runFfmpeg(
+    ['-y', '-i', source, '-an', '-vf', `select='gt(scene,${threshold.toFixed(2)})',showinfo`, '-f', 'null', '-'],
+    (line) => logs.push(line),
+  );
+  if (!ok) return { ok: false, error: '镜头检测失败：' + ffmpegTail(logs) };
+  const cuts = parseSceneTimes(logs, duration);
+  const starts = [0].concat(cuts);
+  const shots = starts.map((start, index) => {
+    const end = index + 1 < starts.length ? starts[index + 1] : Number(duration.toFixed(3));
+    return {
+      index: index + 1,
+      start: Number(start.toFixed(3)),
+      end,
+      duration: Number((end - start).toFixed(3)),
+    };
+  });
+  return { ok: true, duration: Number(duration.toFixed(3)), threshold, boundaries: cuts.length, shots };
+});
+
+/** 静音切点检测：只返回切点与前后能量，不落盘，供面板预览微调 */
+ipcMain.handle(
+  CH_MEDIA.audioDetect,
+  async (_event, payload: { id: string; file: string; noise?: number; minSilence?: number }) => {
+    const source = projectSource(payload?.id, payload?.file);
+    if (!source) return { ok: false, error: '源音频不存在或不在项目目录内' };
+    const noise = Math.min(-10, Math.max(-60, Number(payload?.noise) || -30));
+    const minSilence = Math.min(5, Math.max(0.1, Number(payload?.minSilence) || 0.4));
+    if (!hasFfmpeg()) return { ok: false, error: FFMPEG_MISSING };
+    const duration = probeSeconds(source);
+    if (duration <= 0) return { ok: false, error: '读取音频时长失败，无法检测切点' };
+    const detect: string[] = [];
+    const detected = await runFfmpeg(
+      ['-y', '-i', source, '-af', `silencedetect=noise=${noise}dB:d=${minSilence}`, '-f', 'null', '-'],
+      (line) => detect.push(line),
+    );
+    if (!detected) return { ok: false, error: '静音检测失败：' + ffmpegTail(detect) };
+    const silences = parseSilences(detect, duration);
+    const cuts: { time: number; before: number | null; after: number | null; from: number; to: number }[] = [];
+    silences.forEach((item) => {
+      const mid = (item.start + item.end) / 2;
+      if (mid > 0.25 && mid < duration - 0.25) {
+        cuts.push({
+          time: Number(mid.toFixed(3)),
+          before: null,
+          after: null,
+          from: Number(item.start.toFixed(3)),
+          to: Number(item.end.toFixed(3)),
+        });
+      }
+    });
+    if (!cuts.length) {
+      return {
+        ok: false,
+        error: `未检测到可用静音段（阈值 ${noise}dB / 最短 ${minSilence}s），可放宽阈值或缩短最短静音后再试`,
+      };
+    }
+    // 能量用于判断切点是否落在真正的静音谷：解码失败不影响切点返回
+    const pcm = await decodePcmMono(payload.id, source);
+    if (pcm.ok) {
+      cuts.forEach((cut) => {
+        cut.before = windowDb(pcm.data, cut.time - 0.2, cut.time);
+        cut.after = windowDb(pcm.data, cut.time, cut.time + 0.2);
+      });
+    }
+    return {
+      ok: true,
+      duration: Number(duration.toFixed(3)),
+      noise,
+      minSilence,
+      silences: silences.map((item) => ({ start: Number(item.start.toFixed(3)), end: Number(item.end.toFixed(3)) })),
+      cuts,
+    };
+  },
+);
+
+/** 按预览确认后的切点切分：切点由渲染层回传，主进程不再重新检测 */
+ipcMain.handle(CH_MEDIA.audioSplitAt, async (_event, payload: { id: string; file: string; cuts: number[] }) => {
+  const source = projectSource(payload?.id, payload?.file);
+  if (!source) return { ok: false, error: '源音频不存在或不在项目目录内' };
+  if (!Array.isArray(payload?.cuts) || !payload.cuts.length) {
+    return { ok: false, error: '请先检测或手动补上至少 1 个切点' };
+  }
+  if (!hasFfmpeg()) return { ok: false, error: FFMPEG_MISSING };
+  const duration = probeSeconds(source);
+  if (duration <= 0) return { ok: false, error: '读取音频时长失败，无法切分' };
+  const cuts: number[] = [];
+  for (const value of payload.cuts) {
+    const time = Number(value);
+    if (!Number.isFinite(time)) return { ok: false, error: '切点需为数字' };
+    if (time <= 0.05 || time >= duration - 0.05) {
+      return { ok: false, error: `切点 ${time} 超出可用范围（0.05–${(duration - 0.05).toFixed(2)} 秒）` };
+    }
+    cuts.push(Number(time.toFixed(3)));
+  }
+  cuts.sort((a, b) => a - b);
+  for (let i = 1; i < cuts.length; i += 1) {
+    if (cuts[i] - cuts[i - 1] < 0.05) {
+      return { ok: false, error: `切点 ${cuts[i - 1]}s 与 ${cuts[i]}s 间隔不足 0.05 秒，请微调后再切` };
+    }
+  }
+  if (cuts.length > 9) return { ok: false, error: '切点最多 9 个（切出 10 段以内）' };
+  const ranges: { start: number; end: number }[] = [];
+  let from = 0;
+  for (const cut of cuts) {
+    ranges.push({ start: from, end: cut });
+    from = cut;
+  }
+  ranges.push({ start: from, end: Number(duration.toFixed(3)) });
+  const sliced = await sliceAudioRanges(payload.id, source, ranges, 'cut');
+  if (!sliced.ok) return { ok: false, error: sliced.error };
+  store().touch(payload.id);
+  return {
+    ok: true,
+    items: sliced.items,
+    total: sliced.items.length,
+    cuts,
+    duration: Number(duration.toFixed(3)),
+  };
+});
+
+/** 波形峰值：按请求宽度抽桶取峰值并归一化，供前端 canvas 直接绘制 */
+ipcMain.handle(CH_MEDIA.waveform, async (_event, payload: { id: string; file: string; peaks?: number }) => {
+  const source = projectSource(payload?.id, payload?.file);
+  if (!source) return { ok: false, error: '源音频不存在或不在项目目录内' };
+  if (!hasFfmpeg()) return { ok: false, error: FFMPEG_MISSING };
+  const buckets = Math.min(4000, Math.max(100, Math.round(Number(payload?.peaks) || 800)));
+  const pcm = await decodePcmMono(payload.id, source);
+  if (!pcm.ok) return { ok: false, error: pcm.error };
+  const data = pcm.data;
+  if (!data.length) return { ok: false, error: '音频为空（解码后没有采样数据）' };
+  const per = data.length / buckets;
+  const values: number[] = [];
+  let max = 0;
+  for (let i = 0; i < buckets; i += 1) {
+    const start = Math.floor(i * per);
+    const end = Math.min(data.length, Math.max(start + 1, Math.floor((i + 1) * per)));
+    let peak = 0;
+    for (let j = start; j < end; j += 1) {
+      const v = Math.abs(data[j]);
+      if (v > peak) peak = v;
+    }
+    values.push(peak / 32768);
+    if (peak > max) max = peak;
+  }
+  const peaksOut = values.map((v) => (max > 0 ? Math.round((v / max) * 1000) / 1000 : 0));
+  const duration = Number((data.length / PCM_RATE).toFixed(3));
+  return { ok: true, peaks: peaksOut, buckets, duration, sampleRate: PCM_RATE };
+});
 
 /* ── 画布命名版本 / 快照 ── */
 function snapshotDir(id: string): string {
@@ -4989,6 +5834,13 @@ register(CH_PRODUCE.start, async (_event, payload: { projectId?: string; script?
     maxRetries: payload.maxRetries,
   })
     .then((result) => {
+      // 取消请求一旦落到任务上，即使流水线刚好跑完也不再报「完成」：
+      // 用户点取消后看到的最终状态必须是已取消，否则就是取消无效
+      if (job.cancelled) {
+        job.status = 'cancelled';
+        job.error = '已取消';
+        return;
+      }
       job.status = 'done';
       job.result = result;
     })

@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('studio', {
     ipcRenderer.invoke(CH_IPC.studioProjectUpdate, { id, patch }),
   deleteProject: (id: string) => ipcRenderer.invoke(CH_IPC.studioProjectDelete, { id }),
   duplicateProject: (id: string) => ipcRenderer.invoke(CH_IPC.studioProjectDuplicate, { id }),
+  exportProject: (id: string) => ipcRenderer.invoke(CH_IPC.studioProjectExport, { id }),
   importAssets: (id: string) => ipcRenderer.invoke(CH_IPC.studioProjectImport, { id }),
   open: (which: 'data' | 'config' | 'pack' | 'path' | 'release', target?: string) =>
     ipcRenderer.invoke(CH_IPC.studioOpen, { which, target }),
@@ -63,6 +64,21 @@ contextBridge.exposeInMainWorld('studio', {
     ipcRenderer.invoke(CH_MEDIA.audioTrim, req),
   audioSmartSplit: (req: { id: string; file: string; noise?: number; minSilence?: number }) =>
     ipcRenderer.invoke(CH_MEDIA.audioSplit, req),
+  // 逐帧拉片 / 静音切点预览 / 按点切分 / 波形峰值
+  mediaShots: (req: { id: string; file: string; threshold?: number }) => ipcRenderer.invoke(CH_MEDIA.shots, req),
+  audioCutDetect: (req: { id: string; file: string; noise?: number; minSilence?: number }) =>
+    ipcRenderer.invoke(CH_MEDIA.audioDetect, req),
+  audioSplitAt: (req: { id: string; file: string; cuts: number[] }) => ipcRenderer.invoke(CH_MEDIA.audioSplitAt, req),
+  audioWaveform: (req: { id: string; file: string; peaks?: number }) => ipcRenderer.invoke(CH_MEDIA.waveform, req),
+  // 视频超分 / 视频色键抠像 / 创意片头（本地模板）
+  mediaUpscale: (req: { id: string; file: string; factor: number; sharpen?: number }) =>
+    ipcRenderer.invoke(CH_MEDIA.upscale, req),
+  mediaChroma: (req: { id: string; file: string; color?: string; similarity?: number; blend?: number }) =>
+    ipcRenderer.invoke(CH_MEDIA.chroma, req),
+  mediaCard: (req: { id: string; dataUrl: string; duration: number; fade?: number }) =>
+    ipcRenderer.invoke(CH_MEDIA.card, req),
+  audioSpeechCuts: (req: { id: string; file: string; language?: string }) =>
+    ipcRenderer.invoke(CH_MEDIA.speechCuts, req),
   canvasSnapshotSave: (id: string, name: string) => ipcRenderer.invoke(CH_IPC.canvasSnapshotSave, { id, name }),
   canvasSnapshotList: (id: string) => ipcRenderer.invoke(CH_IPC.canvasSnapshotList, { id }),
   canvasSnapshotRestore: (id: string, file: string) => ipcRenderer.invoke(CH_IPC.canvasSnapshotRestore, { id, file }),
@@ -116,10 +132,11 @@ contextBridge.exposeInMainWorld('studio', {
     ipcRenderer.invoke(CH_IPC.canvasSnapshot, { id, rect }),
   clipboardWrite: (text: string) => ipcRenderer.invoke(CH_IPC.clipboardWrite, { text }),
   exportCanvas: (req: unknown) => ipcRenderer.invoke(CH_IPC.canvasExport, req),
+  exportLayers: (req: unknown) => ipcRenderer.invoke(CH_IPC.canvasExportLayers, req),
   pickMedia: (kind: 'audio' | 'subtitle' | 'av') => ipcRenderer.invoke(CH_IPC.mediaPick, { kind }),
   ttsVoices: () => ipcRenderer.invoke(CH_IPC.ttsVoices),
   ttsVoicesRefresh: () => ipcRenderer.invoke(CH_IPC.ttsVoicesRefresh),
-  ttsSpeak: (req: { projectId?: string; text: string; voice?: string; rate?: string }) =>
+  ttsSpeak: (req: { projectId?: string; text: string; voice?: string; rate?: string; volume?: string }) =>
     ipcRenderer.invoke(CH_IPC.ttsSpeak, req),
   asrRun: (req: { projectId?: string; file: string; model?: string; language?: string }) =>
     ipcRenderer.invoke(CH_IPC.asrRun, req),
@@ -161,6 +178,11 @@ contextBridge.exposeInMainWorld('studio', {
     seed?: number;
   }) => ipcRenderer.invoke(CH_IPC.imageEdit, req),
   describeImage: (req: { id: string; file: string }) => ipcRenderer.invoke(CH_IPC.imageDescribe, req),
+  // 画布内像素处理：源图转 dataURL（file:// 直接画入 canvas 会被判跨域，读不出像素）
+  imageDataUrl: (req: { id: string; file: string }) => ipcRenderer.invoke(CH_IPC.imageDataUrl, req),
+  // 超大图人像质感：canvas 像素处理上限 4096，超过走主进程 ffmpeg 滤镜链
+  imageRetouch: (req: { id: string; file: string; params: Record<string, number> }) =>
+    ipcRenderer.invoke(CH_IPC.imageRetouch, req),
   imageOps: (req: {
     id: string;
     action: 'erase' | 'cutout' | 'outpaint' | 'whitemodel' | 'panorama';

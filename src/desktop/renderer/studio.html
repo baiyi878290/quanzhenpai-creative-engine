@@ -468,12 +468,23 @@
   .cv-topbar{position:absolute;left:0;right:0;top:0;height:46px;display:flex;align-items:center;gap:10px;padding:0 14px;background:var(--cv-panel-veil);border-bottom:1px solid var(--cv-border);z-index: var(--z-bar)}
   .cv-tb-home{width:24px;height:24px;border-radius:6px;color:var(--cv-text-dim);font-size: var(--fs-base)}
   .cv-tb-home:hover{background:var(--gray-700);color:var(--gray-0)}
-  .cv-tb-title{font-size: var(--fs-base);color:var(--cv-text);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .cv-tb-title{font-size: var(--fs-base);color:var(--cv-text);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:text}
   .cv-tb-btn{font-size: var(--fs-sm);color:var(--cv-text-dim);padding: var(--space-2) var(--space-4);border-radius:6px}
   .cv-tb-btn:hover{background:var(--gray-700);color:var(--gray-0)}
   .cv-tb-count,.cv-tb-saved{font-size: var(--fs-xs);color:var(--gray-400)}
   .cv-tb-right{margin-left:auto;display:flex;align-items:center;gap: var(--space-2)}
   .cv-more-pop{left:56px;top:300px}
+  /* 项目菜单 / 全部画布 / 二次确认 */
+  .cv-proj-pop{left:44px;right:auto;top:44px;min-width:176px}
+  .cv-proj-input{width:190px;height:24px;background:var(--gray-900);border:1px solid var(--gold-line);border-radius:var(--cv-radius-sm);color:var(--text);font-size:var(--fs-base);padding:0 6px;outline:none}
+  .cv-canvas-list{display:flex;flex-direction:column;gap:2px;max-height:260px;overflow:auto}
+  .cv-canvas-row{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:6px 8px;border-radius:var(--cv-radius-md);color:var(--gray-100);font-size:var(--fs-base)}
+  .cv-canvas-row:hover{background:var(--gray-700)}
+  .cv-canvas-row.on{background:var(--cv-accent-soft);color:var(--cv-accent-ink)}
+  .cv-canvas-row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .cv-canvas-row .hint{font-size:var(--fs-xs);color:var(--gray-400)}
+  .cv-confirm-msg{font-size:var(--fs-sm);color:var(--sub);line-height:1.7}
+  .cv-confirm-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
   .cv-bottomleft{position:absolute;left:14px;bottom:18px;display:flex;align-items:center;gap: var(--space-2);padding: var(--space-2) var(--space-3);background:var(--cv-panel-veil);border:1px solid var(--cv-border);border-radius:10px;z-index:7}
   .cv-bl{width:26px;height:26px;display:grid;place-items:center;border-radius:6px;color:var(--cv-text-dim);font-size: var(--fs-base)}
   .cv-bl:hover{background:var(--gray-650);color:var(--gray-0)}
@@ -551,19 +562,6 @@
   .cv-dock-head>button[data-dock-close]{margin-left:auto}
   .cv-dock-head>span{margin-left:auto;color:var(--gray-300);font-size: var(--fs-xs)}
   .cv-dock-body{padding: var(--space-5)}
-  .cv-dock-note{font-size: var(--fs-sm);color:var(--gray-250);margin-bottom: var(--space-4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .cv-dock-3d{left:76px;top:64px;width:290px}
-  .cv-stage{height:142px;position:relative;display:grid;place-items:center;perspective:700px;background:linear-gradient(var(--gray-850),var(--gray-900));border:1px solid var(--gray-600);border-radius:9px;overflow:hidden;margin-bottom: 8px}
-  .cv-stage-floor{position:absolute;width:240px;height:150px;bottom:-90px;transform:rotateX(65deg);border:1px solid var(--gray-550);background:repeating-linear-gradient(90deg,var(--gray-650) 0 1px,transparent 1px 28px)}
-  .cv-stage-shot{position:relative;width:132px;height:76px;display:grid;place-items:center;background:var(--gray-650);border:1px solid #777;color:var(--gray-200);font-size: var(--fs-sm);border-radius:4px;transform-style:preserve-3d;transition:transform .12s}
-  .cv-stage-shot img,.cv-stage-shot video{width:100%;height:100%;object-fit:cover}
-  .cv-camera-presets{display:flex;gap: var(--space-2);margin-bottom: var(--space-5)}
-  .cv-camera-presets button,.cv-dock-actions button{flex:1;padding: var(--space-2) var(--space-1);border-radius:6px;background:var(--gray-700);color:var(--gray-200);font-size: var(--fs-xs)}
-  .cv-camera-presets button:hover,.cv-dock-actions button:hover{background:#3a3427;color:var(--warning-ink-muted)}
-  .cv-slider{display:flex;align-items:center;gap: var(--space-3);font-size: var(--fs-xs);color:var(--gray-250);margin:9px 0}
-  .cv-slider input{flex:1;min-width:0;accent-color:var(--gold);height:3px}
-  .cv-slider b{width:35px;text-align:right;color:#cfcfcf;font-size: var(--fs-xs);font-weight:400}
-  .cv-dock-actions{display:flex;gap: var(--space-3);margin-top: var(--space-6)}
   .cv-dock-assets{left:76px;top:64px;bottom:84px;width:310px}
   .cv-dock-tools{display:flex;gap: var(--space-3);padding: var(--space-4);border-bottom:1px solid var(--gray-600)}
   .cv-dock-tools input{flex:1;min-width:0;background:var(--gray-850);border:1px solid var(--gray-600);border-radius:6px;padding: 4px 6px;color:var(--gray-100);font-size: var(--fs-sm);outline:none}
@@ -576,13 +574,17 @@
   .cv-asset-item span{display:block;font-size: var(--fs-2xs);color:#aaa;margin-top: var(--space-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .cv-dock-foot{padding: var(--space-4) var(--space-5);font-size: var(--fs-xs);color:#777;border-top:1px solid var(--gray-600)}
   .cv-dock-timeline{left:50%;transform:translateX(-50%);bottom:160px;width:min(720px,calc(100% - 240px));max-height:300px}
-  .cv-tl-list{padding: var(--space-3) var(--space-5);overflow:auto}
-  .cv-tl-track{display:flex;align-items:center;gap: var(--space-4);margin-bottom: var(--space-2)}
-  .cv-tl-track>span{width:34px;flex:none;font-size: var(--fs-xs);color:var(--gray-300)}
-  .cv-tl-clips{display:flex;gap:4px;min-height:30px;flex:1}
-  .cv-tl-clip{position:relative;min-width:44px;padding: 4px 6px;text-align:left;background:#343126;border:1px solid #5c5239;border-radius:5px;color:var(--gray-100);font-size: var(--fs-xs);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .cv-tl-strip{display:flex;gap:6px;padding: var(--space-3) var(--space-5);overflow-x:auto;overflow-y:hidden;align-items:stretch;min-height:58px}
+  .cv-tl-foot{padding:0 var(--space-5) var(--space-3);font-size: var(--fs-xs);color:var(--gray-400)}
+  .cv-tl-clip{position:relative;flex:none;min-width:64px;padding:6px 10px;text-align:left;background:#343126;border:1px solid #5c5239;border-radius:5px;color:var(--gray-100);font-size: var(--fs-xs);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;cursor:grab;user-select:none}
+  .cv-tl-clip .cv-tl-in{display:block;font-size:10px;color:var(--gray-300);margin-top:3px}
   .cv-tl-clip.selected{background:#574929;border-color:var(--gold)}
+  .cv-tl-clip.playing{background:#3c4a2c;border-color:var(--ok,#7fbf5a)}
   .cv-tl-clip:hover{background:#4a412b}
+  .cv-tl-h{position:absolute;top:0;bottom:0;width:7px;cursor:ew-resize;background:rgba(255,255,255,.10)}
+  .cv-tl-h.l{left:0;border-radius:5px 0 0 5px}
+  .cv-tl-h.r{right:0;border-radius:0 5px 5px 0}
+  .cv-tl-empty{padding:14px 0;color:var(--gray-400);font-size: var(--fs-xs)}
   .cv-dock-empty{color:#777;font-size: var(--fs-sm);padding: var(--space-6)}
   .cv-selbar{position:absolute;display:none;align-items:center;gap: var(--space-1);padding: var(--space-1);background:var(--cv-panel-veil);border:1px solid var(--gray-600);border-radius:9px;box-shadow: var(--shadow-e1);z-index: var(--z-bar)}
   .cv-selbar.show{display:flex}
@@ -1264,6 +1266,71 @@
   .cv-panel.show{display:flex}
   .cv-panel .cp-head{display:flex;align-items:center;gap: var(--space-4);padding: var(--space-5) var(--space-6);border-bottom:1px solid var(--border);font-size: var(--fs-base)}
   .cv-panel .cp-body{padding: var(--space-6);overflow:auto}
+  /* 人像质感 / 打光 / 扩图：面板内分段切换（与画布模式 .seg-btn 分开，避免互相清 active） */
+  .cv-seg{display:flex;gap:4px;padding:3px;margin-bottom:10px;background:var(--gray-900);border:1px solid var(--cv-border);border-radius:999px}
+  .cv-seg-btn{flex:1;font-size:var(--cv-font-sm);color:var(--cv-text-dim);padding:4px 10px;border-radius:999px;background:transparent;border:none;cursor:pointer}
+  .cv-seg-btn.on{background:var(--cv-accent-soft);color:var(--cv-accent-ink)}
+  .cv-range{display:flex;align-items:center;gap:8px;padding:3px 0;font-size:var(--cv-font-sm);color:var(--sub)}
+  .cv-range span{width:76px;flex:none}
+  .cv-range input{flex:1;min-width:0;accent-color:var(--cv-accent)}
+  .cv-range b{width:32px;flex:none;text-align:right;font-weight:500;color:var(--cv-text-dim);font-variant-numeric:tabular-nums}
+  .cv-dirs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;width:156px}
+  .cv-dir-btn{font-size:var(--cv-font-xs);color:var(--cv-text-dim);padding:5px 0;border:1px solid var(--cv-border);border-radius:var(--cv-radius-sm);background:transparent;cursor:pointer}
+  .cv-dir-btn.on{border-color:var(--cv-accent);color:var(--cv-accent-ink);background:var(--cv-accent-soft)}
+  .cv-rt-preview{margin-top:8px;height:196px;display:flex;align-items:center;justify-content:center;overflow:hidden;border:1px solid var(--cv-border);border-radius:var(--cv-radius-md);background:#0e0e0e}
+  .cv-rt-preview img{max-width:100%;max-height:196px;display:block}
+  /* 全景浏览：整屏浮层 + WebGL 画布 */
+  #cvPanoView{position:absolute;inset:0;z-index:var(--z-modal);background:#07080a;display:none;flex-direction:column}
+  #cvPanoView.show{display:flex}
+  .cv-pn-stage{position:relative;flex:1;overflow:hidden;background:#07080a}
+  #cvPanoCanvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none}
+  /* 3D-BOX：画布空间三维预览浮层（WebGL 自研） */
+  #cv3DView{position:absolute;inset:0;z-index:var(--z-modal);background:#07080a;display:none;flex-direction:column}
+  #cv3DView.show{display:flex}
+  #cv3DCanvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none}
+  #cv3DCanvas.panning{cursor:move}
+  /* 导播台机位名单 */
+  .cv-cam-list{display:flex;flex-direction:column;gap:6px;max-height:280px;overflow:auto;margin-top:4px}
+  .cv-cam-row{display:grid;grid-template-columns:18px 1fr 96px 62px 62px 62px auto;gap:6px;align-items:center;padding:5px 8px;border:1px solid var(--cv-border);border-radius:var(--cv-radius-sm);background:var(--cv-panel)}
+  .cv-cam-row.on{border-color:var(--cv-accent);background:var(--cv-accent-soft)}
+  .cv-cam-row input,.cv-cam-row select{background:var(--gray-750);border:1px solid var(--gray-600);border-radius:5px;color:var(--cv-text);font-size:var(--fs-xs);padding:3px 4px;min-width:0;outline:none}
+  .cv-cam-row .cv-cam-name{width:100%}
+  .cv-cam-row .cv-cam-ops{display:flex;gap:4px;justify-content:flex-end}
+  .cv-cam-row .cv-cam-ops button{font-size:var(--fs-xs);padding:3px 6px;border:1px solid var(--cv-border);border-radius:5px;background:transparent;color:var(--cv-text-dim);cursor:pointer}
+  .cv-cam-row .cv-cam-ops button:hover{color:var(--cv-text);border-color:var(--cv-border-strong)}
+  .cv-cam-row .cv-cam-ops button.on{border-color:var(--cv-accent);color:var(--cv-accent-ink)}
+  .cv-cam-badge{display:inline-flex;align-items:center;gap:4px;margin:6px 10px 0;padding:2px 7px;border-radius:999px;background:var(--cv-accent-soft);border:1px solid var(--cv-accent);color:var(--cv-accent-ink);font-size:var(--fs-xs);max-width:calc(100% - 20px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  /* 本地语音生成：分段时长表 */
+  .cv-tts-seg{display:flex;align-items:center;gap:8px;padding:4px 8px;font-size:var(--fs-xs);color:var(--cv-text-dim);border-bottom:1px solid var(--cv-border)}
+  .cv-tts-seg b{color:var(--cv-text);font-weight:500}
+  .cv-tts-sec{font-variant-numeric:tabular-nums;color:var(--cv-accent-ink)}
+  /* 逐帧拉片：镜头表 */
+  .cv-shot-head{display:flex;align-items:center;gap: var(--space-4);margin-top: var(--space-5);padding:0 8px 4px;font-size: var(--fs-xs);color:var(--muted);border-bottom:1px solid var(--border)}
+  .cv-shot-head span:first-child{width:34px;flex:none}
+  .cv-shot-head span:nth-child(2){width:150px;flex:none}
+  .cv-shot-list{max-height:236px;overflow:auto;margin-top: var(--space-2)}
+  .cv-shot-row{display:flex;align-items:center;gap: var(--space-4);padding:5px 8px;border-radius:var(--cv-radius-sm);font-size: var(--fs-sm);color:var(--sub)}
+  .cv-shot-row:hover{background:var(--state-hover)}
+  .cv-shot-row.on{background:var(--cv-accent-soft);color:var(--cv-accent-ink)}
+  .cv-shot-no{width:34px;flex:none;color:var(--cv-text-dim);font-size: var(--fs-xs)}
+  .cv-shot-time{width:150px;flex:none;font-variant-numeric:tabular-nums}
+  .cv-shot-dur{width:72px;flex:none;color:var(--cv-text-dim);font-variant-numeric:tabular-nums}
+  .cv-shot-ops{margin-left:auto;display:flex;gap:6px}
+  .cv-shot-btn{font-size: var(--fs-xs);color:var(--cv-text-dim);padding:2px 8px;border:1px solid var(--cv-border);border-radius:var(--cv-radius-sm)}
+  .cv-shot-btn:hover{background:var(--state-hover);color:var(--text)}
+  .cv-shot-empty{padding:14px 8px;font-size: var(--fs-xs);color:var(--muted);text-align:center}
+  /* 音频：波形选区 + 切点微调 */
+  .cv-wave{display:block;width:100%;height:88px;background:var(--cv-panel);border:1px solid var(--cv-border);border-radius:var(--cv-radius-md);cursor:crosshair;touch-action:none}
+  .cv-wave-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px;font-size: var(--fs-xs);color:var(--muted)}
+  .cv-cut-list{max-height:180px;overflow:auto;margin-top: var(--space-3)}
+  .cv-cut-row{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:var(--cv-radius-sm);font-size: var(--fs-sm);color:var(--sub)}
+  .cv-cut-row:hover{background:var(--state-hover)}
+  .cv-cut-no{width:22px;flex:none;color:var(--cv-text-dim);font-size: var(--fs-xs)}
+  .cv-cut-time{width:82px;flex:none}
+  .cv-cut-db{flex:none;font-size: var(--fs-xs);color:var(--muted);font-variant-numeric:tabular-nums}
+  .cv-cut-ops{margin-left:auto;display:flex;gap:4px}
+  .cv-cut-btn{font-size: var(--fs-xs);color:var(--cv-text-dim);padding:1px 7px;border:1px solid var(--cv-border);border-radius:var(--cv-radius-sm)}
+  .cv-cut-btn:hover{background:var(--state-hover);color:var(--text)}
   .cv-panel textarea{width:100%;height:96px;resize:vertical;background:var(--gray-900);border:1px solid var(--border);border-radius:var(--cv-radius-md);padding:8px;color:var(--text);font-size: var(--fs-base);outline:none;font-family:inherit;line-height:1.55}
   /* 全部功能面板：按分组聚合的能力入口 */
   #cvAllFeaturesPanel{background:var(--panel);border-color:var(--border)}
@@ -1273,6 +1340,21 @@
   .cv-allf-item{text-align:left;font-size: var(--fs-sm);color:var(--sub);padding: var(--space-4) var(--space-5);border:1px solid var(--border);border-radius:var(--cv-radius-md);background:transparent;cursor:pointer;transition:background var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease)}
   .cv-allf-item:hover:not([aria-disabled="true"]){background:var(--state-hover);color:var(--text)}
   .cv-allf-item[aria-disabled="true"]{opacity:.4;color:var(--muted);cursor:not-allowed}
+  /* 角色造型室 / 剧本设定器 / 工具箱 */
+  .cv-panel .cv-row{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+  .cv-outfit-list{margin-top:8px;display:flex;flex-direction:column;gap:6px}
+  .cv-outfit-row{display:flex;align-items:center;gap:8px;padding:5px 8px;border:1px solid var(--cv-border);border-radius:var(--cv-radius-md);font-size:var(--fs-sm);color:var(--sub)}
+  .cv-outfit-row.on{border-color:var(--cv-accent);background:var(--cv-accent-soft);color:var(--cv-accent-ink)}
+  .cv-outfit-row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .cv-outfit-row .tg{font-size:var(--fs-xs);color:var(--cv-accent-ink);flex:none}
+  .cv-view-grid{margin-top:8px;display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+  .cv-view-cell{border:1px solid var(--cv-border);border-radius:var(--cv-radius-md);padding:6px;font-size:var(--fs-xs);color:var(--muted);display:flex;flex-direction:column;gap:4px}
+  .cv-view-cell img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:var(--cv-radius-sm);display:block}
+  .cv-view-cell .em{aspect-ratio:3/4;display:flex;align-items:center;justify-content:center;background:var(--card-hi);border-radius:var(--cv-radius-sm)}
+  .cv-ss-err{font-size:var(--fs-xs);color:#e5484d;min-height:14px}
+  .cv-ss-prompt{margin:0;padding:8px;max-height:140px;overflow:auto;background:var(--gray-900);border:1px solid var(--border);border-radius:var(--cv-radius-md);color:var(--sub);font-size:var(--fs-xs);line-height:1.6;white-space:pre-wrap;word-break:break-all;font-family:inherit}
+  .cv-tb-group + .cv-tb-group{margin-top:var(--space-5)}
+  .cv-tb-agent{margin-top:var(--space-5);padding-top:var(--space-4);border-top:1px solid var(--border);display:flex;align-items:center;gap:var(--space-4)}
   /* 切换视图：左下角菜单 + 故事板卡片流 */
   .cv-view-menu{left:0;right:auto;top:auto;bottom:36px;min-width:136px}
   .cv-view-menu button.on{color:var(--amber)}
@@ -1297,6 +1379,19 @@
   .cv-sb-card-text{font-size: var(--fs-xs);color:var(--muted);line-height:1.55;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
   .cv-sb-card-body .btn{margin-top:auto;align-self:flex-start;font-size: var(--fs-xs)}
   .cv-sb-empty{padding:64px 0;text-align:center;color:var(--muted);font-size: var(--fs-sm)}
+  .cv-sb-main{flex:1;display:flex;min-height:0}
+  .cv-dlg{width:326px;flex:none;display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--cv-border);background:var(--cv-panel-veil)}
+  .cv-dlg-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid var(--cv-border)}
+  .cv-dlg-head .btn,.cv-dlg-head select{font-size: var(--fs-xs);padding:3px 7px;max-width:150px}
+  .cv-dlg-body{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
+  .cv-dlg-empty{color:var(--muted);font-size: var(--fs-xs);line-height:1.75}
+  .cv-dlg-msg{max-width:94%;padding:8px 10px;border-radius:9px;font-size: var(--fs-xs);line-height:1.65;white-space:pre-wrap;word-break:break-word}
+  .cv-dlg-msg.user{align-self:flex-end;background:rgba(120,150,255,.2);color:var(--text)}
+  .cv-dlg-msg.assistant{align-self:flex-start;background:var(--card-hi);color:var(--text)}
+  .cv-dlg-act{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+  .cv-dlg-act .btn{font-size: var(--fs-xs);padding:3px 8px}
+  .cv-dlg-input{display:flex;gap:8px;align-items:flex-end;padding:10px 12px;border-top:1px solid var(--cv-border)}
+  .cv-dlg-input textarea{flex:1;min-height:54px;max-height:130px;resize:vertical;font-size: var(--fs-xs)}
   /* 素材广场：8 个分类 tab + 本地素材卡片 */
   #cvAssetSquarePanel{background:var(--panel);border-color:var(--border)}
   .cv-sq-tabs{display:flex;flex-wrap:wrap;gap:2px;border-bottom:1px solid var(--border);padding-bottom:6px;margin-bottom:10px}
@@ -1307,7 +1402,7 @@
   .cv-sq-hint{font-size: var(--fs-xs);color:var(--muted)}
   .cv-sq-toolbar .btn{margin-left:auto;flex:none}
   .cv-sq-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap: var(--space-3)}
-  .cv-sq-card{display:flex;flex-direction:column;border:1px solid var(--border);border-radius:var(--cv-radius-md);background:var(--card-hi);overflow:hidden;cursor:pointer;text-align:left}
+  .cv-sq-card{display:flex;flex-direction:column;border:1px solid var(--border);border-radius:var(--cv-radius-md);background:var(--card-hi);overflow:hidden;cursor:pointer;text-align:left;position:relative}
   .cv-sq-card:hover{border-color:var(--cv-border-strong)}
   .cv-sq-thumb{aspect-ratio:4/3;background:var(--panel);display:flex;align-items:center;justify-content:center;overflow:hidden;color:var(--muted);font-size: var(--fs-xs)}
   .cv-sq-thumb img{width:100%;height:100%;object-fit:cover;display:block}
@@ -1315,6 +1410,10 @@
   .cv-sq-swatch i{flex:1}
   .cv-sq-card-name{padding:6px 8px;font-size: var(--fs-xs);color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .cv-sq-card:hover .cv-sq-card-name{color:var(--text)}
+  .cv-sq-fav{position:absolute;right:6px;top:6px;width:22px;height:22px;display:flex;align-items:center;justify-content:center;border-radius:999px;background:rgba(0,0,0,.45);color:#cfd3da;font-size: var(--fs-sm);line-height:1;cursor:pointer}
+  .cv-sq-fav.on{color:#ffcf5a}
+  .cv-sq-fav:hover{background:rgba(0,0,0,.68)}
+  .cv-sq-thumb img{width:100%;height:100%;object-fit:cover;display:block}
   .cv-sq-empty{grid-column:1/-1;padding:36px 0;text-align:center;color:var(--muted);font-size: var(--fs-sm)}
   /* 发布与分享：分享 / 发布两 tab */
   #cvPublishPanel{background:var(--panel);border-color:var(--border)}
@@ -1559,8 +1658,8 @@
   :root[data-theme="light"] .cv-rail,:root[data-theme="light"] .cv-gen,:root[data-theme="light"] .cv-dock,:root[data-theme="light"] .cv-panel,:root[data-theme="light"] .cv-menu,:root[data-theme="light"] .proj-menu,:root[data-theme="light"] .palette,:root[data-theme="light"] .agent-panel{background:rgba(255,255,255,.96);border-color:var(--gray-100)}
   :root[data-theme="light"] .cv-tb-title,:root[data-theme="light"] .cv-btn,:root[data-theme="light"] .cv-dock-head,:root[data-theme="light"] .cv-menu button,:root[data-theme="light"] .proj-menu button{color:var(--gray-600)}
   :root[data-theme="light"] .cv-btn:hover,:root[data-theme="light"] .cv-menu button:hover,:root[data-theme="light"] .proj-menu button:hover,:root[data-theme="light"] .palette .item:hover{background:var(--gray-50);color:var(--gray-850)}
-  :root[data-theme="light"] .seg,:root[data-theme="light"] .cv-stage,:root[data-theme="light"] .cv-dock-tools input{background:var(--gray-50);border-color:var(--gray-100);color:var(--gray-600)}
-  :root[data-theme="light"] .seg-btn.active,:root[data-theme="light"] .cv-camera-presets button,:root[data-theme="light"] .cv-dock-actions button{background:#e8e8e2;color:var(--gray-600)}
+  :root[data-theme="light"] .seg,:root[data-theme="light"] .cv-dock-tools input{background:var(--gray-50);border-color:var(--gray-100);color:var(--gray-600)}
+  :root[data-theme="light"] .seg-btn.active{background:#e8e8e2;color:var(--gray-600)}
   :root[data-theme="light"] .cv-node,:root[data-theme="light"] .settings-sheet{box-shadow:0 16px 42px rgba(50,45,30,.12)}
   :root[data-theme="light"] .settings-switch span{background:#d6d6d0;border-color:var(--ctl-border-strong)}
   :root[data-theme="light"] .settings-switch span::after{background:var(--gray-0)}
@@ -2444,9 +2543,12 @@
 
         <div class="cv-topbar">
           <button class="cv-tb-home" id="cvHome" title="返回首页">◀</button>
-          <div class="cv-tb-title" id="cvProjName">未命名项目</div>
-          <button class="cv-tb-btn" id="cvTbProject">项目</button>
+          <button class="cv-tb-btn" id="cvTbProject" title="项目菜单：重命名 / 复制 / 删除 / 导出" aria-haspopup="menu" aria-expanded="false">项目</button>
+          <div class="cv-tb-title" id="cvProjName" title="双击就地重命名">未命名项目</div>
+          <button class="cv-tb-btn" id="cvAllCanvasBtn" title="全部画布：列出本机所有项目并切换" aria-haspopup="dialog">全部画布</button>
+          <button class="cv-tb-btn" id="cvNewCanvasBtn" title="新建画布：新建项目并直接进入画布">新建画布</button>
           <button class="cv-tb-btn" id="cvTbAssets">资产管理</button>
+          <button class="cv-tb-btn" id="cvTutorial" title="教程：打开设置中心的新手跟练">教程</button>
           <span class="cv-tb-count" id="cvNodeCount">节点 0</span>
           <span class="cv-tb-saved" id="cvSaved">已保存</span>
           <div class="cv-tb-right">
@@ -2464,9 +2566,19 @@
             <button class="cv-tb-btn" id="cvTbHistory">生成历史</button>
             <button class="cv-tb-btn" id="cvAssetSquare" title="素材广场：从本地预设与提示词模板取用">素材广场</button>
             <button class="cv-tb-btn" id="cvPublish" title="发布与分享：访问控制、分享摘要与项目目录" aria-label="发布与分享" data-permission-trigger>发布与分享</button>
+            <button class="cv-tb-btn" id="cv3DBox" title="3D-BOX：把画布节点映射成三维空间盒预览（WebGL 自研）">3D-BOX</button>
             <button class="cv-tb-btn" id="cvAllFunc" title="全部功能：视频 / 图片 / 音频 / 小工具能力入口">全部功能</button>
             <button class="cv-tb-btn" id="cvTbMore">更多</button>
           </div>
+        </div>
+
+        <!-- 项目菜单：重命名 / 复制 / 删除 / 导出 / 项目库 -->
+        <div class="cv-pop cv-proj-pop" id="cvProjMenu" role="menu" aria-label="项目菜单">
+          <button type="button" role="menuitem" data-proj="rename">重命名</button>
+          <button type="button" role="menuitem" data-proj="duplicate">复制项目</button>
+          <button type="button" role="menuitem" data-proj="delete">删除项目</button>
+          <button type="button" role="menuitem" data-proj="export">导出项目</button>
+          <button type="button" role="menuitem" data-proj="list">项目库</button>
         </div>
 
         <!-- 左侧工具轨 -->
@@ -2479,6 +2591,7 @@
           <button class="cv-rb" id="cvAddVideo" title="视频">▶<span>视频</span></button>
           <button class="cv-rb" id="cvAddVideoGen" title="视频生成节点：使用 ComfyUI 工作流或 Seedance 直连，可接入首帧图片">影<span>视频生成</span></button>
           <button class="cv-rb" id="cvAddAudio" title="音频">♪<span>音频</span></button>
+          <button class="cv-rb" id="cvTts" title="本地语音生成（Edge-TTS）：文本转配音并落成音频节点">声<span>配音</span></button>
           <button class="cv-rb" id="cvTimeline" title="时间线">≡<span>时间线</span></button>
           <button class="cv-rb" id="cvAddSubject" title="主体">☺<span>主体</span></button>
           <button class="cv-rb" id="cv3D" title="3D 导演台">◆<span>3D</span></button>
@@ -2495,6 +2608,16 @@
           <button data-more="export">导出成片</button>
           <button data-more="undo">撤销</button>
           <button data-more="redo">重做</button>
+          <button data-more="exportset">导出设置</button>
+          <button data-more="saveother">保存到其他画布</button>
+          <button data-more="allcanvas">全部画布</button>
+          <button data-more="fit">适应视图</button>
+          <button data-more="arrange">整理画布</button>
+          <button data-more="clearsel">清空选择</button>
+          <button data-more="newcanvas">新建画布</button>
+          <button data-more="tutorial">教程</button>
+          <button data-more="shortcuts">快捷键</button>
+          <button data-more="settings">设置</button>
         </div>
 
         <!-- 底部左下：选择 / 小地图 / 显示连线 / 缩放 / 切换视图 -->
@@ -2502,6 +2625,7 @@
           <button class="cv-bl" id="cvToolSelect" title="选择工具">▣</button>
           <button class="cv-bl" id="cvToolHand" title="移动画布">✥</button>
           <button class="cv-bl" id="cvMiniToggle" title="小地图">▦</button>
+          <button class="cv-bl" id="cvCutDock" title="剪辑坞：画布内常驻时间线" aria-expanded="false">✂</button>
           <button class="cv-bl active" id="cvEdgeToggle" title="显示连线">⇢</button>
           <div class="cv-zoomctl">
             <button class="cv-bl" id="cvFit" title="适配画布">⤢</button>
@@ -2560,15 +2684,32 @@
           </div>
         </div>
 
-        <!-- 故事板：按分镜组渲染的卡片流（非对话式分镜板） -->
+        <!-- 故事板：左侧对话式分镜板（新对话 / 本地 / 历史对话），右侧分镜卡片流 -->
         <div class="cv-sb" id="cvStoryboardView" aria-hidden="true">
           <div class="cv-sb-head">
             <button class="cv-sb-back" id="cvSbBack" type="button">返回节点画布</button>
             <span class="cv-sb-title">故事板</span>
-            <span class="cv-sb-note">按分镜组顺序排列，卡片流</span>
+            <span class="cv-sb-note">左侧对话拆镜，右侧按分镜组排列</span>
             <span class="cv-sb-esc">按 ESC 退出</span>
           </div>
-          <div class="cv-sb-body" id="cvSbBody"></div>
+          <div class="cv-sb-main">
+            <aside class="cv-dlg" id="cvSbDialog" aria-label="分镜对话">
+              <div class="cv-dlg-head">
+                <button class="btn" id="cvDlgNew" type="button">新对话</button>
+                <select id="cvDlgMode" aria-label="对话模式">
+                  <option value="local">本地</option>
+                  <option value="model">模型接入</option>
+                </select>
+                <select id="cvDlgHistory" aria-label="历史对话"><option value="">暂无历史对话</option></select>
+              </div>
+              <div class="cv-dlg-body" id="cvDlgBody"></div>
+              <div class="cv-dlg-input">
+                <textarea id="cvDlgText" aria-label="分镜对话输入" placeholder="描述要拆的分镜，例如：夜雨街头，陈默点燃香烟；法医办公室，林岚翻开卷宗"></textarea>
+                <button class="btn primary" id="cvDlgSend" type="button">发送</button>
+              </div>
+            </aside>
+            <div class="cv-sb-body" id="cvSbBody"></div>
+          </div>
         </div>
 
         <!-- 图层面板：按 z 从高到低列出全部节点 -->
@@ -2637,22 +2778,6 @@
         </div>
 
         <!-- 左轨内嵌面板 -->
-        <aside class="cv-dock cv-dock-3d" id="cvDock3d">
-          <div class="cv-dock-head"><b>3D 导演台</b><button data-dock-close="cvDock3d">✕</button></div>
-          <div class="cv-dock-body">
-            <div class="cv-dock-note" id="cv3dTarget">先选中一个图片或视频节点</div>
-            <div class="cv-stage"><div class="cv-stage-floor"></div><div class="cv-stage-shot" id="cv3dShot">机位预览</div></div>
-            <div class="cv-camera-presets">
-              <button data-camera="front">正面</button><button data-camera="left">左侧</button>
-              <button data-camera="right">右侧</button><button data-camera="top">俯拍</button>
-            </div>
-            <label class="cv-slider">左右环绕 <input id="cv3dPan" type="range" min="-35" max="35" step="1" value="0" /><b id="cv3dPanValue">0°</b></label>
-            <label class="cv-slider">俯仰 <input id="cv3dTilt" type="range" min="-25" max="25" step="1" value="0" /><b id="cv3dTiltValue">0°</b></label>
-            <label class="cv-slider">推拉 <input id="cv3dZoom" type="range" min="80" max="130" step="1" value="100" /><b id="cv3dZoomValue">100%</b></label>
-            <div class="cv-dock-actions"><button id="cv3dApply">应用到选中节点</button><button id="cv3dReset">重置机位</button></div>
-          </div>
-        </aside>
-
         <aside class="cv-dock cv-dock-assets" id="cvDockAssets">
           <div class="cv-dock-head"><b>资产库</b><button data-dock-close="cvDockAssets">✕</button></div>
           <div class="cv-dock-tools"><input id="cvAssetFilter" placeholder="搜索素材…" /><button id="cvAssetUpload">导入</button></div>
@@ -2661,11 +2786,13 @@
         </aside>
 
         <aside class="cv-dock cv-dock-timeline" id="cvDockTimeline">
-          <div class="cv-dock-head"><b>时间线</b><span id="cvTlMeta"></span>
-            <button id="cvTlAdd">＋素材</button><button id="cvTlBoard">按分镜铺轨</button>
-            <button id="cvTlEdit">完整编辑器</button><button data-dock-close="cvDockTimeline">✕</button>
+          <div class="cv-dock-head"><b>剪辑坞</b><span id="cvTlMeta"></span>
+            <button id="cvTlPlay">▶ 播放</button><button id="cvTlDel">删除片段</button>
+            <button id="cvTlExport">导出成片</button><button id="cvTlEdit">完整编辑器</button>
+            <button data-dock-close="cvDockTimeline">✕</button>
           </div>
-          <div class="cv-tl-list" id="cvTlList"></div>
+          <div class="cv-tl-strip" id="cvTlList"></div>
+          <div class="cv-tl-foot" id="cvTlFoot">拖拽片段块可调顺序，拖两端改入点 / 出点；点片段可选中节点</div>
         </aside>
 
         <!-- 顶栏搜索 -->
@@ -2705,18 +2832,38 @@
               </label>
               <label style="display:flex;flex-direction:column;gap:4px;min-width:0">
                 <span class="sect-t" style="margin:0">画质</span>
-                <select class="mini-input" id="exQuality" style="width:100%;min-width:0" disabled>
-                  <option value="standard">标准</option>
-                  <option value="high">高</option>
-                  <option value="original">原始</option>
+                <select class="mini-input" id="exQuality" style="width:100%;min-width:0">
+                  <option value="18">高 · CRF 18</option>
+                  <option value="23">中 · CRF 23</option>
+                  <option value="28">低 · CRF 28</option>
                 </select>
               </label>
               <label style="display:flex;flex-direction:column;gap:4px;min-width:0">
                 <span class="sect-t" style="margin:0">格式</span>
                 <select class="mini-input" id="exFormat" style="width:100%;min-width:0">
-                  <option value="mp4">MP4</option>
-                  <option value="gif" disabled>GIF（暂不支持）</option>
+                  <option value="mp4">MP4（H.264）</option>
+                  <option value="gif">GIF（动图）</option>
                 </select>
+              </label>
+            </div>
+            <div id="exGifRow" style="display:none;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:8px">
+              <label style="display:flex;flex-direction:column;gap:4px;min-width:0">
+                <span class="sect-t" style="margin:0">GIF 帧率</span>
+                <select class="mini-input" id="exGifFps" style="width:100%;min-width:0">
+                  <option value="8">8 fps</option>
+                  <option value="12" selected>12 fps</option>
+                  <option value="15">15 fps</option>
+                </select>
+              </label>
+              <label style="display:flex;flex-direction:column;gap:4px;min-width:0">
+                <span class="sect-t" style="margin:0">GIF 宽度</span>
+                <select class="mini-input" id="exGifWidth" style="width:100%;min-width:0">
+                  <option value="480" selected>480 px</option>
+                  <option value="720">720 px</option>
+                </select>
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--gray-250);padding-top:16px;min-width:0">
+                <input type="checkbox" id="exGifLoop" checked /> 循环播放
               </label>
             </div>
             <div class="cv-status" id="exHint" style="margin:-2px 0 8px"></div>
@@ -2838,16 +2985,30 @@
               </div>
             </div>
             <div style="margin-top:12px">
-              <div class="sect-t">扩图（四边像素）</div>
-              <div style="display:flex;gap:6px;align-items:center">
-                <input class="mini-input" id="opPad" type="number" min="1" max="512" step="1" value="128" style="width:88px" />
-                <select class="mini-input" id="opMode" style="flex:1">
-                  <option value="replicate">边缘延展</option>
-                  <option value="reflect">镜像反射</option>
-                </select>
-                <button class="btn" id="imgRunOutpaint">扩图</button>
+              <div class="sect-t">扩图</div>
+              <div class="cv-seg" id="opSegs" role="tablist" aria-label="扩图方式">
+                <button type="button" class="cv-seg-btn on" data-op="local" role="tab" aria-selected="true">本地延展</button>
+                <button type="button" class="cv-seg-btn" data-op="ai" role="tab" aria-selected="false">AI 扩图</button>
               </div>
-              <div style="font-size:10.5px;color:var(--muted);margin-top:6px">AI 内容扩图可在 ComfyUI 面板用重绘工作流完成</div>
+              <div id="opLocal">
+                <div style="display:flex;gap:6px;align-items:center">
+                  <input class="mini-input" id="opPad" type="number" min="1" max="512" step="1" value="128" style="width:88px" />
+                  <select class="mini-input" id="opMode" style="flex:1">
+                    <option value="replicate">边缘延展</option>
+                    <option value="reflect">镜像反射</option>
+                  </select>
+                  <button class="btn" id="imgRunOutpaint">扩图</button>
+                </div>
+                <div style="font-size:10.5px;color:var(--muted);margin-top:6px">本地按像素把四边各延展 pad 像素，不改变原画面内容</div>
+              </div>
+              <div id="opAi" style="display:none">
+                <div style="display:flex;gap:6px;align-items:center">
+                  <input class="mini-input" id="opAiPad" type="number" min="1" max="512" step="1" value="128" style="width:88px" aria-label="每边扩展像素" />
+                  <button class="btn primary" id="imgRunAiOutpaint" style="margin-left:auto">AI 扩图</button>
+                </div>
+                <textarea id="opAiPrompt" rows="2" placeholder="描述被扩出的边缘内容，例如：延续的街道与天空" style="width:100%;height:52px;margin-top:6px;background:#141414;border:1px solid var(--border);border-radius:8px;padding:7px 9px;color:#dcdcdc;font-size:12px;outline:none;font-family:inherit"></textarea>
+                <div style="font-size:10.5px;color:var(--muted);margin-top:6px">先本地延展到目标尺寸，再由设置 → 模型接入的图片接口补全边缘；未配置接口时会明确提示，不伪造结果</div>
+              </div>
             </div>
             <div style="margin-top:12px">
               <div class="sect-t">局部重绘 / 图生图</div>
@@ -2856,9 +3017,44 @@
                 <input class="mini-input" id="imgMaskName" placeholder="蒙版（可选）" style="flex:1" readonly />
                 <button class="btn" id="imgMaskPick">选蒙版</button>
                 <button class="btn primary" id="imgEdit">重绘</button>
+                <button class="btn" id="imgLocalRedraw" title="用上方面积区域的周围像素模糊填充，不按提示词生成内容">本地兜底</button>
               </div>
+              <div style="font-size:10.5px;color:var(--muted);margin-top:6px">「重绘」走图片接口按提示词生成；「本地兜底」只用上方 x/y/w/h 区域的周围像素模糊填充，不生成新内容</div>
             </div>
             <div class="cv-status" id="imgStatus"></div>
+          </div>
+        </div>
+
+        <!-- 元素编辑：框选对象后提取 / 移动 / 复制 / 删除（按原图像素计算，结果落新节点） -->
+        <div class="cv-panel" id="cvElementPanel" style="width:560px">
+          <div class="cp-head">元素编辑
+            <span style="color:var(--muted);font-size:11px" id="elTarget"></span>
+            <button class="btn" id="cvElementClose" style="margin-left:auto;padding:2px 8px;font-size:11px">收起</button>
+          </div>
+          <div class="cp-body">
+            <div style="font-size:10.5px;color:var(--muted)">在图上拖动框选一个元素；框内拖动可整体挪动选框。所有操作都按原图像素计算，结果落成新节点，原图不动。</div>
+            <canvas id="elCanvas" width="480" height="270" aria-label="元素框选画布" style="width:100%;height:auto;display:block;margin-top:8px;border:1px solid var(--border);border-radius:8px;cursor:move"></canvas>
+            <div class="cv-set-row" style="margin-top:8px"><span>框选（原图像素）</span>
+              <span style="display:flex;gap:5px;align-items:center">
+                <input class="mini-input" id="elX" type="number" min="0" step="1" aria-label="框选 X" style="width:64px" />
+                <input class="mini-input" id="elY" type="number" min="0" step="1" aria-label="框选 Y" style="width:64px" />
+                <input class="mini-input" id="elW" type="number" min="1" step="1" aria-label="框选宽" style="width:64px" />
+                <input class="mini-input" id="elH" type="number" min="1" step="1" aria-label="框选高" style="width:64px" />
+              </span>
+            </div>
+            <div class="cv-set-row"><span>偏移（像素）</span>
+              <span style="display:flex;gap:5px;align-items:center">
+                <input class="mini-input" id="elDx" type="number" step="1" value="80" aria-label="水平偏移" style="width:72px" />
+                <input class="mini-input" id="elDy" type="number" step="1" value="0" aria-label="垂直偏移" style="width:72px" />
+              </span>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+              <button class="btn" id="elExtract">提取为独立节点</button>
+              <button class="btn" id="elMove">移动并应用</button>
+              <button class="btn" id="elCopyBtn">复制并应用</button>
+              <button class="btn" id="elDelete">删除并填充</button>
+            </div>
+            <div class="cv-status" id="elStatus"></div>
           </div>
         </div>
 
@@ -2884,6 +3080,8 @@
             </div>
             <div id="cvCloudHint" style="font-size:10.5px;color:var(--muted);margin-top:8px;line-height:1.6"></div>
             <div style="display:flex;gap:6px;margin-top:10px;align-items:center">
+              <button class="btn" id="cvCloudLayers" style="display:none">导出分层文件</button>
+              <button class="btn" id="cvCloudBatch" style="display:none">批量生成</button>
               <button class="btn primary" id="cvCloudRun" style="margin-left:auto">执行</button>
             </div>
             <div class="cv-status" id="cvCloudStatus"></div>
@@ -2995,6 +3193,154 @@
           <div class="cp-body" id="cvAllfBody"></div>
         </div>
 
+        <!-- 角色造型室：换装条目 + 四视角生成 + 三视图合成（落在角色节点 outfits / views） -->
+        <div class="cv-panel" id="cvCharPanel" style="width:540px">
+          <div class="cp-head">角色造型室
+            <span class="cv-sq-hint" id="chrTarget"></span>
+            <button class="btn" id="cvCharClose" style="margin-left:auto;padding:2px 8px;font-size:11px">收起</button>
+          </div>
+          <div class="cp-body">
+            <div class="sect-t">换装 / 外观</div>
+            <div class="cv-set-row"><span>名称</span>
+              <input class="mini-input" id="chrOutfitName" style="width:200px" placeholder="如 常服 / 战袍" aria-label="服饰名称" />
+            </div>
+            <div class="cv-set-row" style="align-items:flex-start"><span>提示词</span>
+              <textarea id="chrOutfitPrompt" rows="2" style="width:300px;height:64px" placeholder="如 深蓝工装夹克、黑色针织衫、磨损皮靴" aria-label="服饰提示词"></textarea>
+            </div>
+            <div class="cv-set-row"><span>参考图（可选）</span>
+              <span style="display:flex;align-items:center;gap:8px">
+                <button class="btn" id="chrOutfitRef" type="button">选择参考图</button>
+                <span class="cv-sq-hint" id="chrOutfitRefName">未选择</span>
+              </span>
+            </div>
+            <div class="cv-row">
+              <button class="btn primary" id="chrOutfitAdd" type="button">添加服饰</button>
+              <button class="btn" id="chrOutfitCancel" type="button">清空草稿</button>
+            </div>
+            <div class="cv-outfit-list" id="chrOutfitList"></div>
+            <div class="cv-status" id="chrStatus"></div>
+            <div class="sect-t" style="border-top:1px solid var(--border);padding-top:10px;margin-top:8px">多视图</div>
+            <div class="cv-row">
+              <button class="btn primary" id="chrViewsAll" type="button">生成四视角</button>
+              <button class="btn" id="chrTriView" type="button">合成三视图</button>
+            </div>
+            <div class="cv-view-grid" id="chrViewList"></div>
+            <div class="cv-status" id="chrViewStatus"></div>
+          </div>
+        </div>
+
+        <!-- 剧本设定器：结构化设定写回脚本节点 setting，并可固定规则拼成提示词 -->
+        <div class="cv-panel" id="cvScriptSetPanel" style="width:560px">
+          <div class="cp-head">剧本设定器
+            <span class="cv-sq-hint" id="ssTarget"></span>
+            <button class="btn" id="cvScriptSetClose" style="margin-left:auto;padding:2px 8px;font-size:11px">收起</button>
+          </div>
+          <div class="cp-body">
+            <div class="cv-set-row"><span>题材</span>
+              <input class="mini-input" id="ssGenre" style="width:260px" placeholder="如 都市悬疑 / 古装武侠" aria-label="题材" />
+            </div>
+            <div class="cv-set-row"><span>基调</span>
+              <input class="mini-input" id="ssTone" style="width:260px" placeholder="如 冷峻克制，克制的幽默" aria-label="基调" />
+            </div>
+            <div class="cv-set-row"><span>目标时长（秒）</span>
+              <span style="display:flex;align-items:center;gap:8px">
+                <input class="mini-input" id="ssDuration" type="number" min="1" step="1" style="width:120px" placeholder="如 90" aria-label="目标时长秒" />
+                <span class="cv-ss-err" id="ssDurErr"></span>
+              </span>
+            </div>
+            <div class="cv-set-row"><span>受众</span>
+              <input class="mini-input" id="ssAudience" style="width:260px" placeholder="如 18–30 岁都市观众" aria-label="受众" />
+            </div>
+            <div class="cv-set-row" style="align-items:flex-start"><span>主要角色<br><span class="cv-sq-hint">每行 名称|定位|动机</span></span>
+              <textarea id="ssCast" rows="3" style="width:300px;height:72px" placeholder="林岚|女主角，法医|查明姐姐死因" aria-label="主要角色"></textarea>
+            </div>
+            <div class="cv-set-row"><span>世界观一句话</span>
+              <input class="mini-input" id="ssWorld" style="width:260px" placeholder="如 近未来城市，记忆可被买卖" aria-label="世界观" />
+            </div>
+            <div class="cv-set-row" style="align-items:flex-start"><span>禁忌清单<br><span class="cv-sq-hint">每行一条</span></span>
+              <textarea id="ssBans" rows="2" style="width:300px;height:56px" placeholder="不出现血腥特写" aria-label="禁忌清单"></textarea>
+            </div>
+            <div class="cv-set-row"><span>参考风格</span>
+              <input class="mini-input" id="ssStyle" style="width:260px" placeholder="如 类似《漫长的季节》的写实质感" aria-label="参考风格" />
+            </div>
+            <div class="cv-row">
+              <button class="btn" id="ssSave" type="button">保存设定</button>
+              <button class="btn primary" id="ssApply" type="button">套用到提示词</button>
+              <button class="btn" id="ssClear" type="button">清空设定</button>
+            </div>
+            <div class="cv-status" id="ssStatus"></div>
+            <div class="sect-t" style="margin-top:8px">拼装结果预览（固定规则）</div>
+            <pre class="cv-ss-prompt" id="ssPromptPreview"></pre>
+          </div>
+        </div>
+
+        <!-- 工具箱：视频 / 音频 / 图片本地媒体处理入口，点击直接打开对应面板 -->
+        <div class="cv-panel" id="cvToolboxPanel" style="width:600px">
+          <div class="cp-head">工具箱
+            <span class="cv-sq-hint">本地媒体处理 · 选中节点后点击直接打开对应面板</span>
+            <button class="btn" id="cvToolboxClose" style="margin-left:auto;padding:2px 8px;font-size:11px">收起</button>
+          </div>
+          <div class="cp-body">
+            <div id="cvToolboxBody"></div>
+            <div class="cv-tb-agent">
+              <button class="btn" id="cvToolboxAgent" type="button">交给 Agent</button>
+              <span class="cv-sq-hint">把当前任务写成提示词卡，跳到 Studios 工具页交给 Agent</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 导播台（多机位）：机位数据写回导演台节点 cameras / activeCamera -->
+        <div class="cv-panel" id="cvDirectorPanel" style="width:720px">
+          <div class="cp-head">导播台（多机位）
+            <span class="cv-sq-hint" id="drTarget"></span>
+            <button class="btn" id="cvDirectorClose" style="margin-left:auto;padding:2px 8px;font-size:11px">收起</button>
+          </div>
+          <div class="cp-body">
+            <div class="cv-sq-hint" id="drScene"></div>
+            <div class="cv-cam-list" id="drCamList"></div>
+            <div class="cv-row">
+              <button class="btn" id="drAddCam" type="button">＋ 添加机位</button>
+              <button class="btn primary" id="drRender" type="button">按机位出图</button>
+              <button class="btn" id="drClearCams" type="button">清空机位</button>
+            </div>
+            <div class="cv-status" id="drStatus"></div>
+            <div class="cv-sq-hint" style="margin-top:4px">机位切换只改取景参数与画布角标；「按机位出图」对每个机位各走一次图生图（提示词带机位参数），未配置图片接口时不会生成假图。</div>
+          </div>
+        </div>
+
+        <!-- 本地语音生成：本机 Edge-TTS 合成，产物直接落成音频节点 -->
+        <div class="cv-panel" id="cvTtsPanel" style="width:520px">
+          <div class="cp-head">本地语音生成
+            <span class="cv-sq-hint">本机 Edge-TTS</span>
+            <button class="btn" id="cvTtsClose" style="margin-left:auto;padding:2px 8px;font-size:11px">收起</button>
+          </div>
+          <div class="cp-body">
+            <textarea id="cvTtsText" rows="4" placeholder="输入台词或旁白；勾选「逐句生成」时按换行拆成多段"></textarea>
+            <div class="cv-set-row"><span>音色</span>
+              <select id="cvTtsVoice" style="max-width:300px"></select>
+            </div>
+            <div class="cv-set-row"><span>语速</span>
+              <select id="cvTtsRate">
+                <option value="-40%">-40%</option>
+                <option value="-20%">-20%</option>
+                <option value="+0%" selected>+0%</option>
+                <option value="+20%">+20%</option>
+                <option value="+40%">+40%</option>
+              </select>
+            </div>
+            <div class="cv-range"><span>音量</span><input class="mini-input" type="range" id="cvTtsVolume" min="-50" max="50" step="5" value="0" aria-label="音量" /><b id="cvTtsVolumeV">0%</b></div>
+            <label class="cv-set-ck"><input type="checkbox" id="cvTtsSplit" checked /> 逐句生成（按换行拆段，每段落一个音频节点）</label>
+            <div class="cv-row">
+              <button class="btn primary" id="cvTtsRun" type="button">生成</button>
+              <button class="btn" id="cvTtsRefresh" type="button">刷新音色</button>
+              <span class="cv-sq-hint" id="cvTtsVoiceHint"></span>
+            </div>
+            <div class="cv-status" id="cvTtsStatus"></div>
+            <div id="cvTtsSegs"></div>
+            <div class="cv-sq-hint" style="margin-top:6px">边界：音乐生成需云端音乐模型，本机只做语音合成；未装 edge-tts 或断网时会显示后端错误原文，可改用导入本地音频。</div>
+          </div>
+        </div>
+
         <!-- 素材广场：数据来自本机预设库与提示词模板，不联网 -->
         <div class="cv-panel" id="cvAssetSquarePanel" style="width:680px">
           <div class="cp-head">素材广场
@@ -3004,7 +3350,9 @@
           <div class="cp-body">
             <div class="cv-sq-tabs" id="cvAssetSquareTabs" role="tablist" aria-label="素材分类"></div>
             <div class="cv-sq-toolbar">
+              <input class="mini-input" id="cvSqSearch" placeholder="搜素材（名称 / 说明）" aria-label="搜索素材" style="width:200px" />
               <span class="cv-sq-hint" id="cvAssetSquareHint"></span>
+              <button class="btn" id="cvSqImport" type="button" style="margin-left:auto">导入本地素材</button>
               <button class="btn" id="cvAssetSquareCreateRole" type="button">创建角色</button>
             </div>
             <div class="cv-sq-grid" id="cvAssetSquareGrid"></div>
@@ -3028,6 +3376,7 @@
               <div class="cv-share-member"><span class="cv-share-owner">本</span>所有者：本机用户</div>
               <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
                 <button class="btn primary" id="cvShareCopy" type="button">复制分享摘要</button>
+                <button class="btn" id="cvShareBundle" type="button">导出分享包</button>
                 <button class="btn" id="cvShareOpenDir" type="button">打开项目目录</button>
               </div>
               <div class="cv-status" id="cvShareStatus"></div>
@@ -3037,6 +3386,32 @@
               <div style="display:flex;justify-content:flex-end;margin-top:10px">
                 <button class="btn" id="cvPublishRun" type="button" disabled title="离线模式不可发布">发布</button>
               </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 全部画布：列出本机所有项目，点击即切换画布 -->
+        <div class="cv-panel" id="cvAllCanvasPanel" style="width:440px">
+          <div class="cp-head">全部画布
+            <span style="color:var(--muted);font-size:11px" id="cvAllCanvasHint"></span>
+            <button class="btn" id="cvAllCanvasClose" style="margin-left:auto;padding:2px 8px;font-size:11px">收起</button>
+          </div>
+          <div class="cp-body">
+            <div class="cv-canvas-list" id="cvAllCanvasList"></div>
+            <div class="cv-status" id="cvAllCanvasStatus"></div>
+          </div>
+        </div>
+
+        <!-- 通用二次确认：删除等破坏性操作统一走这里 -->
+        <div class="cv-panel" id="cvConfirmPanel" style="width:430px" role="dialog" aria-modal="true" aria-labelledby="cvConfirmTitle">
+          <div class="cp-head"><span id="cvConfirmTitle">请确认</span>
+            <button class="btn" id="cvConfirmClose" style="margin-left:auto;padding:2px 8px;font-size:11px">关闭</button>
+          </div>
+          <div class="cp-body">
+            <div class="cv-confirm-msg" id="cvConfirmMsg"></div>
+            <div class="cv-confirm-actions">
+              <button class="btn" id="cvConfirmCancel" type="button">取消</button>
+              <button class="btn primary" id="cvConfirmOk" type="button">确认</button>
             </div>
           </div>
         </div>
@@ -3137,7 +3512,48 @@
             <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
               <button class="btn primary" id="panoApply">拼接并生成新节点</button>
             </div>
+            <div style="margin-top:14px;padding-top:10px;border-top:1px solid var(--cv-border)">
+              <div class="sect-t">全景浏览</div>
+              <div style="display:flex;gap:8px;align-items:center">
+                <span style="flex:1;font-size:10.5px;color:var(--muted);line-height:1.55">把选中全景图按等距圆柱投影球面浏览：拖拽旋转、滚轮调 FOV、Esc 退出</span>
+                <button class="btn" id="panoView">全景浏览</button>
+              </div>
+              <div style="font-size:10.5px;color:var(--muted);margin-top:6px">8K 球面全景生成需云端全景模型，本机只做本地拼接与浏览</div>
+            </div>
+            <div style="margin-top:14px;padding-top:10px;border-top:1px solid var(--cv-border)">
+              <div class="sect-t">720° 全景生成（本地投影）</div>
+              <div class="cv-set-row"><span>投影方式</span>
+                <select id="panoProject">
+                  <option value="equirect">等距圆柱（2:1 球面贴图）</option>
+                  <option value="tiny">小行星（立体投影）</option>
+                </select>
+              </div>
+              <div style="font-size:10.5px;color:var(--muted);margin-top:6px">把选中的一张图（建议宽幅）按球面纬度重采样成 2:1 等距圆柱贴图，可直接用「全景浏览」环绕查看；小行星模式用立体投影从球面俯视生成。纯本地重采样，不生成画面外的内容。</div>
+              <div style="display:flex;justify-content:flex-end;margin-top:8px">
+                <button class="btn primary" id="panoGenerate">生成本地全景并生成节点</button>
+              </div>
+            </div>
             <div class="cv-status" id="panoStatus"></div>
+          </div>
+        </div>
+
+        <!-- 逐帧拉片：ffmpeg 场景切分出镜头表，可跳转与截首帧 -->
+        <div class="cv-panel" id="cvShotsPanel" style="width:560px">
+          <div class="cp-head">逐帧拉片
+            <span style="color:var(--muted);font-size:11px" id="shTarget"></span>
+            <button class="btn" id="cvShotsClose" style="margin-left:auto;padding:2px 8px;font-size:11px">收起</button>
+          </div>
+          <div class="cp-body">
+            <div class="cv-set-row"><span>镜头阈值</span>
+              <span style="display:flex;align-items:center;gap:8px">
+                <input class="mini-input" id="shThreshold" type="number" min="0.1" max="0.9" step="0.05" value="0.4" aria-label="镜头切换阈值" style="width:92px" />
+                <button class="btn primary" id="shDetect">检测镜头</button>
+              </span>
+            </div>
+            <div style="font-size:10.5px;color:var(--muted)">按画面场景跳变切分镜头（0.1 灵敏 — 0.9 严格），结果写回该视频节点的 shots 字段。</div>
+            <div class="cv-shot-head"><span>序号</span><span>起止</span><span>时长</span><span style="margin-left:auto">操作</span></div>
+            <div id="shList" class="cv-shot-list"></div>
+            <div class="cv-status" id="shStatus" style="white-space:pre-wrap"></div>
           </div>
         </div>
 
@@ -3240,6 +3656,72 @@
             <div style="display:flex;justify-content:flex-end;margin:6px 0 8px">
               <button class="btn" id="vdRunShot">截图并生成图片节点</button>
             </div>
+
+            <div style="border-top:1px solid var(--border);margin-top:4px;padding-top:6px">
+              <div class="cv-set-row"><span>视频超分（本地重采样）</span>
+                <span style="display:flex;align-items:center;gap:6px">
+                  <select id="vdUpFactor" style="width:100px">
+                    <option value="2" selected>2× 放大</option>
+                    <option value="4">4× 放大</option>
+                  </select>
+                  <select id="vdUpSharpen" style="width:110px">
+                    <option value="0">不锐化</option>
+                    <option value="0.6" selected>标准锐化</option>
+                    <option value="1.2">强锐化</option>
+                  </select>
+                </span>
+              </div>
+              <div style="font-size:10.5px;color:var(--muted)">lanczos 重采样 + unsharp 锐化，本地生成；不是 AI 超分模型，细节不会凭空生成。</div>
+              <div style="display:flex;justify-content:flex-end;margin:6px 0 8px">
+                <button class="btn" id="vdRunUpscale">超分并生成新节点</button>
+              </div>
+            </div>
+
+            <div style="border-top:1px solid var(--border);margin-top:4px;padding-top:6px">
+              <div class="cv-set-row"><span>视频抠像（纯色背景色键）</span>
+                <span style="display:flex;align-items:center;gap:6px">
+                  <input id="vdChromaColor" type="color" value="#00ff00" aria-label="键色" style="width:44px;height:26px;padding:0;border:1px solid var(--border);border-radius:6px;background:none" />
+                  <input class="mini-input" id="vdChromaSim" type="number" min="0.01" max="1" step="0.01" value="0.25" aria-label="相似度" title="相似度" style="width:66px" />
+                  <input class="mini-input" id="vdChromaBlend" type="number" min="0" max="1" step="0.01" value="0.1" aria-label="混合度" title="混合度" style="width:66px" />
+                </span>
+              </div>
+              <div style="font-size:10.5px;color:var(--muted)">绿幕/蓝幕等纯色背景可抠；优先输出 ProRes 4444（Alpha），不支持时回退 VP9 WebM。</div>
+              <div style="display:flex;justify-content:flex-end;margin:6px 0 8px">
+                <button class="btn" id="vdRunChroma">抠像并生成新节点</button>
+              </div>
+            </div>
+
+            <div style="border-top:1px solid var(--border);margin-top:4px;padding-top:6px">
+              <div class="cv-set-row"><span>创意片头（本地标题卡）</span>
+                <span style="display:flex;align-items:center;gap:6px">
+                  <select id="vdCardTheme" style="width:104px">
+                    <option value="dark" selected>深色渐变</option>
+                    <option value="neon">霓虹</option>
+                    <option value="paper">米白纸感</option>
+                  </select>
+                  <select id="vdCardRatio" style="width:88px">
+                    <option value="16:9" selected>16:9</option>
+                    <option value="9:16">9:16</option>
+                    <option value="1:1">1:1</option>
+                  </select>
+                  <select id="vdCardDuration" style="width:78px">
+                    <option value="3">3 秒</option>
+                    <option value="5" selected>5 秒</option>
+                    <option value="8">8 秒</option>
+                  </select>
+                </span>
+              </div>
+              <div class="cv-set-row"><span>片名 / 副标题</span>
+                <span style="display:flex;align-items:center;gap:6px">
+                  <input class="mini-input" id="vdCardTitle" placeholder="片名（必填）" aria-label="片名" style="width:150px" />
+                  <input class="mini-input" id="vdCardSub" placeholder="副标题" aria-label="副标题" style="width:150px" />
+                </span>
+              </div>
+              <div style="font-size:10.5px;color:var(--muted)">本地渲染标题卡并加淡入淡出，直接落成新视频节点；需要 AI 生成画面请用「全部功能 → 创意片头」。</div>
+              <div style="display:flex;justify-content:flex-end;margin:6px 0 8px">
+                <button class="btn" id="vdRunCard">生成片头并落成新节点</button>
+              </div>
+            </div>
             </div>
 
             <div id="vdAudioGroup" style="display:none">
@@ -3257,6 +3739,21 @@
                 <button class="btn" id="vdRunAudioSpeed">变速并生成音频节点</button>
               </div>
 
+              <div class="cv-set-row" style="border-top:1px solid var(--border);padding-top:10px"><span>波形选区</span>
+                <span style="display:flex;align-items:center;gap:6px">
+                  <button class="btn" id="vdWaveLoad">载入波形</button>
+                  <button class="btn" id="vdWavePlay">试听选区</button>
+                </span>
+              </div>
+              <canvas id="vdWave" class="cv-wave" width="640" height="88" aria-label="音频波形选区"></canvas>
+              <div class="cv-wave-meta">
+                <span id="vdWaveRange">在波形上拖动选择起止</span>
+                <span id="vdWaveInfo"></span>
+              </div>
+              <div style="display:flex;justify-content:flex-end;margin:6px 0 8px">
+                <button class="btn primary" id="vdWaveApply">按选区截取为新节点</button>
+              </div>
+
               <div class="cv-set-row" style="border-top:1px solid var(--border);padding-top:10px"><span>自定义切分（秒）</span>
                 <span style="display:flex;align-items:center;gap:6px">
                   <input class="mini-input" id="vdSplitStart" type="number" min="0" step="0.1" value="0" aria-label="切分开始秒" style="width:100px" />
@@ -3268,7 +3765,7 @@
                 <button class="btn" id="vdRunSplit">切分并生成音频节点</button>
               </div>
 
-              <div class="cv-set-row" style="border-top:1px solid var(--border);padding-top:10px"><span>智能切分（静音检测）</span>
+              <div class="cv-set-row" style="border-top:1px solid var(--border);padding-top:10px"><span>智能切分（静音 / 台词边界）</span>
                 <span style="display:flex;align-items:center;gap:6px">
                   <input class="mini-input" id="vdSilenceDb" type="number" step="1" value="-30" aria-label="静音阈值 dB" style="width:82px" />
                   <span>dB</span>
@@ -3276,10 +3773,14 @@
                   <span>秒</span>
                 </span>
               </div>
-              <div style="font-size:10.5px;color:var(--muted)">silencedetect 探测静音段，在每段静音中点切开，逐段生成音频节点（最多 10 段）。</div>
-              <div style="display:flex;justify-content:flex-end;margin:6px 0 8px">
-                <button class="btn" id="vdRunSmart">智能切分并生成音频节点</button>
+              <div style="font-size:10.5px;color:var(--muted)">「检测切点」用 silencedetect 找静音段中点；「按台词切分」用本机 faster-whisper 识别每句起止、以句首为切点。两种结果都进同一份预览，可逐点微调（±0.1s / 直接输入）、删除、跳转试听，确认后按最终切点切分。</div>
+              <div style="display:flex;gap:8px;margin-top:8px">
+                <button class="btn" id="vdCutDetect">检测切点</button>
+                <button class="btn" id="vdCutSpeech">按台词切分</button>
+                <button class="btn" id="vdCutReset" disabled>恢复默认切点</button>
+                <button class="btn primary" id="vdCutApply" style="margin-left:auto" disabled>按切点切分并生成节点</button>
               </div>
+              <div id="vdCutList" class="cv-cut-list"></div>
             </div>
             <div class="cv-status" id="vdStatus" style="white-space:pre-wrap"></div>
           </div>
@@ -3375,6 +3876,59 @@
           </div>
         </div>
 
+        <!-- 人像质感 / 打光：本地像素处理，预览用长边 720 缩略图，应用按原图全尺寸 -->
+        <div class="cv-panel" id="cvRetouchPanel" style="width:520px">
+          <div class="cp-head">人像质感 / 打光
+            <span style="color:var(--muted);font-size:11px" id="rtTarget"></span>
+            <button class="btn" id="cvRetouchClose" style="margin-left:auto;padding:2px 8px;font-size:11px">收起</button>
+          </div>
+          <div class="cp-body">
+            <div class="cv-seg" id="rtTabs" role="tablist" aria-label="质感模式">
+              <button type="button" class="cv-seg-btn on" data-rt="portrait" role="tab" aria-selected="true">人像质感</button>
+              <button type="button" class="cv-seg-btn" data-rt="light" role="tab" aria-selected="false">打光</button>
+            </div>
+            <div id="rtPortrait">
+              <div class="cv-range"><span>磨皮强度</span><input class="mini-input" type="range" id="rtSmooth" min="0" max="100" step="1" value="40" aria-label="磨皮强度" /><b id="rtSmoothV">40</b></div>
+              <div class="cv-range"><span>肤色冷暖</span><input class="mini-input" type="range" id="rtWarm" min="0" max="100" step="1" value="50" aria-label="肤色冷暖" /><b id="rtWarmV">50</b></div>
+              <div class="cv-range"><span>亮度</span><input class="mini-input" type="range" id="rtBright" min="0" max="100" step="1" value="50" aria-label="亮度" /><b id="rtBrightV">50</b></div>
+              <div class="cv-range"><span>对比度</span><input class="mini-input" type="range" id="rtContrast" min="0" max="100" step="1" value="50" aria-label="对比度" /><b id="rtContrastV">50</b></div>
+              <div class="cv-range"><span>高光柔化</span><input class="mini-input" type="range" id="rtHl" min="0" max="100" step="1" value="30" aria-label="高光柔化" /><b id="rtHlV">30</b></div>
+              <div style="font-size:10.5px;color:var(--muted);margin-top:6px">磨皮为边缘保护模糊，只压平皮肤纹理不动轮廓；长边超过 4096 时自动改走 ffmpeg 全尺寸处理</div>
+            </div>
+            <div id="rtLight" style="display:none">
+              <div class="cv-set-row"><span>光源方向</span>
+                <span class="cv-dirs" id="rtDirs" role="group" aria-label="光源方向">
+                  <button type="button" class="cv-dir-btn" data-dir="lt" title="左上">左上</button>
+                  <button type="button" class="cv-dir-btn" data-dir="t" title="上">上</button>
+                  <button type="button" class="cv-dir-btn" data-dir="rt" title="右上">右上</button>
+                  <button type="button" class="cv-dir-btn on" data-dir="l" title="左">左</button>
+                  <button type="button" class="cv-dir-btn" data-dir="r" title="右">右</button>
+                  <button type="button" class="cv-dir-btn" data-dir="lb" title="左下">左下</button>
+                  <button type="button" class="cv-dir-btn" data-dir="b" title="下">下</button>
+                  <button type="button" class="cv-dir-btn" data-dir="rb" title="右下">右下</button>
+                </span>
+              </div>
+              <div class="cv-range"><span>强度</span><input class="mini-input" type="range" id="rtPower" min="0" max="100" step="1" value="55" aria-label="打光强度" /><b id="rtPowerV">55</b></div>
+              <div class="cv-set-row"><span>色温</span>
+                <select id="rtTemp">
+                  <option value="cool">冷光</option>
+                  <option value="neutral" selected>中性</option>
+                  <option value="warm">暖光</option>
+                </select>
+              </div>
+              <label class="cv-set-ck"><input type="checkbox" id="rtRim" /> 边缘光（沿光源侧勾一圈轮廓光）</label>
+              <div style="font-size:10.5px;color:var(--muted);margin-top:6px">径向渐变 + screen / overlay 混合，另加对侧 multiply 压暗，纯本地 canvas 渲染</div>
+            </div>
+            <div class="cv-rt-preview"><img id="rtPreview" alt="预览" /></div>
+            <div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap">
+              <button class="btn primary" id="rtApply">应用并生成新节点</button>
+              <button class="btn" id="rtReset">重置参数</button>
+              <span style="font-size:11px;color:var(--muted)" id="rtSize"></span>
+            </div>
+            <div class="cv-status" id="rtStatus"></div>
+          </div>
+        </div>
+
         <!-- 图片标注：整屏浮层，标注坐标存图像像素，缩放 / 平移后仍对齐 -->
         <div id="cvAnnotate" role="dialog" aria-modal="true" aria-label="图片标注">
           <div class="cv-annot-head">
@@ -3421,6 +3975,37 @@
               <button type="button" class="cv-annot-btn" id="cvAnnotTextOk">确认</button>
               <button type="button" class="cv-annot-btn" id="cvAnnotTextCancel">取消</button>
             </div>
+          </div>
+        </div>
+
+        <!-- 全景浏览：整屏浮层，等距圆柱投影片元取样（WebGL 自研，不引三方库） -->
+        <div id="cvPanoView" role="dialog" aria-modal="true" aria-label="全景浏览">
+          <div class="cv-annot-head">
+            <b>全景浏览</b>
+            <span class="cv-annot-name" id="cvPanoName"></span>
+            <span class="cv-annot-tip" id="cvPanoStatus">拖拽旋转 · 滚轮缩放 FOV 30–100 · Esc 退出</span>
+            <button type="button" class="cv-annot-btn" id="cvPanoReset">回正</button>
+            <button type="button" class="cv-annot-btn" id="cvPanoExit">退出</button>
+          </div>
+          <div class="cv-pn-stage">
+            <canvas id="cvPanoCanvas"></canvas>
+          </div>
+        </div>
+
+        <!-- 3D-BOX：画布节点映射成三维空间盒（WebGL 自研，不引三方库） -->
+        <div id="cv3DView" role="dialog" aria-modal="true" aria-label="3D-BOX 画布空间三维预览">
+          <div class="cv-annot-head">
+            <b>3D-BOX</b>
+            <span class="cv-annot-name" id="cv3DInfo"></span>
+            <span class="cv-annot-tip" id="cv3DStatus">拖拽环绕 · 滚轮缩放 · 右键 / 空格平移 · 图层越高卡片越靠前 · Esc 退出</span>
+            <select id="cv3DCam" class="mini-input" style="width:150px" aria-label="视锥机位"></select>
+            <button type="button" class="cv-annot-btn" id="cv3DShot">截图到节点</button>
+            <button type="button" class="cv-annot-btn" id="cv3DSave">保存截图</button>
+            <button type="button" class="cv-annot-btn" id="cv3DReset">重置视角</button>
+            <button type="button" class="cv-annot-btn" id="cv3DExit">退出</button>
+          </div>
+          <div class="cv-pn-stage">
+            <canvas id="cv3DCanvas"></canvas>
           </div>
         </div>
       </div>

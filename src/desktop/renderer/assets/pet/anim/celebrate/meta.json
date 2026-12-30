@@ -1,0 +1,21 @@
+{
+  "state": "celebrate",
+  "canvas": 224,
+  "variants": [
+    {
+      "id": "v1",
+      "source": "视频节点 1_(5).mp4",
+      "fps": 24,
+      "frames": 49,
+      "durationMs": 2042,
+      "fade": 0,
+      "strips": [
+        {
+          "file": "v1-strip-1.webp",
+          "start": 0,
+          "count": 49
+        }
+      ]
+    }
+  ]
+}

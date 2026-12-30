@@ -9,3 +9,6 @@ release-test/
 .trae-html-share-packages/
 .verify-profile/
 .verify-assistant-profile/
+.verify-pet-profile/
+.verify-offline-profile/
+.tmp-*/

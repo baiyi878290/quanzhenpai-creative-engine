@@ -1,0 +1,36 @@
+{
+  "state": "angry",
+  "canvas": 224,
+  "variants": [
+    {
+      "id": "v1",
+      "source": "bc0cba84e405c55d3425ea30385986e5.mp4",
+      "fps": 24,
+      "frames": 57,
+      "durationMs": 2375,
+      "fade": 2,
+      "strips": [
+        {
+          "file": "v1-strip-1.webp",
+          "start": 0,
+          "count": 57
+        }
+      ]
+    },
+    {
+      "id": "v2",
+      "source": "视频节点 1_(3).mp4",
+      "fps": 24,
+      "frames": 49,
+      "durationMs": 2042,
+      "fade": 2,
+      "strips": [
+        {
+          "file": "v2-strip-1.webp",
+          "start": 0,
+          "count": 49
+        }
+      ]
+    }
+  ]
+}

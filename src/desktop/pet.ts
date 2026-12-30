@@ -149,7 +149,10 @@ export class DesktopPet {
     this.write();
     if (this.win && !this.win.isDestroyed()) {
       const [x, y] = this.win.getPosition();
+      // Windows 上不可调整大小的窗口 setSize 缩小时会被忽略，临时放开再收回
+      this.win.setResizable(true);
       this.win.setSize(size, size, false);
+      this.win.setResizable(false);
       this.moveTo(x, y);
       this.win.webContents.send('pet:size', size);
     }
@@ -241,6 +244,11 @@ export class DesktopPet {
       { label: '打开全帧引擎', click: () => this.openMain() },
       { label: '隐藏精灵', click: () => this.hide() },
     ]);
+    // 原生菜单弹出期间渲染进程消息被阻塞，先暂停帧播放，关闭后恢复
+    this.win.webContents.send('pet:pause');
+    menu.on('menu-will-close', () => {
+      if (this.win && !this.win.isDestroyed()) this.win.webContents.send('pet:resume');
+    });
     menu.popup({ window: this.win });
   }
 

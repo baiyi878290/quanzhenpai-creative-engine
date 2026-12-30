@@ -1,0 +1,26 @@
+{
+  "state": "happy",
+  "canvas": 224,
+  "variants": [
+    {
+      "id": "v1",
+      "source": "e295b2d0538a8de2858f9265fac322e1.mp4",
+      "fps": 24,
+      "frames": 82,
+      "durationMs": 3417,
+      "fade": 2,
+      "strips": [
+        {
+          "file": "v1-strip-1.webp",
+          "start": 0,
+          "count": 60
+        },
+        {
+          "file": "v1-strip-2.webp",
+          "start": 60,
+          "count": 22
+        }
+      ]
+    }
+  ]
+}

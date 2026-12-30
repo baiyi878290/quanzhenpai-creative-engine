@@ -451,5 +451,15 @@ contextBridge.exposeInMainWorld('studio', {
       ipcRenderer.on('pet:action', fn as never);
       return () => ipcRenderer.removeListener('pet:action', fn as never);
     },
+    onPause: (cb: () => void) => {
+      const fn = () => cb();
+      ipcRenderer.on('pet:pause', fn as never);
+      return () => ipcRenderer.removeListener('pet:pause', fn as never);
+    },
+    onResume: (cb: () => void) => {
+      const fn = () => cb();
+      ipcRenderer.on('pet:resume', fn as never);
+      return () => ipcRenderer.removeListener('pet:resume', fn as never);
+    },
   },
 });

@@ -1,0 +1,41 @@
+{
+  "state": "greet",
+  "canvas": 224,
+  "variants": [
+    {
+      "id": "v1",
+      "source": "打招呼.mp4",
+      "fps": 24,
+      "frames": 97,
+      "durationMs": 4042,
+      "fade": 2,
+      "strips": [
+        {
+          "file": "v1-strip-1.webp",
+          "start": 0,
+          "count": 60
+        },
+        {
+          "file": "v1-strip-2.webp",
+          "start": 60,
+          "count": 37
+        }
+      ]
+    },
+    {
+      "id": "v2",
+      "source": "视频节点 1_(4).mp4",
+      "fps": 24,
+      "frames": 49,
+      "durationMs": 2042,
+      "fade": 0,
+      "strips": [
+        {
+          "file": "v2-strip-1.webp",
+          "start": 0,
+          "count": 49
+        }
+      ]
+    }
+  ]
+}

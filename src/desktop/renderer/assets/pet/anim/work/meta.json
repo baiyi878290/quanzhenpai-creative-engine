@@ -1,0 +1,46 @@
+{
+  "state": "work",
+  "canvas": 224,
+  "variants": [
+    {
+      "id": "v1",
+      "source": "工作状态.mp4",
+      "fps": 24,
+      "frames": 97,
+      "durationMs": 4042,
+      "fade": 2,
+      "strips": [
+        {
+          "file": "v1-strip-1.webp",
+          "start": 0,
+          "count": 60
+        },
+        {
+          "file": "v1-strip-2.webp",
+          "start": 60,
+          "count": 37
+        }
+      ]
+    },
+    {
+      "id": "v2",
+      "source": "工作打字状态.mp4",
+      "fps": 24,
+      "frames": 97,
+      "durationMs": 4042,
+      "fade": 2,
+      "strips": [
+        {
+          "file": "v2-strip-1.webp",
+          "start": 0,
+          "count": 60
+        },
+        {
+          "file": "v2-strip-2.webp",
+          "start": 60,
+          "count": 37
+        }
+      ]
+    }
+  ]
+}

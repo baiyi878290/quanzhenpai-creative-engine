@@ -7052,6 +7052,32 @@
     });
   }
 
+  /* ── 顶栏精简：被隐藏的 13 个按钮挂到「更多」菜单，行为与原按钮完全一致 ── */
+  const TOPBAR_MORE_PROXY = [
+    'cvTbAssets', 'cvTutorial', 'cvTransform', 'cvStitch', 'cvPano', 'cvVideoTools',
+    'cvStory', 'cvGroup', 'cvNodesBtn', 'cvTbHistory', 'cvAssetSquare', 'cvPublish', 'cv3DBox',
+  ];
+
+  function syncTopbarMore() {
+    const menu = $('cvMoreMenu');
+    if (!menu) return;
+    TOPBAR_MORE_PROXY.forEach((id) => {
+      const src = $(id);
+      if (!src || menu.querySelector(`[data-more-proxy="${id}"]`)) return;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.moreProxy = id;
+      btn.textContent = (src.textContent || '').trim() || id;
+      if (src.title) btn.title = src.title;
+      btn.onclick = () => {
+        menu.classList.remove('show');
+        if (src.disabled) return;
+        src.click();
+      };
+      menu.appendChild(btn);
+    });
+  }
+
   function bindCanvasMenu() {
     const menu = $('cvCanvasMenu');
     if (!menu) return;
@@ -9433,6 +9459,24 @@
       return videoStatus(`已记录镜头运动「${CV_CAMERA_LABEL[move] || move}」，但当前服务商不支持该参数，生成时不会下发；可改选可灵后重新应用`);
     }
     return videoStatus(`已应用镜头运动「${CV_CAMERA_LABEL[move] || move}」强度 ${strength}，生成时会写入 camera_control`);
+  }
+
+  /** 深度动作捕捉（本地段）：DWPose 逐帧提骨架并落盘 skeleton.json，不下发服务商 */
+  async function runVideoPoseExtract() {
+    const node = currentVideoTarget();
+    if (!node || videoRunning) return;
+    if (!projectId()) return videoInputError('先打开或新建一个项目');
+    videoRunning = true;
+    videoStatus('正在逐帧提取骨架（YOLOX 检人 → DWPose 133 关键点）…');
+    try {
+      const res = await api.videoOps({ id: projectId(), action: 'poseExtract', file: nodeFilePath(node) });
+      if (!res || !res.ok) return videoInputError((res && res.error) || '骨架提取失败');
+      const info = res.pose || {};
+      videoStatus(`骨架已落盘：${info.frames} 帧 / ${info.persons} 人次 / ${info.keypointCount} 关键点（后端 ${info.provider}）→ ${res.name}`);
+      toast('骨架数据已生成');
+    } finally {
+      videoRunning = false;
+    }
   }
 
   /** AI 超分：Real-ESRGAN 分块推理；权重缺失时主进程自动回退插值并在结果里标记 fallback */
@@ -15539,6 +15583,7 @@
     bindMenu();
     bindCanvasMenu();
     bindAddMenu();
+    syncTopbarMore();
     document.addEventListener('mousedown', (e) => {
       if (!e.target.closest('.cv-img-pop') && !e.target.closest('.cv-img-pop-btn')) closeImageNodePopovers();
     });
@@ -15711,9 +15756,11 @@
       e.stopPropagation();
       $('cvMoreMenu').classList.toggle('show');
     };
+    // 左栏「更多」：与双击空白一致，打开同一个添加节点菜单（被精简的 8 项都在里面）
     $('cvMore').onclick = (e) => {
       e.stopPropagation();
-      $('cvMoreMenu').classList.toggle('show');
+      const rect = $('cvMore').getBoundingClientRect();
+      openAddMenu(rect.right + 8, rect.top);
     };
     $('cvMoreMenu').querySelectorAll('button[data-more]').forEach((btn) => {
       btn.onclick = () => {
@@ -15882,6 +15929,7 @@
     if ($('vdRunMotionBrush')) $('vdRunMotionBrush').onclick = runVideoMotionBrush;
     if ($('vdApplyCamera')) $('vdApplyCamera').onclick = applyVideoCamera;
     if ($('vdRunUpscaleAI')) $('vdRunUpscaleAI').onclick = runVideoUpscaleAI;
+    if ($('vdRunPoseExtract')) $('vdRunPoseExtract').onclick = runVideoPoseExtract;
     if ($('vdRunMatteAI')) $('vdRunMatteAI').onclick = runVideoMatteAI;
     $('vdRunChroma').onclick = runVideoChroma;
     $('vdRunCard').onclick = runVideoCard;

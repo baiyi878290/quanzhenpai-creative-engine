@@ -79,6 +79,7 @@ import { Box3dBridge } from './box3dBridge.js';
 import { Gen3dService } from './gen3d.js';
 import { matteVideo } from './matting.js';
 import { upscaleVideo, upscaleModelAvailable } from './upscaler.js';
+import { extractSkeleton } from './pose.js';
 
 // 对外品牌已改为「全帧引擎 QuanFrame」：用户数据目录（含 data-dir.json 指针）仍沿用旧名，
 // 避免升级后找不到自定义数据目录；测试用 --user-data-dir 隔离时不覆盖，保证验证互不影响。
@@ -3539,7 +3540,7 @@ ipcMain.handle(
     _event,
     payload: {
       id: string;
-      action: 'trim' | 'speed' | 'grade' | 'transition' | 'extractAudio' | 'removeSub' | 'objectRemove' | 'elementReplace' | 'motionBrush' | 'matteAI' | 'upscaleAI';
+      action: 'trim' | 'speed' | 'grade' | 'transition' | 'extractAudio' | 'removeSub' | 'objectRemove' | 'elementReplace' | 'motionBrush' | 'matteAI' | 'upscaleAI' | 'poseExtract';
       file: string;
       file2?: string;
       start?: number;
@@ -3552,7 +3553,7 @@ ipcMain.handle(
       motion?: { dx?: number; dy?: number; power?: number; duration?: number };
     },
   ) => {
-    const actions = ['trim', 'speed', 'grade', 'transition', 'extractAudio', 'removeSub', 'objectRemove', 'elementReplace', 'motionBrush', 'matteAI', 'upscaleAI'];
+    const actions = ['trim', 'speed', 'grade', 'transition', 'extractAudio', 'removeSub', 'objectRemove', 'elementReplace', 'motionBrush', 'matteAI', 'upscaleAI', 'poseExtract'];
     if (!actions.includes(payload.action)) return { ok: false, error: '未知视频操作' };
     if (!payload.file || !fs.existsSync(payload.file)) return { ok: false, error: '源视频不存在' };
     const dir = store().dir(payload.id);
@@ -3591,6 +3592,19 @@ ipcMain.handle(
         }
         store().touch(payload.id);
         return { ok: true, name, path: `file:///${target.replace(/\\/g, '/')}` };
+      }
+      // 深度动作捕捉（本地段）：DWPose 逐帧提骨架并落盘 skeleton.json，不产出视频、不下发服务商
+      if (payload.action === 'poseExtract') {
+        const result = await extractSkeleton(payload.file, path.join(dir, 'pose'), (percent) =>
+          videoProgress({ id: payload.id, nodeId: payload.id, stage: 'running', percent }),
+        );
+        store().touch(payload.id);
+        return {
+          ok: true,
+          name: path.basename(result.jsonPath),
+          json: `file:///${result.jsonPath.replace(/\\/g, '/')}`,
+          pose: { frames: result.frames, persons: result.persons, keypointCount: result.keypointCount, provider: result.provider },
+        };
       }
       // AI 超分：Real-ESRGAN 分块推理，factor=4 输出 4 倍，factor=2 先 4× 再缩到 2 倍
       if (payload.action === 'upscaleAI') {

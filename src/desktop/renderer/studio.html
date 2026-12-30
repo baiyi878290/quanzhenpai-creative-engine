@@ -562,6 +562,22 @@
   /* 图片 / 视频 / 音频 三组收进二级菜单：左栏按钮由 16 个减到 13 个，同一入口内选「导入 / 生成」 */
   #cvAddImageGen,#cvAddVideoGen,#cvTts{display:none}
   #cvGroupMenu{min-width:172px}
+  /* 顶栏精简：只留 项目 / 新建画布 / 搜索 / 全部功能 / 版本 / 更多 / 设置 / 帮助，
+     其余 14 项全部挂到「更多」菜单（按钮 DOM 保留，绑定不受影响） */
+  #cvAllCanvasBtn,#cvTbAssets,#cvTutorial,#cvTransform,#cvStitch,#cvPano,#cvVideoTools,
+  #cvStory,#cvGroup,#cvNodesBtn,#cvTbHistory,#cvAssetSquare,#cvPublish,#cv3DBox{display:none}
+  /* 左栏精简：只留 文本 / 图片▾ / 视频▾ / 音频▾ / 更多，其余走「更多」与双击菜单 */
+  #cvAddScript,#cvAddDirector,#cvAddSubject,#cv3D,#cvTimeline,#cvComfy,#cvLibrary,#cvCapture{display:none}
+  /* Ctrl+K 命令面板 */
+  #cvPalette{position:fixed;inset:0;display:none;z-index:120;background:rgba(0,0,0,.28)}
+  #cvPalette.show{display:block}
+  .cvp-box{width:min(560px,calc(100vw - 48px));margin:12vh auto 0;background:var(--panel);border:1px solid var(--border);border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.28);overflow:hidden}
+  .cvp-box input{width:100%;border:0;outline:0;background:transparent;color:var(--text);font-size:var(--fs-lg);padding:14px 16px;border-bottom:1px solid var(--border)}
+  .cvp-list{max-height:46vh;overflow:auto;padding:6px}
+  .cvp-row{display:flex;width:100%;justify-content:space-between;gap:12px;align-items:center;padding:9px 10px;border:0;background:transparent;color:var(--text);border-radius:8px;font-size:var(--fs-base);cursor:pointer;text-align:left}
+  .cvp-row em{font-style:normal;font-size:var(--fs-2xs);color:var(--muted)}
+  .cvp-row.on{background:var(--card-hi)}
+  .cvp-empty{padding:14px;color:var(--muted);font-size:var(--fs-sm)}
   #cvAddMenu{min-width:180px;max-height:70vh;overflow-y:auto}
   #cvAddMenu .cv-add-group{font-size: var(--fs-2xs);color:var(--cv-text-dim);padding:4px 8px 2px}
   #cvAddMenu .cv-add-group+.cv-add-group{border-top:1px solid var(--cv-border);margin-top:2px;padding-top:6px}
@@ -2115,58 +2131,55 @@
       <button class="nav-item" data-page="projects">
         <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg>项目
       </button>
-      <button class="nav-item" data-page="assets">
-        <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-6 6"/></svg>资产
+      <button class="nav-item" data-page="canvas">
+        <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/><path d="M11 7h4a2 2 0 0 1 2 2v4"/></svg>画布
       </button>
-      <button class="nav-item" data-page="script">
-        <svg class="ico" viewBox="0 0 24 24"><path d="M5 3h11l3 3v15H5z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>剧本
+      <button class="nav-item" data-page="library">
+        <svg class="ico" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3 3-5 6-5s6 2 6 5"/><rect x="16" y="6" width="5" height="12" rx="1"/></svg>角色与场景
       </button>
-      <button class="nav-item" data-page="board">
-        <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11M15 9v11"/></svg>分镜
-      </button>
-      <button class="nav-item" data-page="timeline">
-        <svg class="ico" viewBox="0 0 24 24"><path d="M3 6h18M3 12h13M3 18h15"/><circle cx="18" cy="12" r="2"/></svg>时间线
-      </button>
-      <button class="nav-item" data-page="audio">
-        <svg class="ico" viewBox="0 0 24 24"><path d="M4 9v6M8 6v12M12 3v18M16 7v10M20 10v4"/></svg>音频
-      </button>
-      <div class="nav-group">画布</div>
-      <div class="nav-set" data-set="canvas">
-        <button class="nav-item" data-page="canvas">
-          <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/><path d="M11 7h4a2 2 0 0 1 2 2v4"/></svg>画布
+      <div class="nav-group is-collapsible" data-collapsible="create">创作</div>
+      <div class="nav-set" data-set="create">
+        <button class="nav-item" data-page="script">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M5 3h11l3 3v15H5z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>剧本
+        </button>
+        <button class="nav-item" data-page="board">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11M15 9v11"/></svg>分镜
+        </button>
+        <button class="nav-item" data-page="timeline">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M3 6h18M3 12h13M3 18h15"/><circle cx="18" cy="12" r="2"/></svg>时间线
+        </button>
+        <button class="nav-item" data-page="audio">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M4 9v6M8 6v12M12 3v18M16 7v10M20 10v4"/></svg>音频
         </button>
       </div>
-      <div class="nav-group">创作工具</div>
-      <div class="nav-set" data-set="create">
+      <div class="nav-group">工具</div>
+      <div class="nav-set" data-set="tools">
         <button class="nav-item" data-page="tools">
           <svg class="ico" viewBox="0 0 24 24"><path d="m14 6 4 4-8 8H6v-4z"/><path d="M3 21h18"/></svg>工具面板
         </button>
         <button class="nav-item" data-page="skills">
           <svg class="ico" viewBox="0 0 24 24"><path d="M9 3v4M15 3v4"/><path d="M7 7h10v4a5 5 0 0 1-10 0z"/><path d="M12 16v5"/><path d="M9 21h6"/></svg>技能 · 指令
         </button>
-        <button class="nav-item" data-page="library">
-          <svg class="ico" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3 3-5 6-5s6 2 6 5"/><rect x="16" y="6" width="5" height="12" rx="1"/></svg>角色与场景
-        </button>
         <button class="nav-item" data-page="produce">
           <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M7 5v4M17 5v4"/><path d="m10 12 5 3-5 3z"/></svg>一键成片
-        </button>
-        <button class="nav-item" data-page="editor">
-          <svg class="ico" viewBox="0 0 24 24"><path d="M12 3v18"/><path d="M3 12h18"/></svg>创作编辑器
-        </button>
-      </div>
-      <div class="nav-group">团队与学习</div>
-      <div class="nav-set" data-set="team">
-        <button class="nav-item" data-page="academy">
-          <svg class="ico" viewBox="0 0 24 24"><path d="M4 5h7v15H4z"/><path d="M13 5h7v15h-7z"/></svg>学院
-        </button>
-        <button class="nav-item" data-page="team">
-          <svg class="ico" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3 3-5 6-5s6 2 6 5"/><path d="M17 11a3 3 0 1 0 0-6"/></svg>制作组
         </button>
       </div>
       <div class="nav-group is-collapsible" data-collapsible="system">系统设置</div>
       <div class="nav-set" data-set="system">
         <button class="nav-item" data-page="integrations">
           <svg class="ico" viewBox="0 0 24 24"><path d="M8 12h8"/><path d="M6 8v8M18 8v8"/><path d="M3 12h3M18 12h3"/></svg>扩展接入
+        </button>
+        <button class="nav-item" data-page="assets">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-6 6"/></svg>资产与缓存
+        </button>
+        <button class="nav-item" data-page="editor">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M12 3v18"/><path d="M3 12h18"/></svg>创作编辑器
+        </button>
+        <button class="nav-item" data-page="academy">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M4 5h7v15H4z"/><path d="M13 5h7v15h-7z"/></svg>学院
+        </button>
+        <button class="nav-item" data-page="team">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3 3-5 6-5s6 2 6 5"/><path d="M17 11a3 3 0 1 0 0-6"/></svg>制作组
         </button>
         <button class="nav-item" data-page="commands">
           <svg class="ico" viewBox="0 0 24 24"><path d="M4 6h10"/><path d="M4 12h6"/><path d="M4 18h8"/><path d="M16 10l4 4-4 4"/></svg>命令审批
@@ -4013,6 +4026,14 @@
               <div style="font-size:10.5px;color:var(--muted)">分块推理真实生成细节（256 块、重叠 8 像素消缝）；4× 走模型原尺寸，2× 先 4× 再缩回。权重 F:\DevCache\models\realesr-general-x4v3\model.onnx；缺权重时自动回退上面的插值路径并在结果里标明 fallback。</div>
               <div style="display:flex;justify-content:flex-end;margin:6px 0 8px">
                 <button class="btn" id="vdRunUpscaleAI">AI 超分并生成新节点</button>
+              </div>
+            </div>
+
+            <div style="border-top:1px solid var(--border);margin-top:4px;padding-top:6px">
+              <div class="cv-set-row"><span>深度动作捕捉（DWPose）</span></div>
+              <div style="font-size:10.5px;color:var(--muted)">逐帧检人并提取 133 个全身关键点（含面部与双手），结果写成 skeleton.json 存到项目 pose 目录。本段只提取与落盘，不下发视频服务商。权重：F:\DevCache\models\dwpose\yolox_l.onnx + dw-ll_ucoco_384.onnx。</div>
+              <div style="display:flex;justify-content:flex-end;margin:6px 0 8px">
+                <button class="btn" id="vdRunPoseExtract">提取骨架并落盘 skeleton.json</button>
               </div>
             </div>
 

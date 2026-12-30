@@ -113,6 +113,15 @@ try {
   check('画布已接三个入口函数', /function runVideoObjectRemove/.test(canvasSrc) && /function runVideoElementReplace/.test(canvasSrc) && /function runVideoMotionBrush/.test(canvasSrc));
   check('视频面板存在三个按钮', /id="vdRunObjectRemove"/.test(htmlSrc) && /id="vdRunElementReplace"/.test(htmlSrc) && /id="vdRunMotionBrush"/.test(htmlSrc));
   check('运动笔刷方向与强度控件存在', /id="vdMotionDir"/.test(htmlSrc) && /id="vdMotionPower"/.test(htmlSrc) && /id="vdMotionSec"/.test(htmlSrc));
+
+  // 5) 镜头控制：参数必须真的能传到服务商适配层，且不支持的服务商不下发
+  const providerSrc = fs.readFileSync(path.join(ROOT, 'src', 'desktop', 'videoProviders.ts'), 'utf8');
+  check('服务商适配层已接镜头控制', /klingCameraControl/.test(providerSrc) && /camera_control/.test(providerSrc));
+  check('镜头控制能力表存在（仅可灵开放）', /CAMERA_SUPPORTED_PROVIDERS[\s\S]{0,80}kling:\s*true/.test(providerSrc));
+  check('主进程透传 camera 参数', /camera:\s*payload\.camera/.test(mainSrc));
+  check('画布生成请求携带镜头参数', /camera:\s*videoCameraParam\(node, provider\)/.test(canvasSrc));
+  check('画布按服务商能力门控镜头参数', /function videoCameraParam[\s\S]{0,400}CV_CAMERA_SUPPORT\[provider\]/.test(canvasSrc));
+  check('视频面板存在镜头控制控件', /id="vdCamMove"/.test(htmlSrc) && /id="vdApplyCamera"/.test(htmlSrc));
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

@@ -27,6 +27,8 @@ export interface VideoProviderRequest {
   lastFrameData?: string;
   /** 全模态参考素材：source 为 data:、https:、asset:// 或 oss:// */
   referenceMedia?: { kind: 'image' | 'video' | 'audio'; source: string }[];
+  /** 镜头控制：仅当前服务商开放该参数时才会被画布下发（目前只有可灵） */
+  camera?: { type: string; strength?: number };
 }
 
 export type VideoStage = 'queued' | 'running' | 'downloading' | 'done';
@@ -194,6 +196,34 @@ async function runArk(
 }
 
 /* ── 可灵 Kling 4.5 ── */
+/** 镜头运动 → 可灵 camera_control 的轴向与方向（幅度由 strength 决定） */
+const KLING_CAMERA_AXIS: Record<string, { pan?: number; tilt?: number; zoom?: number; roll?: number }> = {
+  push_in: { zoom: 1 },
+  pull_out: { zoom: -1 },
+  zoom_in: { zoom: 1 },
+  zoom_out: { zoom: -1 },
+  pan_left: { pan: -1 },
+  pan_right: { pan: 1 },
+  tilt_up: { tilt: -1 },
+  tilt_down: { tilt: 1 },
+  orbit_left: { pan: -1, roll: -1 },
+  orbit_right: { pan: 1, roll: 1 },
+};
+
+/** 当前直连服务商是否开放镜头控制参数：画布侧按同一份名单决定是否下发 */
+export const CAMERA_SUPPORTED_PROVIDERS: Readonly<Record<string, boolean>> = { kling: true, ark: false, happywan: false };
+
+function klingCameraControl(camera?: { type?: string; strength?: number }) {
+  const axis = KLING_CAMERA_AXIS[String(camera?.type || '')];
+  if (!axis) return null;
+  const level = Math.max(1, Math.min(10, Math.round(Number(camera?.strength) || 5)));
+  const config: Record<string, number> = {};
+  Object.entries(axis).forEach(([key, dir]) => {
+    config[key] = (dir as number) * level;
+  });
+  return { type: 'simple', config };
+}
+
 async function runKling(
   cfg: VideoProviderConfig,
   req: VideoProviderRequest,
@@ -216,6 +246,9 @@ async function runKling(
     mode: String(req.resolution).toUpperCase() === '480P' ? 'std' : 'pro',
   };
   if (hasImage) body.image = String(req.imageData).replace(/^data:image\/\w+;base64,/, '');
+  // 镜头控制：可灵直连的 simple 模式，config 用 -10..10 的整数表达方向与幅度
+  const cameraControl = klingCameraControl(req.camera);
+  if (cameraControl) body.camera_control = cameraControl;
 
   const create = await fetchImpl(`${base}${path}`, { method: 'POST', headers, body: JSON.stringify(body) });
   const created = (await create.json()) as { code?: number; message?: string; data?: { task_id?: string } };

@@ -5383,6 +5383,7 @@
               imageFile: mode === 'image' || mode === 'frames' ? (firstPath || undefined) : undefined,
               lastFrameFile: mode === 'frames' ? (lastPath || undefined) : undefined,
               references: referenceRule ? references.map((item) => ({ kind: item.kind, name: item.name, path: item.path })) : undefined,
+              camera: videoCameraParam(node, provider),
             });
             const created = addGeneratorResult(node, {
               type: 'video',
@@ -9150,6 +9151,10 @@
     $('vdStatus').textContent = '提示：' + message;
   }
 
+  function videoStatus(message) {
+    $('vdStatus').textContent = message;
+  }
+
   function currentVideoTarget() {
     if (!videoTarget || videoTarget.type !== 'video' || !videoTarget.src || cv.nodes.indexOf(videoTarget) < 0) {
       videoInputError('当前视频节点已失效，请重新选中视频并打开工具');
@@ -9397,6 +9402,37 @@
       if (!node) return;
       void runVideoOp('motionBrush', '运动笔刷', { region, motion: { dx, dy, power, duration }, file: nodeFilePath(node), sourceNode: node });
     });
+  }
+
+  /** 镜头控制：与服务商能力表保持一致（videoProviders.ts 的 CAMERA_SUPPORTED_PROVIDERS） */
+  const CV_CAMERA_SUPPORT = { kling: true, ark: false, happywan: false };
+  const CV_CAMERA_LABEL = {
+    '': '无', push_in: '推近', pull_out: '拉远', pan_left: '左摇', pan_right: '右摇',
+    tilt_up: '上摇', tilt_down: '下摇', orbit_left: '左环绕', orbit_right: '右环绕',
+  };
+
+  /** 生成请求里的镜头参数：不支持的服务商不下发，避免发出无效字段被后端忽略或报错 */
+  function videoCameraParam(node, provider) {
+    const type = String((node && node.cameraMove) || '');
+    if (!type || !CV_CAMERA_SUPPORT[provider]) return undefined;
+    return { type, strength: Math.max(1, Math.min(10, Math.round(Number(node.cameraStrength) || 5))) };
+  }
+
+  /** 把面板上的镜头运动写到当前视频节点，并说明该服务商是否真的接受这个参数 */
+  function applyVideoCamera() {
+    const node = currentVideoTarget();
+    if (!node) return videoInputError('先选中一个视频节点');
+    const move = String(($('vdCamMove') && $('vdCamMove').value) || '');
+    const strength = Math.max(1, Math.min(10, Math.round(Number($('vdCamStrength') && $('vdCamStrength').value) || 5)));
+    node.cameraMove = move;
+    node.cameraStrength = strength;
+    scheduleSave();
+    const provider = String(node.provider || 'ark');
+    if (!move) return videoStatus(`已清除镜头运动（${node.title || node.id}）`);
+    if (!CV_CAMERA_SUPPORT[provider]) {
+      return videoStatus(`已记录镜头运动「${CV_CAMERA_LABEL[move] || move}」，但当前服务商不支持该参数，生成时不会下发；可改选可灵后重新应用`);
+    }
+    return videoStatus(`已应用镜头运动「${CV_CAMERA_LABEL[move] || move}」强度 ${strength}，生成时会写入 camera_control`);
   }
 
   function runVideoUpscale() {
@@ -15833,6 +15869,7 @@
     if ($('vdRunObjectRemove')) $('vdRunObjectRemove').onclick = runVideoObjectRemove;
     if ($('vdRunElementReplace')) $('vdRunElementReplace').onclick = runVideoElementReplace;
     if ($('vdRunMotionBrush')) $('vdRunMotionBrush').onclick = runVideoMotionBrush;
+    if ($('vdApplyCamera')) $('vdApplyCamera').onclick = applyVideoCamera;
     $('vdRunChroma').onclick = runVideoChroma;
     $('vdRunCard').onclick = runVideoCard;
     $('vdRunAudioSpeed').onclick = runAudioSpeed;

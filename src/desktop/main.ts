@@ -4733,6 +4733,7 @@ ipcMain.handle(
       imageFile?: string;
       lastFrameFile?: string;
       references?: { kind: 'image' | 'video' | 'audio'; name?: string; path: string }[];
+      camera?: { type: string; strength?: number };
     },
   ) => {
     const settings = readSettings();
@@ -4883,6 +4884,7 @@ ipcMain.handle(
           imageData: readImage(payload.imageFile),
           lastFrameData: readImage(payload.lastFrameFile),
           referenceMedia,
+          camera: payload.camera,
         },
         {
           onStage: (stage, percent, elapsed, taskId) =>

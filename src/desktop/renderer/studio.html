@@ -4052,6 +4052,29 @@
             </div>
 
             <div style="border-top:1px solid var(--border);margin-top:4px;padding-top:6px">
+              <div class="cv-set-row"><span>镜头控制</span>
+                <span style="display:flex;align-items:center;gap:6px">
+                  <select id="vdCamMove" aria-label="镜头运动" style="width:104px">
+                    <option value="" selected>无</option>
+                    <option value="push_in">推近</option>
+                    <option value="pull_out">拉远</option>
+                    <option value="pan_left">左摇</option>
+                    <option value="pan_right">右摇</option>
+                    <option value="tilt_up">上摇</option>
+                    <option value="tilt_down">下摇</option>
+                    <option value="orbit_left">左环绕</option>
+                    <option value="orbit_right">右环绕</option>
+                  </select>
+                  <input class="mini-input" id="vdCamStrength" type="number" min="1" max="10" step="1" value="5" aria-label="强度（1-10）" title="强度（1-10）" style="width:56px" />
+                </span>
+              </div>
+              <div style="font-size:10.5px;color:var(--muted)">写入当前视频节点；只有可灵直连会真正下发 camera_control，火山方舟 / HappyWan 会记录但不下发（避免无效参数被后端忽略或报错），状态区会给出明确提示。</div>
+              <div style="display:flex;justify-content:flex-end;margin:6px 0 8px">
+                <button class="btn" id="vdApplyCamera">应用到当前视频节点</button>
+              </div>
+            </div>
+
+            <div style="border-top:1px solid var(--border);margin-top:4px;padding-top:6px">
               <div class="cv-set-row"><span>创意片头（本地标题卡）</span>
                 <span style="display:flex;align-items:center;gap:6px">
                   <select id="vdCardTheme" style="width:104px">

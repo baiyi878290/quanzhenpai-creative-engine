@@ -9461,6 +9461,62 @@
     return videoStatus(`已应用镜头运动「${CV_CAMERA_LABEL[move] || move}」强度 ${strength}，生成时会写入 camera_control`);
   }
 
+  /** 抽一帧作为图生视频首帧：续写取末帧、重拍取首帧 */
+  async function videoFrameAt(node, seconds) {
+    const res = await api.videoOps({ id: projectId(), action: 'frameAt', file: nodeFilePath(node), start: Number(seconds.toFixed(3)) });
+    if (!res || !res.ok || !res.path) throw new Error((res && res.error) || '抽帧失败');
+    return res.path;
+  }
+
+  /** 用指定时间点的帧重新走图生视频，产出新视频节点 */
+  async function regenerateFromFrame(node, seconds, title) {
+    const provider = videoModelProvider(String(node.model || '').trim()) || 'ark';
+    videoStatus(`${title}：正在从 ${seconds.toFixed(2)}s 取帧…`);
+    const frame = await videoFrameAt(node, seconds);
+    videoStatus(`${title}：已取帧，提交图生视频…`);
+    const res = await api.videoGenerate({
+      id: projectId(),
+      nodeId: `${node.id}-regen-${Date.now()}`,
+      provider,
+      prompt: String(node.prompt || ''),
+      ratio: node.ratio || '16:9',
+      duration: node.duration || 5,
+      resolution: node.resolution || '720p',
+      model: String(node.model || '').trim() || undefined,
+      mode: 'image',
+      imageFile: frame,
+    });
+    if (!res || !res.ok) throw new Error((res && res.error) || '视频接口没有返回结果');
+    addGeneratorResult(node, { type: 'video', path: res.path }, 0);
+    videoStatus(`${title}完成：已用 ${seconds.toFixed(2)}s 的帧生成新片段`);
+    toast(`${title}完成`);
+  }
+
+  /** 续写下一段：取原片段末帧作为首帧继续生成，衔接在原内容之后 */
+  function runVideoContinue() {
+    const node = currentVideoTarget();
+    if (!node || videoRunning) return;
+    videoRunning = true;
+    const seconds = Math.max(0, (Number(node.duration) || 5) - 0.1);
+    regenerateFromFrame(node, seconds, '续写下一段')
+      .catch((err) => videoInputError('续写失败：' + (err && err.message ? err.message : String(err))))
+      .finally(() => {
+        videoRunning = false;
+      });
+  }
+
+  /** 重拍本段：取原片段首帧按同一参数重新生成整段，用于镜头/动作不理想时重来 */
+  function runVideoRetake() {
+    const node = currentVideoTarget();
+    if (!node || videoRunning) return;
+    videoRunning = true;
+    regenerateFromFrame(node, 0, '重拍本段')
+      .catch((err) => videoInputError('重拍失败：' + (err && err.message ? err.message : String(err))))
+      .finally(() => {
+        videoRunning = false;
+      });
+  }
+
   /** 画布内音乐生成：直接走本机 ComfyUI 工作流，产物落成音频节点（不再强制跳到音频页） */
   function cvMusicWorkflow() {
     try {
@@ -15990,6 +16046,8 @@
     if ($('vdRunUpscaleAI')) $('vdRunUpscaleAI').onclick = runVideoUpscaleAI;
     if ($('vdRunPoseExtract')) $('vdRunPoseExtract').onclick = runVideoPoseExtract;
     if ($('vdRunMusicMake')) $('vdRunMusicMake').onclick = runCanvasMusicMake;
+    if ($('vdRunContinue')) $('vdRunContinue').onclick = runVideoContinue;
+    if ($('vdRunRetake')) $('vdRunRetake').onclick = runVideoRetake;
     if ($('vdRunMatteAI')) $('vdRunMatteAI').onclick = runVideoMatteAI;
     $('vdRunChroma').onclick = runVideoChroma;
     $('vdRunCard').onclick = runVideoCard;

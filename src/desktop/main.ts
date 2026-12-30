@@ -3540,7 +3540,7 @@ ipcMain.handle(
     _event,
     payload: {
       id: string;
-      action: 'trim' | 'speed' | 'grade' | 'transition' | 'extractAudio' | 'removeSub' | 'objectRemove' | 'elementReplace' | 'motionBrush' | 'matteAI' | 'upscaleAI' | 'poseExtract';
+      action: 'trim' | 'speed' | 'grade' | 'transition' | 'extractAudio' | 'removeSub' | 'objectRemove' | 'elementReplace' | 'motionBrush' | 'matteAI' | 'upscaleAI' | 'poseExtract' | 'frameAt';
       file: string;
       file2?: string;
       start?: number;
@@ -3553,7 +3553,7 @@ ipcMain.handle(
       motion?: { dx?: number; dy?: number; power?: number; duration?: number };
     },
   ) => {
-    const actions = ['trim', 'speed', 'grade', 'transition', 'extractAudio', 'removeSub', 'objectRemove', 'elementReplace', 'motionBrush', 'matteAI', 'upscaleAI', 'poseExtract'];
+    const actions = ['trim', 'speed', 'grade', 'transition', 'extractAudio', 'removeSub', 'objectRemove', 'elementReplace', 'motionBrush', 'matteAI', 'upscaleAI', 'poseExtract', 'frameAt'];
     if (!actions.includes(payload.action)) return { ok: false, error: '未知视频操作' };
     if (!payload.file || !fs.existsSync(payload.file)) return { ok: false, error: '源视频不存在' };
     const dir = store().dir(payload.id);
@@ -3592,6 +3592,15 @@ ipcMain.handle(
         }
         store().touch(payload.id);
         return { ok: true, name, path: `file:///${target.replace(/\\/g, '/')}` };
+      }
+      // 抽帧：给「续写 / 重拍」取首帧或末帧，作为图生视频的首帧输入
+      if (payload.action === 'frameAt') {
+        const at = Math.max(0, Number(payload.start) || 0);
+        const frameTarget = target.replace(/\.mp4$/, '.png');
+        const args = ['-y', '-ss', String(at), '-i', payload.file, '-frames:v', '1', frameTarget];
+        const ok = await runFfmpeg(args, () => {});
+        if (!ok || !fs.existsSync(frameTarget)) return { ok: false, error: '抽帧失败：请检查视频是否可解码' };
+        return { ok: true, name: path.basename(frameTarget), path: `file:///${frameTarget.replace(/\\/g, '/')}` };
       }
       // 深度动作捕捉（本地段）：DWPose 逐帧提骨架并落盘 skeleton.json，不产出视频、不下发服务商
       if (payload.action === 'poseExtract') {

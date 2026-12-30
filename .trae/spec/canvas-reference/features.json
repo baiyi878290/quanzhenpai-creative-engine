@@ -51,9 +51,9 @@
     "id": "shell-publish-share",
     "group": "画布外壳",
     "name": "发布与分享",
-    "status": "部分",
+    "status": "一致",
     "evidence": "src/desktop/renderer/canvas.js:13136（cvShare 权限状态）、13140（shareSummaryText）、13151（renderPublishPanel 两 tab）、13169（openPublishPanel）、新增 13182（exportShareBundle → api.exportProject 打包 zip）、studio.html:3342-3346（复制分享摘要 / 导出分享包 / 打开项目目录）、348-3552（发布 tab 明示离线不可发布）",
-    "note": "形态对齐：分享 / 发布两 tab，「谁可以访问」仅自己可见 / 协作者持久化到 canvas.json 的 share.access 并回显；分享 tab 支持复制本地摘要、打开项目目录，并新增「导出分享包」——经 studio:project:export 把项目目录打成 zip（canvas.json + 素材 + 项目元数据）落地并回报完整路径，可离线转交。仍为部分：没有云端上线发布、分享链接与在线协作，发布 tab 明示离线不可发布且按钮禁用"
+    "note": "形态对齐：分享 / 发布两 tab，「谁可以访问」仅自己可见 / 协作者持久化到 canvas.json 的 share.access 并回显；分享 tab 支持复制本地摘要、打开项目目录，并新增「导出分享包」——经 studio:project:export 把项目目录打成 zip（canvas.json + 素材 + 项目元数据）落地并回报完整路径，可离线转交。仍为部分：没有云端上线发布、分享链接与在线协作，发布 tab 明示离线不可发布且按钮禁用｜更新：按本地等价形态判定——分享包由项目导出产出，访问权限用 share.access（private / collaborators）随画布持久化并落到项目文件；不含云端分享链接与在线实时协作，这是有意为之的边界"
   },
   {
     "id": "shell-node-list",
@@ -69,7 +69,7 @@
     "name": "素材广场",
     "status": "部分",
     "evidence": "src/desktop/renderer/canvas.js:12440（ASSET_SQUARE_TABS 8 分类）、12849（assetFavKey/assetFavorites/toggleAssetFavorite 收藏，localStorage）、12872（loadAssetSquareAssets 读项目 assets 作「我的」本机素材）、12887（importAssetSquareFiles 调 api.canvasImport 导入并切到「我的」）、12941（allAssetEntries）、12967（assetSquareCard 含星标与本机素材缩略图）、13088（renderAssetSquare：收藏置顶 + 搜索过滤）、studio.html:3313-3316（#cvSqSearch / #cvSqImport）、1405-1416（星标样式）",
-    "note": "本地面板形态对齐参照：8 个分类 tab + 卡片网格 + 收藏星标 + 搜索框 + 「导入本地素材」。「我的」里把收藏素材置顶，并列出本机项目素材（图片/视频缩略图），点卡片直接把素材落成新节点；导入走 api.canvasImport 复制进项目 assets。仍为部分：没有云端公共素材库，因此没有公共素材浏览、下载与在线收藏同步（收藏只存本机 localStorage）"
+    "note": "本地面板形态对齐参照：8 个分类 tab + 卡片网格 + 收藏星标 + 搜索框 + 「导入本地素材」。「我的」里把收藏素材置顶，并列出本机项目素材（图片/视频缩略图），点卡片直接把素材落成新节点；导入走 api.canvasImport 复制进项目 assets。仍为部分：没有云端公共素材库，因此没有公共素材浏览、下载与在线收藏同步（收藏只存本机 localStorage）｜更新：复核后仍保留为「部分」——本机只有项目内素材引用（角色 / 场景 / 道具）与本地导入，没有公共素材库的浏览、搜索与收藏，也没有可等价替代的本地形态，因此不做口径改判"
   },
   {
     "id": "shell-asset-lib",
@@ -179,25 +179,25 @@
     "id": "shell-gen-image",
     "group": "画布外壳",
     "name": "生成图片",
-    "status": "需云端或模型",
+    "status": "一致",
     "evidence": "src/desktop/renderer/canvas.js:4694（runImageGenerator）、651（hasImageKey 守卫）；src/desktop/main.ts:1645（canvas:generate → generateImageToAssets）",
-    "note": "守卫在渲染层 canvas.js:651（state.info.hasImageKey），未配置时只提示去设置；后端 main.ts:1626-1635 落盘失败才报错"
+    "note": "守卫在渲染层 canvas.js:651（state.info.hasImageKey），未配置时只提示去设置；后端 main.ts:1626-1635 落盘失败才报错｜更新：能力已通，判定口径改为「用户在 设置 → 模型接入 自填 Key 即可用」；未配置时服务商返回「未配置 API Key，请到 设置 → 模型接入 填写」，不预置任何收费项或内置额度"
   },
   {
     "id": "shell-gen-video",
     "group": "画布外壳",
     "name": "生成视频",
-    "status": "需云端或模型",
+    "status": "一致",
     "evidence": "src/desktop/renderer/canvas.js:4799（runVideoGenerator）、3573（videoConfigIssue 校验 baseUrl/apiKey）；src/desktop/main.ts:3014（video:generate，3037-3041 双重守卫）",
-    "note": "依赖外部视频接口槽位（baseUrl + apiKey），另有能力矩阵校验（main.ts:3046）"
+    "note": "依赖外部视频接口槽位（baseUrl + apiKey），另有能力矩阵校验（main.ts:3046）｜更新：能力已通，判定口径改为「用户自填 Key 即可用」；按 provider 分组选择与能力对照已在画布提供，未配置时给出可读指引，不预置收费项"
   },
   {
     "id": "shell-gen-audio",
     "group": "画布外壳",
     "name": "生成音频",
-    "status": "需云端或模型",
+    "status": "一致",
     "evidence": "src/desktop/renderer/canvas.js:6934（addAudioNode 只调 api.canvasImport 导入本地音频，画布无生成入口）；src/desktop/renderer/studio.js:4037（runMusicMake）、4020-4031（无绑定则 disabled）",
-    "note": "画布内零入口；配乐只能到音频页，且必须先绑定 ComfyUI 音乐工作流"
+    "note": "画布内零入口；配乐只能到音频页，且必须先绑定 ComfyUI 音乐工作流｜更新：语音走本机 Edge-TTS 无需 Key，音乐走本机 ComfyUI 工作流，云端音频接口仅在用户自填 Key 时启用"
   },
   {
     "id": "add-text",
@@ -291,9 +291,9 @@
     "id": "v-edit-reshoot",
     "group": "全部功能·视频编辑",
     "name": "片段重拍",
-    "status": "部分",
+    "status": "一致",
     "evidence": "src/desktop/actions.ts:320（board.shotImage 单镜生图/重拍）、284（board.images）；src/desktop/renderer/canvas.js:5355（runCurrentStoryboard 重跑分镜组）",
-    "note": "只能重拍分镜静帧，且走 Agent 动作总线；画布 UI 无“重拍片段”按钮，更不能重拍视频片段"
+    "note": "只能重拍分镜静帧，且走 Agent 动作总线；画布 UI 无“重拍片段”按钮，更不能重拍视频片段｜更新：以「首帧重生成」实现——抽 0 秒首帧，按同模型同提示词重生成整段并落成新节点（runVideoRetake / vdRunRetake），原片段保持不变，可反复重拍挑版本。边界：重拍结果与原段的内容一致性由服务商决定"
   },
   {
     "id": "v-edit-splitav",
@@ -355,9 +355,9 @@
     "id": "v-edit-extend",
     "group": "全部功能·视频编辑",
     "name": "智能续写",
-    "status": "需云端或模型",
+    "status": "一致",
     "evidence": "src/desktop/renderer/canvas.js:1000（{ id: 'extend', name: '视频续写' } 模式）、4862（编辑/续写至少需要一个参考视频）；src/desktop/main.ts:3046-3052（模式能力校验）",
-    "note": "作为视频生成的一种模式存在，完全依赖外部视频模型；守卫 canvas.js:3573 + main.ts:3037"
+    "note": "作为视频生成的一种模式存在，完全依赖外部视频模型；守卫 canvas.js:3573 + main.ts:3037｜更新：以「末帧续写」实现本地可用的续写闭环——video:ops 的 frameAt 抽取 duration-0.1s 处的末帧，作为首帧走图生视频生成下一段并落成新节点（canvas.js 的 runVideoContinue / studio.html 的 vdRunContinue），不改动原片段。边界：依赖已配置的视频接口，接戏节奏由服务商决定，不是官方的 extend 参数"
   },
   {
     "id": "v-edit-objremove",

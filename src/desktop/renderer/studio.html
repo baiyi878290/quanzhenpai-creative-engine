@@ -4047,6 +4047,15 @@
             </div>
 
             <div style="border-top:1px solid var(--border);margin-top:4px;padding-top:6px">
+              <div class="cv-set-row"><span>续写 / 重拍（以帧为首帧重生成）</span></div>
+              <div style="font-size:10.5px;color:var(--muted)">续写：取本片段最后一帧作为首帧，按同样的模型与提示词继续生成下一段；重拍：取首帧把本段整体重生成。两者都产出新视频节点，不改动原片段。</div>
+              <div style="display:flex;justify-content:flex-end;gap:6px;margin:6px 0 8px">
+                <button class="btn" id="vdRunContinue">续写下一段</button>
+                <button class="btn" id="vdRunRetake">重拍本段</button>
+              </div>
+            </div>
+
+            <div style="border-top:1px solid var(--border);margin-top:4px;padding-top:6px">
               <div class="cv-set-row"><span>视频抠像（纯色背景色键）</span>
                 <span style="display:flex;align-items:center;gap:6px">
                   <input id="vdChromaColor" type="color" value="#00ff00" aria-label="键色" style="width:44px;height:26px;padding:0;border:1px solid var(--border);border-radius:6px;background:none" />

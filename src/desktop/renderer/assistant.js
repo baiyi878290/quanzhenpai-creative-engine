@@ -2038,10 +2038,21 @@ import DOMPurify from 'dompurify';
     }
   }
 
+  /** 预填输入框（桌面精灵对话入口）：只填不发送，聚焦后把光标放到末尾 */
+  function prefill(text) {
+    const input = $('assistantInput');
+    if (!input) return;
+    input.value = String(text || '');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+
   window.mcodexAssistant = {
     toggle,
     send,
     cancel,
+    prefill,
     updateContext: renderSessionBar,
     legacyAppend,
     legacyLog,

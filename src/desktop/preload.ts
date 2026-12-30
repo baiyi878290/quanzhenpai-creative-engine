@@ -261,6 +261,18 @@ contextBridge.exposeInMainWorld('studio', {
   onAgentAsk: (cb: (payload: { id: string; question: string }) => void) => {
     ipcRenderer.on(CH_IPC.agentAsk, (_event, payload: { id: string; question: string }) => cb(payload));
   },
+  // 桌面精灵 → 助手：主进程把问候语推过来，渲染层只负责预填，不自动发送
+  onAssistantPrefill: (cb: (payload: { text?: string }) => void) => {
+    const fn = (_event: unknown, payload: { text?: string }) => cb(payload || {});
+    ipcRenderer.on('mcodex:assistant:prefill', fn as never);
+    return () => ipcRenderer.removeListener('mcodex:assistant:prefill', fn as never);
+  },
+  // 托盘「桌面精灵设置…」等入口：主进程指定要打开的设置分区
+  onSettingsOpen: (cb: (page: string) => void) => {
+    const fn = (_event: unknown, page: string) => cb(page);
+    ipcRenderer.on('mcodex:settings:open', fn as never);
+    return () => ipcRenderer.removeListener('mcodex:settings:open', fn as never);
+  },
   command: {
     propose: (command: string, cwd?: string, reason?: string) =>
       ipcRenderer.invoke(CH_IPC.mcodexCommandPropose, { command, cwd, reason, source: 'ui' }),
@@ -472,6 +484,19 @@ contextBridge.exposeInMainWorld('studio', {
     hide: () => ipcRenderer.send('pet:hide'),
     resize: (size: number) => ipcRenderer.send('pet:resize', size),
     state: () => ipcRenderer.invoke('pet:state'),
+    config: () => ipcRenderer.invoke('pet:config'),
+    click: (kind: 'single' | 'double') => ipcRenderer.send('pet:click', kind),
+    resetPosition: () => ipcRenderer.send('pet:reset-position'),
+    onConfig: (cb: (config: unknown) => void) => {
+      const fn = (_event: unknown, config: unknown) => cb(config);
+      ipcRenderer.on('pet:config', fn as never);
+      return () => ipcRenderer.removeListener('pet:config', fn as never);
+    },
+    onSay: (cb: (text: string) => void) => {
+      const fn = (_event: unknown, text: string) => cb(text);
+      ipcRenderer.on('pet:say', fn as never);
+      return () => ipcRenderer.removeListener('pet:say', fn as never);
+    },
     onSize: (cb: (size: number) => void) => {
       const fn = (_event: unknown, size: number) => cb(size);
       ipcRenderer.on('pet:size', fn as never);

@@ -4560,6 +4560,7 @@
         <button class="settings-nav-item" data-settings-target="assets">资产库</button>
         <button class="settings-nav-item" data-settings-target="comfy">ComfyUI</button>
         <button class="settings-nav-item" data-settings-target="native">本机能力</button>
+        <button class="settings-nav-item" data-settings-target="pet">桌面精灵</button>
         <button class="settings-nav-item" data-settings-target="advanced">高级</button>
         <button class="settings-nav-item" data-settings-target="presets">预设与模板</button>
         <button class="settings-nav-item" data-settings-target="guide">新手跟练</button>
@@ -4814,6 +4815,28 @@
             </div>
             <div class="settings-notice">Windows 只有一套系统光标：多个助手会话同时操作时，写操作会排队串行执行，不会互相抢指针。</div>
             <div class="skill-out" id="npOut"></div>
+          </section>
+
+          <section class="settings-page" data-settings-page="pet">
+            <div class="settings-page-head"><h4>桌面精灵</h4><p>控制桌面精灵的显示、尺寸与交互；改动即时生效，配置保存在本机 settings.json</p></div>
+            <div class="settings-card">
+              <div class="settings-row"><div class="settings-copy"><div class="settings-label">显示桌面精灵</div><div class="settings-desc">关闭后精灵从桌面消失，可从这里或托盘菜单重新打开</div></div><div class="settings-control"><label class="settings-switch"><input type="checkbox" id="sPetEnabled" /><span></span></label></div></div>
+              <div class="settings-row"><div class="settings-copy"><div class="settings-label">精灵尺寸</div><div class="settings-desc">64 / 128 / 256 / 512 像素见方，越大越占屏幕</div></div><div class="settings-control"><select class="settings-select" id="sPetSize"><option value="64">64 × 64</option><option value="128">128 × 128</option><option value="256">256 × 256</option><option value="512">512 × 512</option></select></div></div>
+              <div class="settings-row"><div class="settings-copy"><div class="settings-label">总在最前</div><div class="settings-desc">关闭后精灵会被其他窗口盖住</div></div><div class="settings-control"><label class="settings-switch"><input type="checkbox" id="sPetAlwaysOnTop" /><span></span></label></div></div>
+              <div class="settings-row"><div class="settings-copy"><div class="settings-label">不可见时暂停动画</div><div class="settings-desc">隐藏或被遮挡时停止逐帧播放，降低占用</div></div><div class="settings-control"><label class="settings-switch"><input type="checkbox" id="sPetPauseHidden" /><span></span></label></div></div>
+            </div>
+            <div class="settings-card">
+              <div class="settings-row"><div class="settings-copy"><div class="settings-label">启用右键菜单</div><div class="settings-desc">关闭后右键精灵不再弹出动作、尺寸与行为菜单</div></div><div class="settings-control"><label class="settings-switch"><input type="checkbox" id="sPetContextMenu" /><span></span></label></div></div>
+              <div class="settings-row"><div class="settings-copy"><div class="settings-label">单击行为</div><div class="settings-desc">鼠标左键单击精灵时的响应</div></div><div class="settings-control"><select class="settings-select" id="sPetClick"><option value="greet">打招呼</option><option value="assistant">打开助手</option><option value="none">无动作</option></select></div></div>
+              <div class="settings-row"><div class="settings-copy"><div class="settings-label">双击行为</div><div class="settings-desc">鼠标左键双击精灵时的响应</div></div><div class="settings-control"><select class="settings-select" id="sPetDblclick"><option value="main">打开主窗口</option><option value="assistant">打开助手</option><option value="none">无动作</option></select></div></div>
+              <div class="settings-row"><div class="settings-copy"><div class="settings-label">名字</div><div class="settings-desc">显示在右键菜单顶部，最长 24 个字符</div></div><div class="settings-control"><input class="settings-input" id="sPetName" maxlength="24" placeholder="全帧精灵" autocomplete="off" /></div></div>
+              <div class="settings-row"><div class="settings-copy"><div class="settings-label">问候语</div><div class="settings-desc">单击打招呼时头顶气泡说的话，也是打开助手时的预填内容</div></div><div class="settings-control"><input class="settings-input" id="sPetGreeting" maxlength="60" placeholder="你好，我是全帧精灵" autocomplete="off" /></div></div>
+            </div>
+            <div class="settings-card">
+              <div class="settings-row"><div class="settings-copy"><div class="settings-label">位置复位</div><div class="settings-desc">换屏或拔掉副屏后精灵可能停在屏幕外，点此回到主屏右下角</div></div><div class="settings-control"><button class="btn" id="sPetReset">复位位置</button></div></div>
+            </div>
+            <div class="settings-notice">桌面精灵是独立的透明置顶小窗：位置随拖动保存，其余配置与设置页同源。双击精灵会打开助手面板并预填问候语，不会自动发送。</div>
+            <div class="test-msg" id="sPetMsg"></div>
           </section>
 
           <section class="settings-page" data-settings-page="advanced">

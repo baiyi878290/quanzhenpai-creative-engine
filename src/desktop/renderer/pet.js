@@ -173,6 +173,8 @@ let dragMoved = false;
 let pressOrigin = null;
 let dragArmed = false;
 let clickTimer = null;
+/** 主进程下发的配置缓存：渲染层只用 pauseWhenHidden，其余行为由主进程决定 */
+let petConfig = { pauseWhenHidden: true, contextMenu: true, size: 0 };
 
 function applySize(next) {
   if (!next || !SIZE_ASSET[next]) return;
@@ -276,6 +278,30 @@ if (api) {
   api.onAction((name) => setState(name));
   if (api.onPause) api.onPause(() => setPaused(true));
   if (api.onResume) api.onResume(() => setPaused(false));
+  if (api.onSay) api.onSay((text) => say(text));
+  // 配置以主进程 settings.json 为唯一来源：渲染层只读缓存，不自行决定行为
+  const useConfig = (config) => {
+    if (!config || typeof config !== 'object') return;
+    petConfig = { ...petConfig, ...config };
+    if (config.size) applySize(config.size);
+  };
+  if (api.onConfig) api.onConfig(useConfig);
+  if (api.config) void api.config().then(useConfig);
+}
+
+// ── 问候气泡：静态立绘上方短暂显示一行动作说明 ──
+let bubbleTimer = null;
+function say(text) {
+  const bubble = document.getElementById('bubble');
+  if (!bubble || !text || size < 128) return; // 64px 窗口放不下气泡，直接不显示
+  bubble.textContent = text;
+  bubble.hidden = false;
+  requestAnimationFrame(() => bubble.classList.add('on'));
+  clearTimeout(bubbleTimer);
+  bubbleTimer = setTimeout(() => {
+    bubble.classList.remove('on');
+    bubbleTimer = setTimeout(() => { bubble.hidden = true; }, 220);
+  }, 2600);
 }
 
 // ── 交互 ──
@@ -314,7 +340,10 @@ window.addEventListener('mouseup', () => {
   if (clickTimer) clearTimeout(clickTimer);
   clickTimer = setTimeout(() => {
     clickTimer = null;
-    if (!dragMoved) setState('greet');
+    if (dragMoved) return;
+    // 单击行为（打招呼 / 打开助手 / 无动作）由主进程按配置分发
+    if (api?.click) api.click('single');
+    else setState('greet');
   }, 220);
 });
 
@@ -331,7 +360,8 @@ sprite.addEventListener('dblclick', () => {
     clearTimeout(clickTimer);
     clickTimer = null;
   }
-  api?.openMain();
+  if (api?.click) api.click('double');
+  else api?.openMain();
 });
 
 window.addEventListener('contextmenu', (event) => {
@@ -339,9 +369,9 @@ window.addEventListener('contextmenu', (event) => {
   api?.menu();
 });
 
-// 窗口不可见时暂停动画，重新可见时回到待机
+// 窗口不可见时暂停动画（可在设置里关闭），重新可见时回到待机
 document.addEventListener('visibilitychange', () => {
-  const paused = document.hidden;
+  const paused = petConfig.pauseWhenHidden !== false && document.hidden;
   BODY.classList.toggle('paused', paused);
   setPaused(paused);
   if (!paused && currentState !== 'idle') setState('idle');

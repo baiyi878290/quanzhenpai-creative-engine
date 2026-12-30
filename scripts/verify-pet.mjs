@@ -94,12 +94,12 @@ function checkAssets() {
   check('素材总量 ≤ 8MB', bytes <= 8 * 1024 * 1024, `${(bytes / 1024 / 1024).toFixed(2)}MB`);
 }
 
-/** 找到桌宠状态文件位置（dataDir 可能被用户改过，做几处候选探测） */
-function findPetState() {
+/** 找到数据目录下的文件（dataDir 可能被用户改过，做几处候选探测） */
+function findDataFile(name) {
   const home = os.homedir();
   const candidates = [
-    path.join(home, 'Documents', 'mCodex Studio', 'pet.json'),
-    path.join(home, 'Documents', 'mCodex-Studio', 'pet.json'),
+    path.join(home, 'Documents', 'mCodex Studio', name),
+    path.join(home, 'Documents', 'mCodex-Studio', name),
   ];
   return candidates.find((file) => fs.existsSync(file)) || null;
 }
@@ -107,8 +107,21 @@ function findPetState() {
 async function main() {
   checkAssets();
 
-  const petState = findPetState();
-  const backup = petState ? fs.readFileSync(petState, 'utf8') : null;
+  // 验证跑在真实数据目录里：pet.json 与 settings.json 都可能被断言改动，先备份、结束前还原
+  const petState = findDataFile('pet.json');
+  const petBackup = petState ? fs.readFileSync(petState, 'utf8') : null;
+  const settingsFile = findDataFile('settings.json');
+  const settingsBackup = settingsFile ? fs.readFileSync(settingsFile, 'utf8') : null;
+  // 上一轮若把精灵关掉了，本次验证先临时打开（结束前整体还原），否则桌宠窗口根本不会创建
+  if (settingsFile && settingsBackup !== null) {
+    try {
+      const parsed = JSON.parse(settingsBackup);
+      if (!parsed.pet || parsed.pet.enabled !== true) {
+        parsed.pet = { ...(parsed.pet || {}), enabled: true };
+        fs.writeFileSync(settingsFile, JSON.stringify(parsed, null, 2), 'utf8');
+      }
+    } catch { /* 设置文件损坏时交给主进程兜底 */ }
+  }
 
   const debugPort = await freePort();
   const profile = path.join(PROFILE, String(debugPort));
@@ -116,6 +129,7 @@ async function main() {
   const child = spawn(executable, [ROOT, '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
     `--user-data-dir=${profile}`, `--remote-debugging-port=${debugPort}`], { cwd: ROOT, stdio: 'ignore', windowsHide: true });
   let cdp;
+  let studio;
   try {
     let wsUrl = '';
     for (let i = 0; i < 60; i += 1) {
@@ -130,6 +144,13 @@ async function main() {
     cdp = cdpClient(wsUrl);
     await cdp.ready;
     await sleep(1200);
+
+    // 主窗口另开一条 CDP：设置页 DOM 与「单击/双击 → 助手预填」只能在主窗口里取证
+    const allPages = await fetch(`http://127.0.0.1:${debugPort}/json/list`, { signal: AbortSignal.timeout(2000) }).then((res) => res.json());
+    const studioPage = allPages.find((item) => item.url.includes('studio.html'));
+    if (!studioPage) throw new Error('主窗口未开放调试页面');
+    studio = cdpClient(studioPage.webSocketDebuggerUrl);
+    await studio.ready;
 
     const boot = await cdp.evaluate(`(() => ({
       state: window.__petDebug ? window.__petDebug.getState() : null,
@@ -269,19 +290,127 @@ async function main() {
     const petTs = fs.readFileSync(path.join(ROOT, 'src/desktop/pet.ts'), 'utf8');
     const wire = {
       contextmenu: /addEventListener\('contextmenu'[\s\S]{0,160}api\?\.menu\(\)/.test(petJs),
-      dblclick: /addEventListener\('dblclick'[\s\S]{0,160}api\?\.openMain\(\)/.test(petJs),
+      dblclick: /addEventListener\('dblclick'[\s\S]{0,220}api\.click\('double'\)/.test(petJs),
+      singleClick: /api\.click\('single'\)/.test(petJs),
       dragGate: /Math\.abs\(dx\) \+ Math\.abs\(dy\) > 3/.test(petJs),
       nativeMenu: /Menu\.buildFromTemplate/.test(petTs) && /'pet:action'/.test(petTs),
       menuPause: /'pet:pause'/.test(petTs) && /'pet:resume'/.test(petTs),
+      menuGate: /if \(!config\.contextMenu\) return;/.test(petTs),
+      configIpc: /pet:config/.test(petTs) && /pet:click/.test(petTs) && /pet:reset-position/.test(petTs),
     };
-    check('右键菜单/拖动/双击/菜单期间暂停 接线完整', Object.values(wire).every(Boolean), JSON.stringify(wire));
+    check('右键菜单/拖动/单击双击分发/菜单期间暂停 接线完整', Object.values(wire).every(Boolean), JSON.stringify(wire));
 
-    check('无渲染脚本异常', cdp.errors.length === 0, cdp.errors.slice(0, 2).join(' | '));
+    // ── 设置模块：配置驱动（pet:config / 设置页 DOM / 显隐 / 尺寸 / 复位 / 对话入口 / 落盘）──
+    const CONFIG_KEYS = ['enabled', 'size', 'alwaysOnTop', 'pauseWhenHidden', 'contextMenu', 'clickAction', 'dblclickAction', 'name', 'greeting'];
+    const petConfig = await cdp.evaluate(`window.studio.pet.config()`);
+    const configOk = Boolean(petConfig)
+      && CONFIG_KEYS.every((key) => petConfig[key] !== undefined)
+      && [64, 128, 256, 512].includes(petConfig.size)
+      && ['greet', 'assistant', 'none'].includes(petConfig.clickAction)
+      && ['main', 'assistant', 'none'].includes(petConfig.dblclickAction);
+    check('pet:config 返回 9 个合法字段', configOk, JSON.stringify(petConfig));
+
+    const dom = await studio.evaluate(`(() => {
+      const page = document.querySelector('[data-settings-page="pet"]');
+      const nav = document.querySelector('[data-settings-target="pet"]');
+      const ids = ['sPetEnabled', 'sPetSize', 'sPetAlwaysOnTop', 'sPetPauseHidden', 'sPetContextMenu',
+        'sPetClick', 'sPetDblclick', 'sPetName', 'sPetGreeting', 'sPetReset'];
+      return {
+        page: Boolean(page),
+        nav: Boolean(nav),
+        rows: page ? page.querySelectorAll('.settings-row').length : 0,
+        ids: page ? ids.filter((id) => page.querySelector('#' + id)).length : 0,
+      };
+    })()`);
+    check('设置页有「桌面精灵」分区与 10 行控件',
+      dom && dom.page && dom.nav && dom.rows === 10 && dom.ids === 10, JSON.stringify(dom));
+
+    /** 走设置页同一条保存链路写 pet 配置（主进程保存后立即应用） */
+    const savePet = async (patch) => {
+      const base = await cdp.evaluate(`window.studio.pet.config()`);
+      const next = { ...base, ...patch };
+      const res = await studio.evaluate(`window.studio.saveSettings({ pet: ${JSON.stringify(next)} })`);
+      if (!res || res.ok === false) throw new Error('保存桌面精灵设置失败：' + JSON.stringify(res));
+      return next;
+    };
+
+    await savePet({ enabled: false });
+    await sleep(800);
+    const hiddenState = await cdp.evaluate(`window.studio.pet.state()`);
+    await savePet({ enabled: true });
+    await sleep(1200);
+    const shownState = await cdp.evaluate(`window.studio.pet.state()`);
+    // 用主进程的窗口可见性取证：pet 窗口关掉了 backgroundThrottling，页面 visibilityState 不一定跟着变
+    check('关闭「显示桌面精灵」后隐藏、重新打开后恢复',
+      hiddenState.visible === false && shownState.visible === true,
+      `隐藏=${JSON.stringify(hiddenState)} 恢复=${JSON.stringify(shownState)}`);
+
+    await savePet({ size: 256 });
+    let settingWidth = 0;
+    for (let i = 0; i < 30; i += 1) {
+      await sleep(100);
+      settingWidth = await cdp.evaluate('window.innerWidth');
+      if (settingWidth === 256) break;
+    }
+    const stateAfterSize = await cdp.evaluate(`window.studio.pet.state()`);
+    check('设置页改尺寸到 256 立即生效', settingWidth === 256 && stateAfterSize.size === 256,
+      `${settingWidth}/${JSON.stringify(stateAfterSize)}`);
+
+    await cdp.evaluate(`window.studio.pet.resetPosition(); true`);
+    await sleep(600);
+    const pos = await cdp.evaluate(`({
+      x: window.screenX, y: window.screenY,
+      w: window.outerWidth, h: window.outerHeight,
+      aw: window.screen.availWidth, ah: window.screen.availHeight,
+    })`);
+    const inWorkArea = pos && pos.x >= 0 && pos.y >= 0
+      && pos.x + pos.w <= pos.aw && pos.y + pos.h <= pos.ah;
+    check('「复位位置」把精灵放回主屏工作区', inWorkArea, JSON.stringify(pos));
+
+    // 对话入口：双击行为切到「打开助手」，双击后主窗口收到预填并打开助手面板
+    await savePet({ dblclickAction: 'assistant', greeting: '验证问候' });
+    await studio.evaluate(`(() => {
+      window.__petPrefill = null;
+      window.studio.onAssistantPrefill((payload) => { window.__petPrefill = payload; });
+      return true;
+    })()`);
+    await cdp.evaluate(`(() => {
+      const sprite = document.getElementById('sprite');
+      sprite.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, screenX: 60, screenY: 60 }));
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, screenX: 60, screenY: 60 }));
+      sprite.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, button: 0 }));
+      return true;
+    })()`);
+    await sleep(1200);
+    const dialogue = await studio.evaluate(`({
+      text: window.__petPrefill && window.__petPrefill.text,
+      panel: document.getElementById('agentPanel').classList.contains('show'),
+      value: document.getElementById('assistantInput').value,
+    })`);
+    check('双击精灵打开助手并预填问候语（不自动发送）',
+      Boolean(dialogue) && dialogue.panel && dialogue.text === '验证问候' && dialogue.value === '验证问候',
+      JSON.stringify(dialogue));
+
+    // 落盘：设置写进 settings.json 的 pet 字段，重启后由 readSettings 读回
+    await savePet({ name: '验证精灵', greeting: '设置页验证问候' });
+    await sleep(300);
+    const persistedFile = findDataFile('settings.json');
+    const persisted = persistedFile ? JSON.parse(fs.readFileSync(persistedFile, 'utf8')) : null;
+    check('设置写入 settings.json 的 pet 字段',
+      Boolean(persisted && persisted.pet && persisted.pet.name === '验证精灵' && persisted.pet.greeting === '设置页验证问候'),
+      persistedFile || '未找到 settings.json');
+
+    check('无渲染脚本异常', cdp.errors.length === 0 && studio.errors.length === 0,
+      cdp.errors.concat(studio.errors).slice(0, 2).join(' | '));
   } finally {
     try { cdp?.close(); } catch { /* 忽略关闭异常 */ }
+    try { studio?.close(); } catch { /* 忽略关闭异常 */ }
     child.kill();
-    if (petState && backup !== null) {
-      try { fs.writeFileSync(petState, backup, 'utf8'); } catch { /* 还原失败不阻塞 */ }
+    if (petState && petBackup !== null) {
+      try { fs.writeFileSync(petState, petBackup, 'utf8'); } catch { /* 还原失败不阻塞 */ }
+    }
+    if (settingsFile && settingsBackup !== null) {
+      try { fs.writeFileSync(settingsFile, settingsBackup, 'utf8'); } catch { /* 还原失败不阻塞 */ }
     }
   }
 

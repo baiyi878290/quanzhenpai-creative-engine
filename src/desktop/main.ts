@@ -74,7 +74,7 @@ import { MCP_CATALOG } from './mcpCatalog.js';
 import { createDesktopTools } from '../tools/desktop.js';
 import { BOX3D_TOOLS } from '../tools/box3d.js';
 import type { AssistantPermission, AssistantSettings } from './assistant/types.js';
-import { DesktopPet } from './pet.js';
+import { DesktopPet, DEFAULT_PET_SETTINGS, PET_SIZES, type PetSettings } from './pet.js';
 import { Box3dBridge } from './box3dBridge.js';
 import { Gen3dService } from './gen3d.js';
 import { matteVideo } from './matting.js';
@@ -190,6 +190,8 @@ interface Settings {
   customVisualPresets: { id: string; name: string; affix: string }[];
   /** 各功能槽位的自定义接口配置，持久化在 settings.json */
   apiConfigs: Record<string, ApiEndpointConfig>;
+  /** 桌面精灵配置：显示、尺寸与交互行为（位置 x/y 仍是运行时状态，存 pet.json） */
+  pet: PetSettings;
 }
 
 /** 数据根目录在启动时解析一次：环境变量 > 用户选择 > 默认；切换目录需重启生效 */
@@ -261,6 +263,7 @@ function defaultSettings(): Settings {
       exportDefaults: { ratio: '16:9', fps: 30, duration: 10, quality: 'high', format: 'mp4' },
     },
     apiConfigs: defaultApiConfigs(),
+    pet: { ...DEFAULT_PET_SETTINGS },
   };
 }
 
@@ -371,6 +374,38 @@ function normalizeVisualPresetLists(source: Record<string, unknown>, patch: Part
   }
 }
 
+/** 桌面精灵配置兜底：非法值回落到 base，保证设置页读写永远是 9 个合法字段 */
+function normalizePetSettings(raw: unknown, base: PetSettings = DEFAULT_PET_SETTINGS): PetSettings {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  const out: PetSettings = { ...base };
+  for (const key of ['enabled', 'alwaysOnTop', 'pauseWhenHidden', 'contextMenu'] as const) {
+    if (typeof source[key] === 'boolean') out[key] = source[key] as boolean;
+  }
+  if (PET_SIZES.includes(source.size as never)) out.size = Number(source.size);
+  if (source.clickAction === 'greet' || source.clickAction === 'assistant' || source.clickAction === 'none') {
+    out.clickAction = source.clickAction;
+  }
+  if (source.dblclickAction === 'main' || source.dblclickAction === 'assistant' || source.dblclickAction === 'none') {
+    out.dblclickAction = source.dblclickAction;
+  }
+  if (typeof source.name === 'string' && source.name.trim()) out.name = source.name.trim().slice(0, 24);
+  if (typeof source.greeting === 'string' && source.greeting.trim()) out.greeting = source.greeting.trim().slice(0, 60);
+  return out;
+}
+
+/** 老用户迁移：settings 里还没有 pet 字段时，沿用 pet.json 的显隐与尺寸，其余取默认 */
+function migratePetSettings(): Partial<PetSettings> {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(dataDir(), 'pet.json'), 'utf8')) as Record<string, unknown>;
+    const patch: Partial<PetSettings> = {};
+    if (typeof raw.enabled === 'boolean') patch.enabled = raw.enabled;
+    if (PET_SIZES.includes(raw.size as never)) patch.size = Number(raw.size);
+    return patch;
+  } catch {
+    return {};
+  }
+}
+
 function normalizeSettingsPatch(next: Partial<Settings>): Partial<Settings> {
   const source = next as Record<string, unknown>;
   const patch: Partial<Settings> = {};
@@ -428,6 +463,10 @@ function normalizeSettingsPatch(next: Partial<Settings>): Partial<Settings> {
     patch.memories = normalizeMemories(source.memories);
   }
   if (source.apiConfigs !== undefined) patch.apiConfigs = normalizeApiConfigs(source.apiConfigs);
+  if (source.pet !== undefined) {
+    if (!source.pet || typeof source.pet !== 'object' || Array.isArray(source.pet)) throw new Error('桌面精灵设置无效');
+    patch.pet = normalizePetSettings(source.pet, defaultSettings().pet);
+  }
   if (source.presetBindings !== undefined) patch.presetBindings = normalizePresetBindings(source.presetBindings);
   if (source.presetDefaults !== undefined) {
     patch.presetDefaults = normalizePresetDefaults(source.presetDefaults, defaultSettings().presetDefaults);
@@ -474,6 +513,7 @@ function readSettings(): Settings {
     merged.recentVisualPresets = visualPatch.recentVisualPresets || [];
     merged.customVisualPresets = visualPatch.customVisualPresets || [];
     merged.apiConfigs = normalizeApiConfigs(merged.apiConfigs);
+    merged.pet = normalizePetSettings(parsed.pet === undefined ? migratePetSettings() : parsed.pet);
     return merged;
   } catch {
     return fallback;
@@ -581,8 +621,29 @@ const assistantWindows = new AssistantWindows(
   path.join(app.getAppPath(), 'src/desktop/renderer/studio.html'),
 );
 let assistantPowerBlocker: number | null = null;
-/** 桌面精灵：透明置顶小窗，状态存 dataDir()/pet.json */
-const desktopPet = new DesktopPet(path.join(dataDir(), 'pet.json'), () => restoreWindow());
+/** 桌面精灵 → 助手对话入口：打开主窗口并预填问候语，只填不发，避免误触消耗额度 */
+function openPetAssistant(prompt?: string): void {
+  restoreWindow();
+  send('mcodex:assistant:prefill', { text: prompt?.trim() || '' });
+}
+
+/** 桌面精灵 → 设置中心的「桌面精灵」分区 */
+function openPetSettings(): void {
+  restoreWindow();
+  send('mcodex:settings:open', 'pet');
+}
+
+/** 桌面精灵：透明置顶小窗，位置状态存 dataDir()/pet.json，配置在 settings.json 的 pet 字段 */
+const desktopPet = new DesktopPet(
+  path.join(dataDir(), 'pet.json'),
+  () => restoreWindow(),
+  () => readSettings().pet,
+  (patch) => {
+    writeSettings({ pet: normalizePetSettings({ ...readSettings().pet, ...patch }) });
+  },
+  (prompt) => openPetAssistant(prompt),
+  () => openPetSettings(),
+);
 
 function applyAssistantPermission(permission: AssistantPermission): void {
   fileGrants.setAccessMode(permission === 'full' ? 'all' : 'granted');
@@ -790,8 +851,9 @@ function trayMenu(): Menu {
     { label: '显示全帧引擎', click: () => restoreWindow() },
     {
       label: desktopPet.isVisible() ? '隐藏桌面精灵' : '显示桌面精灵',
-      click: () => desktopPet.toggle(),
+      click: () => desktopPet.setEnabled(!desktopPet.isVisible()),
     },
+    { label: '桌面精灵设置…', click: () => openPetSettings() },
     { type: 'separator' },
     { label: '退出', click: () => { isQuitting = true; app.quit(); } },
   ]);
@@ -832,6 +894,7 @@ function removeTray(): void {
 async function applyMainProcessSettings(settings: Settings): Promise<void> {
   nativeTheme.themeSource = settings.theme;
   app.setLoginItemSettings({ openAtLogin: settings.openAtLogin });
+  desktopPet.applySettings(settings.pet);
   if (settings.trayEnabled || settings.closeBehavior === 'tray') {
     ensureTray();
   } else {
@@ -964,6 +1027,7 @@ ipcMain.handle(CH_IPC.studioInfo, () => {
     customVisualPresets: settings.customVisualPresets,
     presetDefaults: settings.presetDefaults,
     canvasPrefs: settings.canvasPrefs,
+    pet: settings.pet,
     // 常驻插件清单及其状态，主窗口「扩展接入」直接渲染
     assistantPlugins: assistantPlugins(),
     desktopCapabilities: desktopCapabilities(),
@@ -6366,8 +6430,7 @@ app.whenReady().then(async () => {
   void fetchEdgeVoices().catch(() => { /* 失败时使用内置音色表 */ });
   createWindow();
   applyAssistantSettings(assistantStore.getSettings());
-  // 桌面精灵：按上次状态恢复（默认关闭时也会在托盘里提供入口）
-  desktopPet.create();
+  // 桌面精灵的显隐已由 applyMainProcessSettings → desktopPet.applySettings 按配置恢复
   // 拉起已启用的常驻 MCP 服务（不阻塞窗口显示）
   void mcpManager.startEnabled().catch(() => { /* 单个服务失败已在会话内记录 */ });
   // 让 getDisplayMedia 也能直接拿到主屏，供渲染层备选路径使用

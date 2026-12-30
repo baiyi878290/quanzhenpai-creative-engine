@@ -2148,7 +2148,7 @@ async function sendTask() {
 /* ── 设置中心 ── */
 const SETTINGS_TITLES = {
   general: '通用', account: '账号管理', storage: '存储', network: '网络', models: '模型接入',
-  memory: '记忆', assets: '资产库', comfy: 'ComfyUI', native: '本机能力', advanced: '高级', presets: '预设与模板',
+  memory: '记忆', assets: '资产库', comfy: 'ComfyUI', native: '本机能力', pet: '桌面精灵', advanced: '高级', presets: '预设与模板',
   guide: '新手跟练', updates: '软件更新',
 };
 let settingsPageCurrent = 'general';
@@ -2416,6 +2416,7 @@ function fillSettingsForm() {
   $('sAdvancedMsg').textContent = '';
   $('sCvPrefMsg').textContent = '';
   fillCanvasPrefs();
+  fillPetSettings();
   renderMemories();
 }
 
@@ -3011,6 +3012,86 @@ $('sCvGenMode').addEventListener('change', () => {
   saveCanvasPrefsPatch({ defaultGenMode: control.value }, control, () => {
     control.value = canvasPrefsOf(state.info).defaultGenMode;
   });
+});
+
+/* ── 设置：桌面精灵 ──
+   配置存在 settings.json 的 pet 字段，保存后主进程立刻应用到精灵窗口；
+   位置 x/y 属于运行时拖拽状态，仍留在 pet.json，不在这里出现。 */
+const PET_DEFAULTS = {
+  enabled: true, size: 128, alwaysOnTop: true, pauseWhenHidden: true, contextMenu: true,
+  clickAction: 'greet', dblclickAction: 'main', name: '全帧精灵', greeting: '你好，我是全帧精灵',
+};
+
+function petSettingsOf(info) {
+  return Object.assign({}, PET_DEFAULTS, (info && info.pet) || {});
+}
+
+function fillPetSettings() {
+  if (!$('sPetEnabled')) return;
+  const pet = petSettingsOf(state.info);
+  $('sPetEnabled').checked = pet.enabled !== false;
+  $('sPetSize').value = String(pet.size || PET_DEFAULTS.size);
+  $('sPetAlwaysOnTop').checked = pet.alwaysOnTop !== false;
+  $('sPetPauseHidden').checked = pet.pauseWhenHidden !== false;
+  $('sPetContextMenu').checked = pet.contextMenu !== false;
+  $('sPetClick').value = pet.clickAction || PET_DEFAULTS.clickAction;
+  $('sPetDblclick').value = pet.dblclickAction || PET_DEFAULTS.dblclickAction;
+  $('sPetName').value = pet.name || PET_DEFAULTS.name;
+  $('sPetGreeting').value = pet.greeting || PET_DEFAULTS.greeting;
+  $('sPetMsg').textContent = '';
+}
+
+async function savePetPatch(patch, control) {
+  const before = petSettingsOf(state.info);
+  const next = Object.assign({}, before, patch);
+  next.size = Number(next.size) || PET_DEFAULTS.size;
+  if (control) control.disabled = true;
+  try {
+    const res = await api.saveSettings({ pet: next });
+    if (!res || res.ok === false) throw new Error((res && res.error) || '保存失败');
+    state.info = await api.info();
+    fillPetSettings();
+    $('sPetMsg').textContent = '✓ 已保存并立即应用';
+  } catch (err) {
+    if (state.info) state.info.pet = before;
+    fillPetSettings();
+    toast('桌面精灵设置保存失败：' + (err && err.message ? err.message : String(err)));
+  } finally {
+    if (control) control.disabled = false;
+  }
+}
+
+[['sPetEnabled', 'enabled'], ['sPetAlwaysOnTop', 'alwaysOnTop'], ['sPetPauseHidden', 'pauseWhenHidden'], ['sPetContextMenu', 'contextMenu']].forEach(([id, key]) => {
+  $(id).addEventListener('change', () => savePetPatch({ [key]: $(id).checked }, $(id)));
+});
+[['sPetSize', 'size'], ['sPetClick', 'clickAction'], ['sPetDblclick', 'dblclickAction']].forEach(([id, key]) => {
+  $(id).addEventListener('change', () => {
+    const value = key === 'size' ? Number($(id).value) : $(id).value;
+    savePetPatch({ [key]: value }, $(id));
+  });
+});
+[['sPetName', 'name'], ['sPetGreeting', 'greeting']].forEach(([id, key]) => {
+  $(id).addEventListener('change', () => {
+    const value = $(id).value.trim();
+    if (!value) { $(id).value = petSettingsOf(state.info)[key]; return; }
+    savePetPatch({ [key]: value }, $(id));
+  });
+});
+$('sPetReset').onclick = () => {
+  api.pet.resetPosition();
+  $('sPetMsg').textContent = '✓ 已把精灵移回主屏右下角';
+};
+
+// 托盘「桌面精灵设置…」等入口：打开设置中心并切到指定分区
+api.onSettingsOpen(async (page) => {
+  await openSettings();
+  if (page) switchSettingsPage(page);
+});
+
+// 桌面精灵对话入口：打开助手面板并预填问候语，只填不发
+api.onAssistantPrefill((payload) => {
+  toggleAgent(true);
+  if (window.mcodexAssistant) window.mcodexAssistant.prefill((payload && payload.text) || '');
 });
 $('sNetworkMode').addEventListener('change', () => {
   $('sProxyRow').style.display = $('sNetworkMode').value === 'proxy' ? '' : 'none';

@@ -6435,6 +6435,8 @@ app.whenReady().then(async () => {
   }
   // 后台预热 Edge-TTS 音色表，避免首次打开音频页等待
   void fetchEdgeVoices().catch(() => { /* 失败时使用内置音色表 */ });
+  // 去掉 Electron 默认的 File/Edit/View/Window 菜单栏（浅色横条会破坏深色界面）
+  Menu.setApplicationMenu(null);
   createWindow();
   applyAssistantSettings(assistantStore.getSettings());
   // 桌面精灵的显隐已由 applyMainProcessSettings → desktopPet.applySettings 按配置恢复

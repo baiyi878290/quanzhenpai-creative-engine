@@ -8,7 +8,11 @@ release-test/
 .screenshots/
 .trae-html-share-packages/
 .verify-profile/
+.verify-canvas-profile/
 .verify-assistant-profile/
 .verify-pet-profile/
 .verify-offline-profile/
 .tmp-*/
+
+# 小云雀原始出图（不入库，仅留 manifest 溯源）
+.gen-src/

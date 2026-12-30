@@ -78,6 +78,7 @@ import { DesktopPet } from './pet.js';
 import { Box3dBridge } from './box3dBridge.js';
 import { Gen3dService } from './gen3d.js';
 import { matteVideo } from './matting.js';
+import { upscaleVideo, upscaleModelAvailable } from './upscaler.js';
 
 // 对外品牌已改为「全帧引擎 QuanFrame」：用户数据目录（含 data-dir.json 指针）仍沿用旧名，
 // 避免升级后找不到自定义数据目录；测试用 --user-data-dir 隔离时不覆盖，保证验证互不影响。
@@ -3538,7 +3539,7 @@ ipcMain.handle(
     _event,
     payload: {
       id: string;
-      action: 'trim' | 'speed' | 'grade' | 'transition' | 'extractAudio' | 'removeSub' | 'objectRemove' | 'elementReplace' | 'motionBrush' | 'matteAI';
+      action: 'trim' | 'speed' | 'grade' | 'transition' | 'extractAudio' | 'removeSub' | 'objectRemove' | 'elementReplace' | 'motionBrush' | 'matteAI' | 'upscaleAI';
       file: string;
       file2?: string;
       start?: number;
@@ -3551,7 +3552,7 @@ ipcMain.handle(
       motion?: { dx?: number; dy?: number; power?: number; duration?: number };
     },
   ) => {
-    const actions = ['trim', 'speed', 'grade', 'transition', 'extractAudio', 'removeSub', 'objectRemove', 'elementReplace', 'motionBrush', 'matteAI'];
+    const actions = ['trim', 'speed', 'grade', 'transition', 'extractAudio', 'removeSub', 'objectRemove', 'elementReplace', 'motionBrush', 'matteAI', 'upscaleAI'];
     if (!actions.includes(payload.action)) return { ok: false, error: '未知视频操作' };
     if (!payload.file || !fs.existsSync(payload.file)) return { ok: false, error: '源视频不存在' };
     const dir = store().dir(payload.id);
@@ -3590,6 +3591,40 @@ ipcMain.handle(
         }
         store().touch(payload.id);
         return { ok: true, name, path: `file:///${target.replace(/\\/g, '/')}` };
+      }
+      // AI 超分：Real-ESRGAN 分块推理，factor=4 输出 4 倍，factor=2 先 4× 再缩到 2 倍
+      if (payload.action === 'upscaleAI') {
+        const factor = Number(payload.factor) === 2 ? 2 : 4;
+        if (!upscaleModelAvailable()) {
+          // 权重缺失时不阻断：回退到插值放大，并在返回值里标明已降级，避免用户以为拿到了 AI 超分
+          const fallbackArgs = [
+            '-y', '-i', payload.file,
+            '-vf', `scale=iw*${factor}:ih*${factor}:flags=lanczos,unsharp=5:5:0.6:5:5:0`,
+            '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p',
+            '-c:a', 'copy', '-movflags', '+faststart', target,
+          ];
+          const fallbackOk = await runFfmpeg(fallbackArgs, () => {});
+          if (!fallbackOk || !fs.existsSync(target)) {
+            return { ok: false, error: 'AI 超分权重缺失，且插值回退也失败，请检查 ffmpeg 与素材格式' };
+          }
+          store().touch(payload.id);
+          return {
+            ok: true,
+            name,
+            path: `file:///${target.replace(/\\/g, '/')}`,
+            upscale: { provider: 'interpolate', factor, fallback: true },
+          };
+        }
+        const result = await upscaleVideo(payload.file, target, factor, (percent) =>
+          videoProgress({ id: payload.id, nodeId: payload.id, stage: 'running', percent }),
+        );
+        store().touch(payload.id);
+        return {
+          ok: true,
+          name,
+          path: `file:///${target.replace(/\\/g, '/')}`,
+          upscale: { provider: result.provider, factor: result.factor, width: result.width, height: result.height },
+        };
       }
       // 发丝级抠像：RMBG-1.4 逐帧推理 alpha，输出带 Alpha 的 ProRes 4444（权重缺失时明确报错并要求放置权重）
       if (payload.action === 'matteAI') {

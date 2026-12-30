@@ -277,7 +277,7 @@
     "name": "高清",
     "status": "一致",
     "evidence": "src/desktop/renderer/canvas.js:128（CV_CLOUD_OPS.hd，2×/4× 下拉）、7653（runCloudImageOp 按原图尺寸 × 倍数算 size 并校验返回尺寸）；src/desktop/main.ts:2793（editImageFile 传 size 到 images/edits）；本地超分 canvas.js:7431（runUpscale）；视频超分 canvas.js:9097（runVideoUpscale）、studio.html:3574（#vdUpFactor / #vdUpSharpen / #vdRunUpscale）、main.ts:3566（CH_MEDIA.upscale：scale=iw*N:ih*N:flags=lanczos + unsharp，CRF18，音频直通）",
-    "note": "两侧都可用：图片侧有本地超分（ffmpeg lanczos）与云端按 size 请求放大；视频侧新增本地超分 2×/4×（lanczos 重采样 + unsharp 锐化，上限 7680×4320），实测 160×90 测试片经 2× 输出 320×180 并回落成新视频节点，状态区回报「160x90 → 320x180」。边界：本地超分是重采样与锐化，不凭空生成细节；云端是否真放大取决于后端，返回尺寸不足时明确提示"
+    "note": "此前两侧都可用（图片侧本地 lanczos 超分 + 云端按 size 请求；视频侧本地 2×/4× lanczos + unsharp），但都只是重采样、不生成细节。现已补真 AI 超分：src/desktop/upscaler.ts（Real-ESRGAN realesr-general-x4v3 ONNX，256 分块 + 8 像素重叠消缝，DirectML 优先、CPU 回退，factor=4 走模型原尺寸、factor=2 先 4× 再缩回，音轨直通），main.ts:3595 的 upscaleAI 分支在权重缺失时自动回退插值并在返回值标记 fallback=true，画布侧 studio.html:4010（#vdUpscaleFactor / #vdRunUpscaleAI）与 canvas.js:9438（runVideoUpscaleAI）。实测（scripts/verify-upscale-ai.mjs 9/9）：320×180 → 1280×720、13/13 帧、prores 无关但与 lanczos 对比拉普拉斯方差 256.9 vs 20.8。边界：验证素材是合成测试图，真实胶片的自然纹理增益需实拍样片复测；1080p→4K 走的是 2× 通道，单帧约 40 个 256 块，速度约 1–2 帧/秒"
   },
   {
     "id": "v-edit-desub",

@@ -4004,6 +4004,19 @@
             </div>
 
             <div style="border-top:1px solid var(--border);margin-top:4px;padding-top:6px">
+              <div class="cv-set-row"><span>AI 超分（Real-ESRGAN）</span>
+                <select id="vdUpscaleFactor" aria-label="放大倍数" style="width:96px">
+                  <option value="2">2× 目标尺寸</option>
+                  <option value="4" selected>4× 原始尺寸</option>
+                </select>
+              </div>
+              <div style="font-size:10.5px;color:var(--muted)">分块推理真实生成细节（256 块、重叠 8 像素消缝）；4× 走模型原尺寸，2× 先 4× 再缩回。权重 F:\DevCache\models\realesr-general-x4v3\model.onnx；缺权重时自动回退上面的插值路径并在结果里标明 fallback。</div>
+              <div style="display:flex;justify-content:flex-end;margin:6px 0 8px">
+                <button class="btn" id="vdRunUpscaleAI">AI 超分并生成新节点</button>
+              </div>
+            </div>
+
+            <div style="border-top:1px solid var(--border);margin-top:4px;padding-top:6px">
               <div class="cv-set-row"><span>视频抠像（纯色背景色键）</span>
                 <span style="display:flex;align-items:center;gap:6px">
                   <input id="vdChromaColor" type="color" value="#00ff00" aria-label="键色" style="width:44px;height:26px;padding:0;border:1px solid var(--border);border-radius:6px;background:none" />

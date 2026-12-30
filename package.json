@@ -19,6 +19,7 @@
     "verify:video": "node scripts/verify-video-node.mjs",
     "verify:canvas": "node scripts/verify-canvas-parity.mjs",
     "verify:matte": "node scripts/verify-matte-ai.mjs",
+    "verify:upscale": "node scripts/verify-upscale-ai.mjs",
     "verify:video-region": "node scripts/verify-video-region.mjs",
     "verify:box3d": "node scripts/verify-box3d.mjs",
     "verify:assistant": "node scripts/verify-assistant-node.mjs",

@@ -108,5 +108,106 @@ export const box3dTool: AgentTool = {
   },
 };
 
-/** 便于后续里程碑把 box3d_model 一起挂进 nativeTools */
+/** 便于后续里程碑把模型包与云端生成一起挂进 nativeTools */
 export const BOX3D_TOOLS: AgentTool[] = [box3dTool];
+
+/* ── 参数化建模：box3d_model ─────────────────────────────────────────── */
+
+/**
+ * 建模指令一律需要确认：它们会改场景内容，且布尔等操作不可逆。
+ * 模型包（model.add/list）与云端生成（gen3d.*）不在这一轮。
+ */
+const MODEL_OPS: Record<string, (params: Record<string, unknown>) => string> = {
+  'prim.create': (p) => `将新建基础体 ${String(p.kind || 'box')}`,
+  'object.transform': (p) => `将移动/旋转/缩放对象 ${String(p.id || '（未指定）')}`,
+  'object.duplicate': (p) => `将复制对象 ${String(p.id || '（未指定）')}`,
+  'object.delete': (p) => `将删除对象 ${String(p.id || '（未指定）')}`,
+  'object.group': () => '将把多个对象打成一个组',
+  'object.align': (p) => `将按 ${String(p.axis || 'y')} 轴重新对齐对象`,
+  'mesh.extrude': (p) => `将把对象 ${String(p.id || '（未指定）')} 挤出为立体`,
+  'mesh.bevel': (p) => `将给对象 ${String(p.id || '（未指定）')} 加倒角`,
+  'mesh.boolean': (p) => `将执行布尔 ${String(p.op || 'subtract')}（两个对象会合并成一个，不可逆）`,
+  'material.set': (p) => `将修改对象 ${String(p.id || '（未指定）')} 的材质`,
+  'texture.assign': (p) => `将给对象 ${String(p.id || '（未指定）')} 贴图`,
+  'model.export': (p) => `将把对象 ${String(p.id || '（未指定）')} 导出为 GLB 并入库`,
+};
+
+const MODEL_OP_NAMES = Object.keys(MODEL_OPS);
+
+export const box3dModelTool: AgentTool = {
+  schema: {
+    type: 'function',
+    function: {
+      name: 'box3d_model',
+      description: [
+        '在 3D-BOX 里做参数化建模：基础体、变换、复制/删除/打组/对齐、挤出/倒角、布尔、材质与贴图、导出 GLB。',
+        'size 与 position 都是画布空间盒的归一化尺度（盒子约 ±0.55）：box 用 size.x/y/z，plane 只用 x/y，',
+        'sphere 的 x 是直径，cylinder/cone 的 x 是底面直径、y 是高，torus 的 x 是外径。rotation 传角度（度）不是弧度。',
+        '每一次建模都会返回新的对象 id；动手前先 op=state 看清已有 id，布尔会吃掉两个对象且不可逆，必要时先 object.duplicate 留底。',
+        '挤出/倒角只对 box、plane 这类有 XY 轮廓的基础体有意义；其它体请用 object.transform 缩放。',
+        '模型是会话级的：关闭 3D 视口不会丢，但重开应用会清空。需要长期保存请 model.export 成 GLB。',
+      ].join(''),
+      parameters: {
+        type: 'object',
+        properties: {
+          op: {
+            type: 'string',
+            enum: MODEL_OP_NAMES,
+            description: '建模操作，具体参数见 params',
+          },
+          params: {
+            type: 'object',
+            description: '该 op 的参数；id 用 state 或上一步返回值里的对象 id',
+            properties: {
+              kind: { type: 'string', enum: ['box', 'plane', 'sphere', 'cylinder', 'cone', 'torus'], description: 'prim.create：基础体类型' },
+              size: { type: 'object', description: 'prim.create：{x,y,z} 包围盒尺寸（归一化尺度，默认 0.3）' },
+              position: { type: 'object', description: 'prim.create / object.transform：{x,y,z} 世界坐标' },
+              id: { type: 'string', description: '目标对象 id' },
+              ids: { type: 'array', items: { type: 'string' }, description: 'object.group / object.align：对象 id 列表' },
+              rotation: { type: 'object', description: 'object.transform：{x,y,z} 角度（度）' },
+              scale: { type: 'number', description: 'object.transform：等比缩放；也可传 {x,y,z}' },
+              axis: { type: 'string', enum: ['x', 'y', 'z'], description: 'object.align：对齐轴' },
+              mode: { type: 'string', enum: ['min', 'center', 'max'], description: 'object.align：对齐到基准对象的哪一面' },
+              depth: { type: 'number', description: 'mesh.extrude：挤出深度' },
+              amount: { type: 'number', description: 'mesh.bevel：倒角大小' },
+              a: { type: 'string', description: 'mesh.boolean：第一个对象 id' },
+              b: { type: 'string', description: 'mesh.boolean：第二个对象 id' },
+              op: { type: 'string', enum: ['union', 'subtract', 'intersect'], description: 'mesh.boolean：运算类型（外层 op 是建模操作，这里的 op 是布尔类型）' },
+              color: { type: 'string', description: 'prim.create / material.set：#rrggbb' },
+              roughness: { type: 'number', description: 'material.set：0–1' },
+              metalness: { type: 'number', description: 'material.set：0–1' },
+              emissive: { type: 'string', description: 'material.set：#rrggbb 自发光' },
+              opacity: { type: 'number', description: 'material.set：0–1，小于 1 会自动开透明' },
+              asset: { type: 'string', description: 'texture.assign：贴图地址（项目素材路径或 data URL）' },
+              name: { type: 'string', description: 'model.export：入库文件名' },
+            },
+          },
+        },
+        required: ['op'],
+      },
+    },
+  },
+  risk(args) {
+    const build = MODEL_OPS[String(args.op || '')];
+    if (!build) return null;
+    const params = args.params && typeof args.params === 'object' ? (args.params as Record<string, unknown>) : {};
+    return build(params);
+  },
+  async run(args: Record<string, any>, ctx) {
+    if (!ctx.box3d) return '当前会话没有接入 3D 预览：桌面端未启用本机能力，或运行在 CLI 模式';
+    if (ctx.signal?.aborted) return '已取消';
+    const op = String(args.op || '').trim();
+    if (!MODEL_OPS[op]) {
+      return `不支持的建模 op：${op || '（空）'}。可用：${MODEL_OP_NAMES.join(' / ')}`;
+    }
+    const params = args.params && typeof args.params === 'object' ? (args.params as Record<string, unknown>) : {};
+    try {
+      const text = await ctx.box3d(op, params);
+      return truncate(text, ctx.maxOutput);
+    } catch (err) {
+      return `3D-BOX 建模调用失败：${(err as Error)?.message || String(err)}`;
+    }
+  },
+};
+
+BOX3D_TOOLS.push(box3dModelTool);

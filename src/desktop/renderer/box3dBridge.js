@@ -18,7 +18,18 @@
   let total = 0;
 
   const view = () => document.getElementById('cv3DView');
-  const isOpen = () => Boolean(view() && view().classList.contains('show'));
+  /**
+   * 浮层显示 ≠ 渲染器在场：直接 dispatch('close')、上下文丢失等情况会让两者不同步。
+   * 以渲染层状态为准，避免「看起来开着、其实指令全部落空」。
+   */
+  const isOpen = () => {
+    if (!view() || !view().classList.contains('show')) return false;
+    try {
+      return Boolean(window.QFrame3D && window.QFrame3D.state && window.QFrame3D.state.open);
+    } catch {
+      return false;
+    }
+  };
   const rendererReady = () => Boolean(window.QFrame3D && typeof window.QFrame3D.dispatch === 'function');
 
   function stateOf() {
@@ -48,7 +59,7 @@
     return { ok: true, reused: false };
   }
 
-  function run(op, params) {
+  async function run(op, params) {
     if (!rendererReady()) return { ok: false, error: '3D 渲染层未载入（box3d.bundle.js）' };
     if (!op) return { ok: false, error: '缺少 3D 操作名' };
     if (op === 'open') {
@@ -68,7 +79,7 @@
       if (!opened.ok) return opened;
       autoOpened = !opened.reused;
     }
-    const result = window.QFrame3D.dispatch(op, params || {});
+    const result = await window.QFrame3D.dispatch(op, params || {});
     const shaped = result && typeof result === 'object' ? result : { ok: Boolean(result) };
     return autoOpened ? { ...shaped, autoOpened: true } : shaped;
   }
@@ -83,12 +94,13 @@
     const params = payload && payload.params && typeof payload.params === 'object' ? payload.params : {};
     queued += 1;
     total += 1;
-    chain = chain.then(() => {
+    chain = chain.then(async () => {
       queued -= 1;
       running += 1;
       let result;
       try {
-        result = run(op, params);
+        // 建模指令可能是异步的（model.export 要把 GLB 交给主进程落盘）
+        result = await run(op, params);
       } catch (err) {
         result = { ok: false, error: errorOf(err) };
         console.error('[box3d] 指令执行失败：', op, errorOf(err));

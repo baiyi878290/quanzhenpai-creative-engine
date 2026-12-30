@@ -4,6 +4,7 @@ import { createRenderer, renderNow, invalidate, startLoop, disposeRenderer, snap
 import { buildScene, cardWorldPosition, selectNode, paintDataset } from './scene.js';
 import { bindControls, orbitBy, zoomBy, setView } from './controls.js';
 import { setCameras, currentCamera, setCamera } from './cameras.js';
+import { mountModels, modelOp, modelSummary } from './modeling.js';
 
 const bound = new WeakSet();
 let provider = null;
@@ -26,6 +27,9 @@ function stateOf() {
     cameraId: S.cameraId,
     cameraCount: S.camList.length,
     selectedId: S.selectedId,
+    modelCount: S.open ? modelSummary().length : 0,
+    // 建模层是 Session 级的：助手靠这里认领自己创建的物体 id
+    models: S.open ? modelSummary() : [],
   };
 }
 
@@ -46,6 +50,8 @@ export function open(opts) {
   S.isSpace = typeof opts.isSpace === 'function' ? opts.isSpace : () => false;
   buildScene(nodes, typeof opts.sizeOf === 'function' ? opts.sizeOf : defaultSize);
   setCameras(opts.cameras || [], opts.camNode || null, opts.activeCamera || '');
+  // 建模层跨开关保留：重开视口后把已有物体挂回新场景
+  mountModels();
   if (!bound.has(canvas)) {
     bindControls(canvas);
     bound.add(canvas);
@@ -81,7 +87,13 @@ export function reset() {
 }
 
 /** 需要已打开场景的指令：关闭后 renderer/scene/camera 已释放，直接执行只会抛错 */
-const SCENE_OPS = new Set(['orbit', 'zoom', 'pan', 'reset', 'camera.set', 'node.focus', 'rebuild']);
+const SCENE_OPS = new Set([
+  'orbit', 'zoom', 'pan', 'reset', 'camera.set', 'node.focus', 'rebuild',
+  // 建模指令全部要求场景在场
+  'prim.create', 'object.transform', 'object.duplicate', 'object.delete', 'object.group',
+  'object.align', 'mesh.extrude', 'mesh.bevel', 'mesh.boolean', 'material.set',
+  'texture.assign', 'model.export',
+]);
 
 /** 供 AI 侧使用的统一入口：op + params，返回可直接序列化的结果 */
 export function dispatch(op, params) {
@@ -168,8 +180,12 @@ export function dispatch(op, params) {
       invalidate();
       return { ok: true, ...stateOf() };
     }
-    default:
+    default: {
+      // 建模指令交给 modeling.js；不是建模指令才报未知
+      const modeled = modelOp(op, p);
+      if (modeled !== undefined) return modeled;
       return { ok: false, error: `未知的 3D 操作：${op}` };
+    }
   }
 }
 

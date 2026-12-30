@@ -10,6 +10,7 @@
  * 5. 双向通道：preload 四方法、渲染层串行桥、未开窗自动打开、模型索引与 GLB 落盘、
  *    未知 id 回传被忽略；
  * 6. 助手工具注入：本机能力开关下工具表含 box3d、关掉即退出、工具暴露的 op 渲染层全实现；
+ * 7. 参数化建模：基础体、变换、对齐、挤出/倒角、布尔、材质、GLB 导出落盘、打组与删除；
  *    全程无渲染脚本异常。
  *
  * 用法：node scripts/verify-box3d.mjs
@@ -365,10 +366,20 @@ async function main() {
       const off = (await api.learn.stats()).agentTools || [];
       await api.desktop.setEnabled(initial);
       const restored = (await api.learn.stats()).agentTools || [];
-      return { initial, on: on.includes('box3d'), off: off.includes('box3d'), restored: restored.includes('box3d') };
+      return {
+        initial,
+        on: on.includes('box3d'),
+        model: on.includes('box3d_model'),
+        off: off.includes('box3d'),
+        modelOff: off.includes('box3d_model'),
+        restored: restored.includes('box3d'),
+        modelRestored: restored.includes('box3d_model'),
+      };
     })()`);
-    check('本机能力开启时工具表含 box3d', tools.on, JSON.stringify(tools));
-    check('关闭本机能力后 box3d 退出工具表，重新开启能恢复', !tools.off && tools.restored, JSON.stringify(tools));
+    check('本机能力开启时工具表含 box3d 与 box3d_model',
+      tools.on && tools.model, JSON.stringify(tools));
+    check('关闭本机能力后两个工具退出工具表，重新开启能恢复',
+      !(tools.off || tools.modelOff) && tools.restored && tools.modelRestored, JSON.stringify(tools));
 
     // 工具声明的 op 必须都在渲染层实现，否则助手会拿到「未知的 3D 操作」
     const DECLARED_OPS = ['open', 'state', 'camera.list', 'node.list', 'orbit', 'zoom', 'pan',
@@ -398,6 +409,69 @@ async function main() {
     })()`);
     check('关闭态视角指令如实报未打开而不是崩溃',
       closedGuard.ok === false && /未打开/.test(closedGuard.error), JSON.stringify(closedGuard));
+
+    /* ── 参数化建模：基础体 / 变换 / 对齐 / 挤出倒角 / 布尔 / 材质 / 导出 / 删除 ── */
+    const model = await cdp.evaluate(`(async () => {
+      const bridge = window.mcodexBox3D;
+      const call = (op, params) => bridge.handle({ id: 0, op, params });
+      const steps = {};
+      steps.box1 = await call('prim.create', { kind: 'box', size: { x: 0.3, y: 0.2, z: 0.2 }, position: { x: -0.08, y: 0, z: 0 } });
+      steps.box2 = await call('prim.create', {
+        kind: 'box', size: { x: 0.2, y: 0.2, z: 0.2 }, position: { x: 0.04, y: 0.25, z: 0 }, color: '#c8b27a',
+      });
+      steps.created = await call('state', {});
+      steps.moved = await call('object.transform', { id: steps.box1.id, position: { x: -0.08, y: -0.02, z: 0 } });
+      steps.aligned = await call('object.align', { ids: [steps.box1.id, steps.box2.id], axis: 'y', mode: 'center' });
+      steps.extruded = await call('mesh.extrude', { id: steps.box1.id, depth: 0.24 });
+      steps.afterExtrude = await call('state', {});
+      steps.beveled = await call('mesh.bevel', { id: steps.box1.id, amount: 0.02 });
+      steps.afterBevel = await call('state', {});
+      steps.painted = await call('material.set', { id: steps.box2.id, color: '#3fa9f5' });
+      steps.merged = await call('mesh.boolean', { a: steps.box2.id, b: steps.box1.id, op: 'subtract' });
+      steps.afterMerge = await call('state', {});
+      steps.exported = await call('model.export', { id: steps.merged.id, name: 'verify-box3d-model' });
+      steps.copy = await call('object.duplicate', { id: steps.merged.id });
+      steps.grouped = await call('object.group', { ids: [steps.merged.id, steps.copy.id] });
+      steps.afterGroup = await call('state', {});
+      steps.deleted = await call('object.delete', { id: steps.grouped.id });
+      steps.final = await call('state', {});
+      return steps;
+    })()`);
+
+    const byId = (snapshot, id) => (snapshot && snapshot.models ? snapshot.models.find((item) => item.id === id) : null);
+    check('基础体创建后可被 state 认领',
+      Boolean(model.box1?.ok && model.box2?.ok && model.created.modelCount === 2),
+      JSON.stringify({ box1: model.box1?.id, box2: model.box2?.id, count: model.created?.modelCount }));
+    const movedBox = byId(model.afterExtrude, model.box1.id);
+    check('object.transform 写入生效',
+      Boolean(model.moved?.ok && movedBox && Math.abs(movedBox.position.x + 0.08) < 0.001),
+      JSON.stringify({ moved: model.moved?.ok, position: movedBox?.position }));
+    const alignedBox = byId(model.afterExtrude, model.box2.id);
+    check('object.align 把两个物体的 y 中心对齐',
+      Boolean(model.aligned?.ok && alignedBox && movedBox && Math.abs(alignedBox.position.y - movedBox.position.y) < 0.001),
+      JSON.stringify({ aligned: model.aligned?.ok, y: [movedBox?.position.y, alignedBox?.position.y] }));
+    const extrudedBox = byId(model.afterExtrude, model.box1.id);
+    check('mesh.extrude 深度生效', Boolean(model.extruded?.ok && Math.abs((extrudedBox?.size.z ?? 0) - 0.24) < 0.01),
+      JSON.stringify({ size: extrudedBox?.size }));
+    const bevelBox = byId(model.afterBevel, model.box1.id);
+    check('mesh.bevel 改变了拓扑', Boolean(model.beveled?.ok && bevelBox && extrudedBox
+      && bevelBox.vertices !== extrudedBox.vertices),
+      JSON.stringify({ before: extrudedBox?.vertices, after: bevelBox?.vertices }));
+    check('material.set 改色生效', Boolean(model.painted?.ok && model.painted.color === '#3fa9f5'),
+      JSON.stringify({ color: model.painted?.color }));
+    check('mesh.boolean 合并成一个对象',
+      Boolean(model.merged?.ok && model.merged.vertices > 0 && model.afterMerge.modelCount === 1),
+      JSON.stringify({ id: model.merged?.id, vertices: model.merged?.vertices, count: model.afterMerge?.modelCount }));
+    check('model.export 产出 GLB 并落盘',
+      Boolean(model.exported?.ok && model.exported.file && fs.existsSync(model.exported.file)
+        && fs.statSync(model.exported.file).size > 12),
+      JSON.stringify({ file: model.exported?.file, bytes: model.exported?.bytes }));
+    if (model.exported && model.exported.file) fs.unlinkSync(model.exported.file);
+    check('object.group 把两个对象收进一个组', Boolean(model.grouped?.ok
+      && (byId(model.afterGroup, model.grouped.id)?.children ?? 0) === 2),
+      JSON.stringify({ group: model.grouped?.id, children: byId(model.afterGroup, model.grouped.id)?.children }));
+    check('object.delete 清空场景', Boolean(model.deleted?.ok && model.final.modelCount === 0),
+      JSON.stringify({ count: model.final?.modelCount }));
 
     check('全程无渲染脚本异常', cdp.errors.length === 0, cdp.errors.slice(0, 2).join(' | '));
   } finally {

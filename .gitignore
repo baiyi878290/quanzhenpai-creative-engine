@@ -13,6 +13,7 @@ release-test/
 .verify-pet-profile/
 .verify-offline-profile/
 .verify-models-profile/
+.verify-plugins-profile/
 .tmp-*/
 
 # 小云雀原始出图（不入库，仅留 manifest 溯源）

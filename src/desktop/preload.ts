@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('studio', {
     ipcRenderer.invoke(CH_IPC.settingsApiSave, { slot, config }),
   apiConfigReset: (slot: string) => ipcRenderer.invoke(CH_IPC.settingsApiReset, { slot }),
   apiConfigTest: (slot: string) => ipcRenderer.invoke(CH_IPC.settingsApiTest, { slot }),
+  detectLocalTools: () => ipcRenderer.invoke(CH_IPC.toolsDetect),
   canvasLoad: (id: string) => ipcRenderer.invoke(CH_IPC.canvasLoad, { id }),
   canvasImport: (id: string) => ipcRenderer.invoke(CH_IPC.canvasImport, { id }),
   canvasAddPaths: (id: string, paths: string[]) => ipcRenderer.invoke(CH_IPC.canvasAddPaths, { id, paths }),

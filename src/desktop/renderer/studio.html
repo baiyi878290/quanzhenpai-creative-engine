@@ -1835,6 +1835,29 @@
   #ttsLang option[data-cloud]{color:var(--gray-300)}
   :root[data-theme="light"] .ig-tpl .ig-tpl-tag{color:#7a6520;border-color:#d9cfae}
   :root[data-theme="light"] .ig-card.ig-hl{border-color:#b08d35;box-shadow:0 0 0 1px #b08d35 inset}
+  /* ── 扩展接入：AI 助手插件清单 ──
+     与下方 integration 卡片同属一页，卡片更紧凑：图标 + 名称/描述 + 右侧状态按钮。
+     图标底色与描边跟随皮肤 --tint，切换 11 套皮肤时整块区域自动换色。 */
+  .ig-plugins{margin-bottom:18px}
+  .ig-plugins-head{display:flex;align-items:center;gap: var(--space-5);margin-bottom:10px;flex-wrap:wrap}
+  .ig-plugins-title{font-size: var(--fs-md);font-weight:600;white-space:nowrap;flex:none}
+  .ig-plugins-desc{font-size: var(--fs-xs);color:var(--muted);line-height:1.5;min-width:0}
+  .ig-plugins-head>.btn{margin-left:auto;flex:none}
+  .ig-plugins-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap: var(--space-4)}
+  .ig-plugin{display:flex;align-items:center;gap: var(--space-5);background:var(--card);border:1px solid var(--border);border-radius:var(--r-ctrl);padding:10px 12px;min-width:0;transition:transform var(--dur-fast) var(--ease),border-color var(--dur-fast) var(--ease),background var(--dur-fast) var(--ease)}
+  .ig-plugin:hover{transform:translateY(-1px);border-color:rgba(var(--tint),.26);background:var(--card-hi)}
+  .ig-plugin-ico{width:36px;height:36px;flex:none;border-radius:9px;display:grid;place-items:center;background:rgba(var(--tint),.10);border:1px solid rgba(var(--tint),.26);color:var(--accent-ink)}
+  .ig-plugin-ico svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+  .ig-plugin-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+  .ig-plugin-name{font-size: var(--fs-base);font-weight:600;display:flex;align-items:center;gap: var(--space-3);min-width:0}
+  .ig-plugin-name>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ig-plugin-group{font-style:normal;font-size: var(--fs-2xs);font-weight:400;color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:0 6px;line-height:1.8;flex:none}
+  .ig-plugin-desc{font-size: var(--fs-xs);color:var(--muted);line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ig-plugin-state{flex:none;font:inherit;font-size: var(--fs-xs);line-height:1.8;border-radius:999px;padding:0 10px;border:1px solid var(--border);color:var(--muted);background:none;transition:background var(--dur-fast) var(--ease),border-color var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease)}
+  .ig-plugin[data-state="ready"] .ig-plugin-state{color:var(--success-ink);border-color:var(--success-line);background:var(--success-wash)}
+  .ig-plugin[data-state="needs-setup"] .ig-plugin-state{color:var(--accent-ink);border-color:rgba(var(--tint),.34);background:rgba(var(--tint),.10)}
+  .ig-plugin[data-state="needs-setup"] .ig-plugin-state:hover{background:rgba(var(--tint),.18)}
+  .ig-plugin[data-state="unavailable"] .ig-plugin-state{opacity:.6;cursor:not-allowed}
   /* ── 预设与模板 ── */
   .ps-stats{display:flex;flex-wrap:wrap;gap: var(--space-2) var(--space-8);align-items:center;background:var(--main);border:1px solid var(--border);border-left:2px solid var(--gold);border-radius:10px;padding: var(--space-4) var(--space-6);margin-bottom:14px;font-size: var(--fs-sm);color:var(--sub);line-height:1.7}
   .ps-stats b{color:var(--text);font-weight:600}
@@ -2495,6 +2518,14 @@
           <button class="btn" id="igAddCli">＋ CLI 命令</button>
           <button class="btn" id="igAddMcp">＋ MCP 服务</button>
         </div>
+      </div>
+      <div class="ig-plugins">
+        <div class="ig-plugins-head">
+          <div class="ig-plugins-title">AI 助手插件</div>
+          <div class="ig-plugins-desc">被勾选且已就绪的插件才会注入给助手；未配置的点「添加」补齐</div>
+          <button class="btn" id="igPluginsDetect">接入本机工具</button>
+        </div>
+        <div class="ig-plugins-grid" id="igPluginsGrid"></div>
       </div>
       <div class="ig-templates" id="igTemplates"></div>
       <div class="ig-grid" id="igGrid"></div>

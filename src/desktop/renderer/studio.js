@@ -1381,6 +1381,202 @@ function renderIgTemplates() {
   });
 }
 
+/* ── AI 助手插件清单 ──
+   清单与状态由主进程 assistant/plugins.ts 给出，这里只负责渲染与「添加」跳转，
+   不在渲染层另算一套状态，避免两处判定不一致。 */
+const IG_PLUGIN_ICONS = {
+  screen: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 20h8M12 17v3"/>',
+  cloud: '<path d="M7 18h10a3.5 3.5 0 0 0 .3-7A5 5 0 0 0 7.6 9.5A4 4 0 0 0 7 18Z"/>',
+  cube: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/>',
+  node: '<circle cx="6" cy="7" r="2.5"/><circle cx="18" cy="7" r="2.5"/><circle cx="12" cy="17" r="2.5"/><path d="M8.2 8.3 11 14.7M15.8 8.3 13 14.7M8.5 7h7"/>',
+  plane: '<path d="M21 4 3 11l6 2.5L11 20l3.5-4.5L21 4Z"/><path d="M9.5 13.5 21 4"/>',
+  branch: '<circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 8v8M6 12h6a4 4 0 0 0 4-4"/>',
+  book: '<path d="M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2V5Z"/><path d="M4 19a2 2 0 0 1 2-2h12"/>',
+  terminal: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12.5 15H17"/>',
+  bird: '<path d="M19 7.5c0 4.4-3.5 8-8 8a6.7 6.7 0 0 1-5-2.2 5.2 5.2 0 0 0 5.4-2 3.6 3.6 0 0 1-2.9-1.5c.9.2 1.6 0 2.1-.3a3.4 3.4 0 0 1-2.3-3.3 9 9 0 0 0 6.4 2 3.4 3.4 0 0 1 3-2.4l1.6.1-1.3 1.6Z"/>',
+  film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7.5 4v16M16.5 4v16M3 9.5h4.5M3 14.5h4.5M16.5 9.5H21M16.5 14.5H21"/>',
+  hand: '<path d="M9 11.5V6a1.5 1.5 0 0 1 3 0v5M12 11V4.5a1.5 1.5 0 0 1 3 0V11M15 11V7a1.5 1.5 0 0 1 3 0v7a7 7 0 0 1-7 7h-1a6 6 0 0 1-4.4-1.9L4 17a1.6 1.6 0 0 1 2.4-2.1L9 17.5V11.5Z"/>',
+  aperture: '<circle cx="12" cy="12" r="9"/><path d="M12 12 9.2 3.4M12 12l8.3 2.6M12 12l-5.5 7.1"/>',
+  layers: '<path d="M12 3l9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16.5l9 5 9-5"/>',
+};
+
+const IG_PLUGIN_STATE_TEXT = { ready: '使用', 'needs-setup': '添加', unavailable: '不可用' };
+const IG_PLUGIN_GROUP_TEXT = { computer: '电脑', plugin: '插件' };
+
+function igPluginIcon(key) {
+  const body = IG_PLUGIN_ICONS[key] || IG_PLUGIN_ICONS.screen;
+  const wrap = document.createElement('div');
+  wrap.className = 'ig-plugin-ico';
+  wrap.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
+  return wrap;
+}
+
+/** 渲染清单；数据来自 state.info.assistantPlugins（主进程判定），缺失时先不画，避免闪空卡 */
+function renderAssistantPlugins() {
+  const grid = $('igPluginsGrid');
+  if (!grid) return;
+  const list = (state.info && Array.isArray(state.info.assistantPlugins)) ? state.info.assistantPlugins : [];
+  grid.innerHTML = '';
+  if (!list.length) return;
+
+  list.forEach((item) => {
+    const card = document.createElement('div');
+    card.className = 'ig-plugin';
+    card.dataset.state = item.state || 'needs-setup';
+    card.dataset.plugin = item.id;
+    card.appendChild(igPluginIcon(item.icon));
+
+    const main = document.createElement('div');
+    main.className = 'ig-plugin-main';
+    const name = document.createElement('div');
+    name.className = 'ig-plugin-name';
+    const label = document.createElement('span');
+    label.textContent = item.name;
+    const group = document.createElement('i');
+    group.className = 'ig-plugin-group';
+    group.textContent = IG_PLUGIN_GROUP_TEXT[item.group] || '插件';
+    name.append(label, group);
+    const desc = document.createElement('div');
+    desc.className = 'ig-plugin-desc';
+    desc.textContent = item.description || '';
+    desc.title = item.detail || '';
+    main.append(name, desc);
+    card.appendChild(main);
+
+    const state = document.createElement('button');
+    state.type = 'button';
+    state.className = 'ig-plugin-state';
+    state.textContent = IG_PLUGIN_STATE_TEXT[item.state] || '添加';
+    state.title = item.detail || '';
+    state.disabled = item.state === 'unavailable';
+    state.onclick = () => onPluginStateClick(item);
+    card.appendChild(state);
+
+    grid.appendChild(card);
+  });
+}
+
+let igPluginTimer = 0;
+/** 集成条目改动后重算状态：拉一次 info 再重绘，避免只改本地状态导致与主进程不一致 */
+function schedulePluginStatusRefresh() {
+  clearTimeout(igPluginTimer);
+  igPluginTimer = setTimeout(async () => {
+    try {
+      state.info = await api.info();
+    } catch (err) {
+      return;
+    }
+    renderAssistantPlugins();
+  }, 500);
+}
+
+async function onPluginStateClick(item) {
+  if (item.state === 'ready') {
+    toast(`「${item.name}」已就绪，在 AI 助手里 @ 引用即可调用`);
+    return;
+  }
+  if (item.settingsPage === 'comfy') {
+    await openSettings();
+    switchSettingsPage('comfy');
+    return;
+  }
+  if (item.settingsPage === 'mcp') {
+    go('mcp');
+    toast(`在 MCP 服务里添加「${item.name}」并保存`);
+    return;
+  }
+  // 扩展接入：建一条同 id 的条目，填好命令后即变为可用
+  go('integrations');
+  await loadIntegrations();
+  const exists = (state.integrations || []).find((it) => it.id === item.id);
+  if (exists) {
+    highlightIntegration(exists);
+    toast(`「${item.name}」已有条目，补全命令即可`);
+    return;
+  }
+  const entry = {
+    id: item.id,
+    name: item.name,
+    type: 'cli',
+    method: 'POST',
+    url: '',
+    headers: '',
+    body: '',
+    command: '',
+    args: '{{input}}',
+    cwd: '',
+  };
+  state.integrations.push(entry);
+  renderIntegrations();
+  saveIntegrations();
+  highlightIntegration(entry);
+  toast(`已建「${item.name}」条目，填上命令即可用`);
+}
+
+/** 接入本机工具：探测 → 幂等合并进 integrations → 重绘 */
+async function connectLocalTools() {
+  const btn = $('igPluginsDetect');
+  if (btn) btn.disabled = true;
+  try {
+    const probes = await api.detectLocalTools();
+    const list = Array.isArray(probes) ? probes : [];
+    const found = list.filter((probe) => probe && probe.path);
+    if (!Array.isArray(state.integrations)) state.integrations = [];
+    found.forEach((probe) => {
+      const exists = state.integrations.find((it) => it.id === probe.id);
+      if (exists) {
+        exists.type = 'cli';
+        exists.command = probe.path;
+        if (!exists.args) exists.args = probe.args || '{{input}}';
+        return;
+      }
+      state.integrations.push({
+        id: probe.id,
+        name: probe.name,
+        type: 'cli',
+        method: 'POST',
+        url: '',
+        headers: '',
+        body: '',
+        command: probe.path,
+        args: probe.args || '{{input}}',
+        cwd: '',
+      });
+    });
+    if (found.length) {
+      saveIntegrations();
+      renderIntegrations();
+    }
+    const missing = list.filter((probe) => probe && !probe.path);
+    if (!found.length) {
+      toast(missing.length ? missing[0].hint : '没探测到可接入的本机工具');
+    } else {
+      toast(`已接入 ${found.length} 个本机工具${missing.length ? '，另有 ' + missing.length + ' 个需手动填路径' : ''}`);
+    }
+    await refreshAssistantPlugins();
+    if (missing.length) {
+      const out = $('igOut');
+      out.classList.add('show');
+      out.textContent += missing.map((probe) => probe.hint).join('\n') + '\n';
+    }
+  } catch (err) {
+    toast('探测失败：' + (err && err.message ? err.message : String(err)));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+/** 从主进程重新取一次清单状态 */
+async function refreshAssistantPlugins() {
+  try {
+    state.info = await api.info();
+  } catch (err) {
+    // 读不到就保留上一次渲染，不清空
+    return;
+  }
+  renderAssistantPlugins();
+}
+
 function highlightIntegration(target) {
   const items = state.integrations || [];
   const index = items.indexOf(target);
@@ -1425,10 +1621,13 @@ async function loadIntegrations() {
     state.integrations = [];
   }
   renderIntegrations();
+  // 清单状态依赖 integrations，这里一并重绘，避免进页面看到旧状态
+  if (state.info) renderAssistantPlugins();
 }
 
 function saveIntegrations() {
   api.integrationsSave(state.integrations || []);
+  schedulePluginStatusRefresh();
 }
 
 function igInput(card, label, value, placeholder, onChange) {
@@ -2533,6 +2732,7 @@ $('libAddProp').onclick = () => addLibraryItem('prop');
 $('igAddHttp').onclick = () => addIntegration('http');
 $('igAddCli').onclick = () => addIntegration('cli');
 $('igAddMcp').onclick = () => addIntegration('mcp');
+$('igPluginsDetect').onclick = () => connectLocalTools();
 api.onIntegrationLog((text) => {
   const out = $('igOut');
   if (!out.classList.contains('show')) return;

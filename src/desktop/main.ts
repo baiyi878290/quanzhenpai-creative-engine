@@ -66,6 +66,8 @@ import { AssistantRuntime } from './assistant/runtime.js';
 import { AssistantWindows } from './assistant/windows.js';
 import { registerAssistantIpc } from './assistant/ipc.js';
 import { pluginStatuses as assistantPluginStates } from './assistant/plugins.js';
+import type { AssistantPluginStatus } from './assistant/plugins.js';
+import { detectLocalTools } from './localTools.js';
 import type { AssistantPermission, AssistantSettings } from './assistant/types.js';
 import { DesktopPet } from './pet.js';
 
@@ -557,7 +559,7 @@ function assistantBroadcast(channel: string, payload: unknown): void {
   }
 }
 
-function assistantPlugins() {
+function assistantPlugins(): AssistantPluginStatus[] {
   const settings = readSettings();
   return assistantPluginStates({
     integrations: readIntegrations(),
@@ -871,6 +873,8 @@ ipcMain.handle(CH_IPC.studioInfo, () => {
     customVisualPresets: settings.customVisualPresets,
     presetDefaults: settings.presetDefaults,
     canvasPrefs: settings.canvasPrefs,
+    // 常驻插件清单及其状态，主窗口「扩展接入」直接渲染
+    assistantPlugins: assistantPlugins(),
   };
 });
 
@@ -1438,6 +1442,8 @@ ipcMain.handle(CH_IPC.settingsApiTest, async (_event, payload: { slot: string })
     return { ok: false, msg: '连不上：' + (err as Error).message };
   }
 });
+
+ipcMain.handle(CH_IPC.toolsDetect, () => detectLocalTools());
 
 ipcMain.handle(CH_IPC.studioSettingsSave, async (_event, payload: Partial<Settings>) => {
   const previous = readSettings();
@@ -5083,12 +5089,25 @@ function runProcessIntegration(
       resolve({ ok: false, code: null, output: '未填写命令' });
       return;
     }
-    const args = tokenizeArgs(item.args || '').map((arg) => fillTemplate(arg, payload));
-    const child = spawn(item.command, args, {
-      cwd: item.cwd || undefined,
-      windowsHide: true,
-      env: { ...process.env },
-    });
+    // 参数模板恰好是 {{input}} 时，input 本身就是一整行命令，需要再分词，不能当成单个参数
+    const template = (item.args || '').trim();
+    const args =
+      template === '{{input}}'
+        ? tokenizeArgs(payload)
+        : tokenizeArgs(template).map((arg) => fillTemplate(arg, payload));
+    // .cmd/.bat 在 Windows 上不能直接 spawn，交给 cmd.exe 执行
+    const batch = /\.(cmd|bat)$/i.test(item.command);
+    const child = batch
+      ? spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', item.command, ...args], {
+          cwd: item.cwd || undefined,
+          windowsHide: true,
+          env: { ...process.env },
+        })
+      : spawn(item.command, args, {
+          cwd: item.cwd || undefined,
+          windowsHide: true,
+          env: { ...process.env },
+        });
     let output = '';
     const push = (chunk: Buffer): void => {
       const text = chunk.toString('utf8');

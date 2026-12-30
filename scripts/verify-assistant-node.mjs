@@ -450,7 +450,7 @@ async function main() {
     check('思考强度不支持时明确降级', mock.state.reasoningRejects === 1 && reasoning.message.events.some((item) => item.type === 'notice' && item.text.includes('不支持思考强度')));
 
     const plugins = await cdp.evaluate(`api.assistant.plugins()`);
-    check('九类插件状态与未配置提示', plugins.length === 9 && plugins.every((item) => ['ready', 'needs-setup', 'unavailable'].includes(item.state))
+    check('十三类插件状态与未配置提示', plugins.length === 13 && plugins.every((item) => ['ready', 'needs-setup', 'unavailable'].includes(item.state))
       && plugins.filter((item) => item.id !== 'comfyui').every((item) => item.state === 'needs-setup'));
 
     const browser = await cdp.evaluate(`api.assistant.browser({ visible: true, url: ${JSON.stringify(`http://127.0.0.1:${modelPort}/browser`)} })`);

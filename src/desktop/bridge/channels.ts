@@ -302,6 +302,7 @@ export const CH_IPC = {
   settingsStorage: 'settings:storage',
   settingsTest: 'settings:test',
   settingsUpdates: 'settings:updates',
+  toolsDetect: 'tools:detect',
   skillsLibDelete: 'skills:lib:delete',
   skillsLibImport: 'skills:lib:import',
   skillsLibList: 'skills:lib:list',

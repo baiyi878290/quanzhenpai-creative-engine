@@ -3454,9 +3454,9 @@ async function dubVideo(
   const ready = (cfg?: ApiEndpointConfig) => Boolean(
     cfg && String(cfg.baseUrl || '').trim() && !String(cfg.baseUrl).includes('{') && String(cfg.apiKey || '').trim(),
   );
-  if (!ready(asr) || !ready(tts)) {
-    return { ok: false, error: '多语种翻配需要语音识别与语音合成接口，当前模型接入未配置该能力' };
-  }
+  // 语音识别与语音合成都有本地引擎兜底：未配置云端时走本机 faster-whisper / Edge-TTS
+  const localAsr = !ready(asr);
+  const localTts = !ready(tts);
   const steps: string[] = [];
   const dir = store().dir(payload.id);
   const audioDir = path.join(dir, 'audio');
@@ -3468,21 +3468,40 @@ async function dubVideo(
     const extracted = await runFfmpeg(['-y', '-i', source, '-vn', '-c:a', 'libmp3lame', '-q:a', '3', srcAudio], (line) => extractLogs.push(line));
     if (!extracted || !fs.existsSync(srcAudio)) return { ok: false, error: '抽音轨失败：' + ffmpegTail(extractLogs), steps };
     steps.push('抽音轨');
-    // 第二步：语音识别（OpenAI 兼容 /audio/transcriptions）
-    const form = new FormData();
-    form.append('model', asr?.model || 'whisper-1');
-    form.append('language', lang);
-    form.append('file', new Blob([fs.readFileSync(srcAudio)]), path.basename(srcAudio));
-    const asrRes = await desktopFetch(resolveEndpoint(asr as ApiEndpointConfig), {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${asr?.apiKey}` },
-      body: form,
-    });
-    if (!asrRes.ok) return { ok: false, error: `语音识别接口返回 ${asrRes.status}：${(await asrRes.text()).slice(0, 200)}`, steps };
-    const asrJson = (await asrRes.json()) as { text?: string; segments?: { text?: string }[] };
-    const transcript = String(asrJson.text || (asrJson.segments || []).map((item) => item.text || '').join('')).trim();
+    // 第二步：语音识别（云端 /audio/transcriptions；未配置时用本地 faster-whisper）
+    let transcript = '';
+    if (localAsr) {
+      const srtFile = path.join(audioDir, `dub-asr-${Date.now()}.srt`);
+      const silentSender = { send: () => undefined };
+      const localRes = await spawnPython(
+        mediaScript('asr.py'),
+        ['--input', srcAudio, '--out', srtFile, '--model', 'small', '--language', 'auto'],
+        'audio:log',
+        silentSender,
+      );
+      if (!localRes.ok || !fs.existsSync(srtFile)) return { ok: false, error: '本地语音识别失败：' + localRes.output.slice(-400), steps };
+      transcript = fs.readFileSync(srtFile, 'utf8')
+        .split(/\r?\n/)
+        .filter((line) => line.trim() && !/^\d+$/.test(line.trim()) && !line.includes('-->'))
+        .join('')
+        .replace(/\s+/g, ' ')
+        .trim();
+    } else {
+      const form = new FormData();
+      form.append('model', asr?.model || 'whisper-1');
+      form.append('language', lang);
+      form.append('file', new Blob([fs.readFileSync(srcAudio)]), path.basename(srcAudio));
+      const asrRes = await desktopFetch(resolveEndpoint(asr as ApiEndpointConfig), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${asr?.apiKey}` },
+        body: form,
+      });
+      if (!asrRes.ok) return { ok: false, error: `语音识别接口返回 ${asrRes.status}：${(await asrRes.text()).slice(0, 200)}`, steps };
+      const asrJson = (await asrRes.json()) as { text?: string; segments?: { text?: string }[] };
+      transcript = String(asrJson.text || (asrJson.segments || []).map((item) => item.text || '').join('')).trim();
+    }
     if (!transcript) return { ok: false, error: '语音识别没有返回文本', steps };
-    steps.push(`语音识别 ${transcript.length} 字`);
+    steps.push(`语音识别 ${transcript.length} 字（${localAsr ? '本地 faster-whisper' : '云端'}）`);
     // 第三步：翻译（走设置 → 模型接入的大语言模型）
     const cfg = chatConfig(dir);
     if (!cfg.baseUrl || !cfg.apiKey) return { ok: false, error: '未配置大语言模型接口，请在设置 → 模型接入配置模型', steps };
@@ -3504,29 +3523,54 @@ async function dubVideo(
     const translated = typeof rawTranslated === 'string' ? rawTranslated.trim() : '';
     if (!translated) return { ok: false, error: '翻译没有返回内容', steps };
     steps.push(`翻译为${VIDEO_LANG_LABELS[lang]}`);
-    // 第四步：语音合成（OpenAI 兼容 /audio/speech，音色可写在语音合成的附加参数 voice）
-    let ttsExtra: Record<string, unknown> = {};
-    try {
-      const parsed = JSON.parse(String(tts?.extra || '').trim() || '{}') as unknown;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ttsExtra = parsed as Record<string, unknown>;
-    } catch {
-      ttsExtra = {};
+    // 第四步：语音合成（云端 /audio/speech；未配置时用本地 Edge-TTS）
+    let ttsFile = '';
+    if (localTts) {
+      const voiceByLang: Record<string, string> = {
+        en: 'en-US-AriaNeural',
+        ja: 'ja-JP-NanamiNeural',
+        ko: 'ko-KR-SunHiNeural',
+        es: 'es-ES-ElviraNeural',
+        zh: 'zh-CN-XiaoxiaoNeural',
+      };
+      const textFile = path.join(audioDir, `dub-text-${Date.now()}.txt`);
+      fs.writeFileSync(textFile, translated, 'utf8');
+      const ttsOut = path.join(audioDir, `dub-tts-${Date.now()}.mp3`);
+      const ttsRes = await spawnPython(
+        mediaScript('tts.py'),
+        ['--text-file', textFile, '--voice', voiceByLang[lang] || 'en-US-AriaNeural', '--out', ttsOut],
+        'audio:log',
+        { send: () => undefined },
+      );
+      fs.rmSync(textFile, { force: true });
+      if (!ttsRes.ok || !fs.existsSync(ttsOut) || fs.statSync(ttsOut).size === 0) {
+        return { ok: false, error: '本地语音合成失败：' + ttsRes.output.slice(-400), steps };
+      }
+      ttsFile = ttsOut;
+    } else {
+      let ttsExtra: Record<string, unknown> = {};
+      try {
+        const parsed = JSON.parse(String(tts?.extra || '').trim() || '{}') as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ttsExtra = parsed as Record<string, unknown>;
+      } catch {
+        ttsExtra = {};
+      }
+      const ttsRes = await desktopFetch(resolveEndpoint(tts as ApiEndpointConfig), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tts?.apiKey}` },
+        body: JSON.stringify({
+          model: tts?.model || 'tts-1',
+          input: translated,
+          voice: String(ttsExtra.voice || 'alloy'),
+          response_format: 'mp3',
+        }),
+      });
+      if (!ttsRes.ok) return { ok: false, error: `语音合成接口返回 ${ttsRes.status}：${(await ttsRes.text()).slice(0, 200)}`, steps };
+      ttsFile = path.join(audioDir, `dub-tts-${Date.now()}.mp3`);
+      fs.writeFileSync(ttsFile, Buffer.from(new Uint8Array(await ttsRes.arrayBuffer())));
+      if (!fs.existsSync(ttsFile) || fs.statSync(ttsFile).size === 0) return { ok: false, error: '语音合成接口没有返回音频数据', steps };
     }
-    const ttsRes = await desktopFetch(resolveEndpoint(tts as ApiEndpointConfig), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tts?.apiKey}` },
-      body: JSON.stringify({
-        model: tts?.model || 'tts-1',
-        input: translated,
-        voice: String(ttsExtra.voice || 'alloy'),
-        response_format: 'mp3',
-      }),
-    });
-    if (!ttsRes.ok) return { ok: false, error: `语音合成接口返回 ${ttsRes.status}：${(await ttsRes.text()).slice(0, 200)}`, steps };
-    const ttsFile = path.join(audioDir, `dub-tts-${Date.now()}.mp3`);
-    fs.writeFileSync(ttsFile, Buffer.from(new Uint8Array(await ttsRes.arrayBuffer())));
-    if (!fs.existsSync(ttsFile) || fs.statSync(ttsFile).size === 0) return { ok: false, error: '语音合成接口没有返回音频数据', steps };
-    steps.push('语音合成');
+    steps.push(`语音合成（${localTts ? '本地 Edge-TTS' : '云端'}）`);
     // 第五步：与画面合成（画面直接 copy，音轨换成译制配音）
     const outDir = path.join(dir, 'exports');
     fs.mkdirSync(outDir, { recursive: true });

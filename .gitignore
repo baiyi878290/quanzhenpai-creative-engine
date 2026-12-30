@@ -7,16 +7,7 @@ release-test/
 *.log
 .screenshots/
 .trae-html-share-packages/
-.verify-profile/
-.verify-canvas-profile/
-.verify-assistant-profile/
-.verify-pet-profile/
-.verify-offline-profile/
-.verify-models-profile/
-.verify-plugins-profile/
-.verify-desktop-profile/
-.verify-mcp-profile/
-.verify-box3d-profile/
+.verify-*/
 .tmp-*/
 
 # 小云雀原始出图（不入库，仅留 manifest 溯源）

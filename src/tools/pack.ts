@@ -11,6 +11,7 @@ const ALLOWED_SCRIPTS = new Set([
   'check_consistency.py',
   'check_golden.py',
   'evaluate_project.py',
+  'measure_shots.py',
 ]);
 
 function needPack(ctx: ToolContext): Pack {

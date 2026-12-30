@@ -68,7 +68,7 @@ export function loadConfig(flags: CliFlags): Config {
     baseUrl: process.env.AGENT_BASE_URL ?? process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1',
     model: flags.model ?? process.env.AGENT_MODEL ?? 'gpt-4.1',
     workspace: path.resolve(flags.workspace ?? process.env.AGENT_WORKSPACE ?? process.cwd()),
-    maxTurns: Number(flags.maxturns ?? process.env.AGENT_MAX_TURNS ?? 20) || 20,
+    maxTurns: Number(flags.maxturns ?? process.env.AGENT_MAX_TURNS ?? 40) || 40,
     concurrency: Math.max(1, Number(flags.parallel ?? process.env.AGENT_PARALLEL ?? 1) || 1),
     approval,
     maxOutput: Number(process.env.AGENT_MAX_OUTPUT ?? 8000) || 8000,

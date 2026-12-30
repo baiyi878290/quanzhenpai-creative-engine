@@ -11,6 +11,7 @@ import { Approval } from '../../safety.js';
 import { toolsFor } from '../../tools/index.js';
 import type { AgentTool, ToolContext } from '../../tools/types.js';
 import type { CommandPolicy } from '../commandPolicy.js';
+import { prefetchKnowledge } from './prefetch.js';
 import type { ActionBus, ActionHost } from '../actions.js';
 import type { HermesRuntime } from '../hermes.js';
 import type { SkillLibrary } from '../skills.js';
@@ -654,7 +655,7 @@ export class AssistantRuntime {
           emitStep(step);
           const stepStarted = Date.now();
           const result = await runAgent({
-            cfg: { ...cfg, maxTurns: Math.min(Number(cfg.maxTurns) || 12, 12) },
+            cfg: { ...cfg, maxTurns: Math.min(Number(cfg.maxTurns) || 40, 40) },
             io: agentIo,
             ctx: execCtx,
             tools,
@@ -664,8 +665,11 @@ export class AssistantRuntime {
               `整件事：${task}`,
               `本步目标：${step.title}`,
               `本步要求：${step.instruction}`,
+              prefetchKnowledge(pack, `${step.title}\n${step.instruction}`),
               '只完成本步，不要越界处理其它步骤；结束时用一句话说明本步产物。',
-            ].join('\n'),
+            ]
+              .filter(Boolean)
+              .join('\n'),
             history: this.prepareHistory(req.sessionId, assistant.runId),
             repoMap,
             verify: null,
@@ -792,7 +796,8 @@ export class AssistantRuntime {
           },
         };
         const history = this.prepareHistory(req.sessionId, assistant.runId);
-        const task = `${req.text}\n\n[本轮引用]\n真实引用清单位于 ${contextFile}。\n${JSON.stringify(req.attachments, null, 2)}`;
+        const prefetch = prefetchKnowledge(pack, req.text);
+        const task = `${req.text}\n\n${prefetch ? `${prefetch}\n\n` : ''}[本轮引用]\n真实引用清单位于 ${contextFile}。\n${JSON.stringify(req.attachments, null, 2)}`;
         const result = await runAgent({
           cfg,
           io,

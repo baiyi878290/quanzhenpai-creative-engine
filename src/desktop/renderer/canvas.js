@@ -3261,21 +3261,81 @@
     toast('已创建文生视频节点并连线');
   }
 
+  /** 文本节点卡片的行内状态区（卡片可能已重建，统一按当前 DOM 取） */
+  function textNodeStatusEl(node) {
+    const card = $('cvTextEditorCard');
+    return card && card.dataset.nodeId === node.id ? card.querySelector('.cv-text-status') : null;
+  }
+
   function pickTextReverseImage(node) {
     selectOnly(node.id);
     const images = cv.nodes.filter((item) => item.type === 'image' && item.src);
+    const status = textNodeStatusEl(node);
+    if (!images.length) {
+      if (status) status.textContent = '画布上没有可反推的图片节点，先添加一张图片';
+      return toast('画布上没有可反推的图片节点');
+    }
+    if (!(typeof state !== 'undefined' && state.info && state.info.hasKey)) {
+      const message = '未配置大语言模型，请先到设置 → 模型接入配置视觉模型';
+      if (status) status.textContent = message;
+      return toast(message);
+    }
     openRefPicker('选择要反推提示词的画布图片', images.map((item, index) => ({
       kind: 'image',
       path: item.src,
       label: item.title || `图片节点 ${index + 1}`,
       node: item,
-    })), () => {
-      const message = '当前模型接入不支持图片反推，请配置视觉模型';
-      const card = $('cvTextEditorCard');
-      const status = card && card.dataset.nodeId === node.id ? card.querySelector('.cv-text-status') : null;
-      if (status) status.textContent = message;
-      toast(message);
+    })), (picked) => {
+      void applyTextReverseImage(node, picked && picked.node);
     });
+  }
+
+  /** 读图反推提示词：真调大语言模型，结果追加进文本节点，不覆盖已写内容 */
+  async function applyTextReverseImage(node, source) {
+    const setStatus = (text) => {
+      const el = textNodeStatusEl(node);
+      if (el) el.textContent = text;
+    };
+    const id = projectId();
+    if (!id) {
+      setStatus('先打开或新建一个项目');
+      return toast('先打开或新建一个项目');
+    }
+    if (!source || !source.src) {
+      setStatus('请选择一张有图的图片节点');
+      return toast('请选择一张有图的图片节点');
+    }
+    setStatus('正在用大语言模型读图反推提示词…');
+    let res = null;
+    try {
+      res = await api.describeImage({ id, file: nodeFilePath(source) });
+    } catch (err) {
+      const message = (err && err.message) || '反推失败';
+      setStatus(message);
+      return toast(message);
+    }
+    if (!res || !res.ok) {
+      const message = (res && res.error) || '反推失败';
+      setStatus(message);
+      return toast(message);
+    }
+    const text = String(res.prompt || '').trim();
+    if (!text) {
+      setStatus('反推没有返回内容，当前模型可能不支持图片输入');
+      return toast('反推没有返回内容');
+    }
+    const current = textNodeValue(node).trim();
+    node.text = current ? `${current}\n${text}` : text;
+    updateTextNodePreview(node);
+    const card = $('cvTextEditorCard');
+    if (card && card.dataset.nodeId === node.id) {
+      const area = card.querySelector('.cv-text-prompt');
+      if (area) area.value = node.text;
+    }
+    pushHistory();
+    scheduleSave();
+    setStatus('已反推并写入本节点：' + text);
+    toast('图片提示词已反推并写入文本节点');
   }
 
   function sendTextToMusic(node) {

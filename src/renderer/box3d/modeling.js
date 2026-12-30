@@ -362,15 +362,35 @@ function boolean(p) {
   }
 }
 
+/** 合法 CSS 颜色才认，避免 new THREE.Color('乱码') 静默退化成白色把材质改坏 */
+function parseColor(raw) {
+  const text = String(raw === undefined || raw === null ? '' : raw).trim();
+  if (!text) return null;
+  if (typeof CSS !== 'undefined' && CSS.supports && !CSS.supports('color', text)) return null;
+  try {
+    return new THREE.Color(text);
+  } catch {
+    return null;
+  }
+}
+
 function setMaterial(p) {
   const entry = registry.get(String(p.id || ''));
   if (!entry) return { ok: false, error: `场景里没有模型 ${p.id}` };
   const material = entry.mesh.material;
   if (!material || Array.isArray(material)) return { ok: false, error: '该对象没有可改的材质' };
-  if (p.color !== undefined) material.color = new THREE.Color(String(p.color));
+  if (p.color !== undefined) {
+    const next = parseColor(p.color);
+    if (!next) return { ok: false, error: `颜色不是合法的 CSS 颜色：${String(p.color)}` };
+    material.color = next;
+  }
   if (Number.isFinite(Number(p.roughness))) material.roughness = Math.min(1, Math.max(0, Number(p.roughness)));
   if (Number.isFinite(Number(p.metalness))) material.metalness = Math.min(1, Math.max(0, Number(p.metalness)));
-  if (p.emissive !== undefined) material.emissive = new THREE.Color(String(p.emissive));
+  if (p.emissive !== undefined) {
+    const next = parseColor(p.emissive);
+    if (!next) return { ok: false, error: `自发光颜色不是合法的 CSS 颜色：${String(p.emissive)}` };
+    material.emissive = next;
+  }
   if (Number.isFinite(Number(p.opacity))) {
     material.opacity = Math.min(1, Math.max(0, Number(p.opacity)));
     material.transparent = material.opacity < 1;

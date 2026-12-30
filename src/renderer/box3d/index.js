@@ -141,10 +141,12 @@ export function dispatch(op, params) {
       renderNow();
       return { ok: true, ...stateOf() };
     case 'pan': {
+      // 像素增量夹在 ±4000：助手传错一个数量级也不至于把目标点甩到十万外，视角还能自己回来
+      const clampPan = (value) => Math.max(-4000, Math.min(4000, Number(value) || 0));
       const k = S.dist * 0.0022;
       const right = new THREE.Vector3().setFromMatrixColumn(S.camera.matrixWorld, 0);
       const up = new THREE.Vector3().setFromMatrixColumn(S.camera.matrixWorld, 1);
-      S.targetT.addScaledVector(right, -(Number(p.dx) || 0) * k).addScaledVector(up, (Number(p.dy) || 0) * k);
+      S.targetT.addScaledVector(right, -clampPan(p.dx) * k).addScaledVector(up, clampPan(p.dy) * k);
       snapView();
       renderNow();
       return { ok: true, ...stateOf() };

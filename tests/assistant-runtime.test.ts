@@ -43,6 +43,7 @@ function makeHarness(t: TestContext) {
     config: () => ({ ...config }),
     pack: () => null,
     skills: () => ({ list: () => [], enabledText: () => '' }) as unknown as SkillLibrary,
+    nativeTools: () => [],
     mcpTools: () => [],
     actionHost: () => ({}) as ActionHost,
     commandPolicy: { automation: () => false } as unknown as CommandPolicy,
@@ -150,7 +151,8 @@ test('上下文超过预算后生成摘要并仅保留配置的最近消息', as
 
 test('插件状态区分MCP就绪、集成配置和未配置ComfyUI', () => {
   const statuses = pluginStatuses({
-    integrations: [{ id: 'github', type: 'http' }],
+    // 集成条目必须填了 URL 才算就绪，占位条目不注入工具
+    integrations: [{ id: 'github', type: 'http', url: 'https://api.github.com' }],
     mcpServers: [{ id: 'mcp-blender', name: 'computer-blender', status: 'ready' }],
     comfyUrl: '',
   });
@@ -162,7 +164,7 @@ test('插件状态区分MCP就绪、集成配置和未配置ComfyUI', () => {
 
 test('只有被选择且已配置的集成才注入插件工具并真实调用', async () => {
   const statuses = pluginStatuses({
-    integrations: [{ id: 'github', type: 'http' }, { id: 'notion', type: 'http' }],
+    integrations: [{ id: 'github', type: 'http', url: 'https://api.github.com' }, { id: 'notion', type: 'http' }],
     mcpServers: [],
   });
   const calls: string[] = [];

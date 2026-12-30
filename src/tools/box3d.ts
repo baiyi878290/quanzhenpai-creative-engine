@@ -132,6 +132,9 @@ const MODEL_OPS: Record<string, ((params: Record<string, unknown>) => string) | 
   'texture.assign': (p) => `将给对象 ${String(p.id || '（未指定）')} 贴图`,
   'model.add': (p) => `将从模型库把 ${String(p.id || '（未指定）')} 加进场景`,
   'model.remove': (p) => `将把场景对象 ${String(p.objectId || p.id || '（未指定）')} 移出场景`,
+  'gen3d.status': null,
+  'gen3d.create': (p) => `将用 ${String(p.provider || '（未指定）')} 生成 3D 模型（会消耗该服务商额度）`,
+  'gen3d.place': (p) => `将把生成任务 ${String(p.jobId || '（未指定）')} 的结果加进场景`,
   'model.export': (p) => `将把对象 ${String(p.id || '（未指定）')} 导出为 GLB 并入库`,
 };
 
@@ -149,6 +152,8 @@ export const box3dModelTool: AgentTool = {
         '每一次建模都会返回新的对象 id；动手前先 op=state 看清已有 id，布尔会吃掉两个对象且不可逆，必要时先 object.duplicate 留底。',
         '挤出/倒角只对 box、plane 这类有 XY 轮廓的基础体有意义；其它体请用 object.transform 缩放。',
         '用模型库先用 model.list（可带 query 关键词检索，免确认）拿到 id，再 model.add 加进场景；model.remove 把场景对象移出。',
+        '云端生成走 gen3d.create（tripo / rodin / runway / comfy，消耗额度）→ 用 gen3d.status 查进度 → gen3d.place 把结果加进场景；',
+        '未配置 Key 或 ComfyUI 工作流时会明确报错，不要反复重试；生成通常要几十秒到几分钟，先 status 再决定是否继续等。',
         '模型是会话级的：关闭 3D 视口不会丢，但重开应用会清空。需要长期保存请 model.export 成 GLB。',
       ].join(''),
       parameters: {
@@ -171,7 +176,11 @@ export const box3dModelTool: AgentTool = {
               rotation: { type: 'object', description: 'object.transform：{x,y,z} 角度（度）' },
               scale: { type: 'number', description: 'object.transform：等比缩放；也可传 {x,y,z}' },
               axis: { type: 'string', enum: ['x', 'y', 'z'], description: 'object.align：对齐轴' },
-              mode: { type: 'string', enum: ['min', 'center', 'max'], description: 'object.align：对齐到基准对象的哪一面' },
+              mode: {
+                type: 'string',
+                enum: ['min', 'center', 'max', 'text', 'image'],
+                description: 'object.align 用 min/center/max；gen3d.create 用 text/image（文生或图生）',
+              },
               depth: { type: 'number', description: 'mesh.extrude：挤出深度' },
               amount: { type: 'number', description: 'mesh.bevel：倒角大小' },
               a: { type: 'string', description: 'mesh.boolean：第一个对象 id' },
@@ -186,6 +195,11 @@ export const box3dModelTool: AgentTool = {
               name: { type: 'string', description: 'model.export：入库文件名' },
               query: { type: 'string', description: 'model.list：关键词，匹配 id / 名称 / 标签；留空列出全部' },
               objectId: { type: 'string', description: 'model.remove：要移出场景的对象 id' },
+              provider: { type: 'string', enum: ['tripo', 'rodin', 'runway', 'comfy'], description: 'gen3d.create：生成服务商' },
+              prompt: { type: 'string', description: 'gen3d.create：文生 3D 的提示词' },
+              imagePath: { type: 'string', description: 'gen3d.create：图生 3D 的公网图片地址' },
+              texture: { type: 'boolean', description: 'gen3d.create：是否要带贴图（默认要）' },
+              jobId: { type: 'string', description: 'gen3d.status / gen3d.place：任务 id' },
             },
           },
         },

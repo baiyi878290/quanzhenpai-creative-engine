@@ -17,6 +17,7 @@
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 
@@ -573,6 +574,98 @@ async function main() {
         badPack.length
           ? badPack.map((item) => `${item.id}:${item.add?.error || '顶点为 0'}`).join(' | ')
           : packed.map((item) => `${item.id}=${item.vertices}顶点`).join(' '));
+    }
+
+    /* ── 云建模 gen3d：未配置如实报错 + mock provider 跑通 create→status→place ── */
+    if (packManifest) {
+      const sampleGlb = fs.readFileSync(path.join(ROOT, 'assets', 'models', packManifest.models[0].file));
+      let polls = 0;
+      const mockTripo = http.createServer((req, res) => {
+        const send = (body, type = 'application/json') => {
+          res.writeHead(200, { 'content-type': type });
+          res.end(body);
+        };
+        if (req.method === 'POST' && req.url === '/task') {
+          req.resume();
+          send(JSON.stringify({ code: 0, data: { task_id: 'mock-task' } }));
+          return;
+        }
+        if (req.url === '/task/mock-task') {
+          polls += 1;
+          send(JSON.stringify(polls < 2
+            ? { code: 0, data: { status: 'running', progress: 40 } }
+            : { code: 0, data: { status: 'success', output: { pbr_model: { url: `http://127.0.0.1:${mockPort}/model.glb` } } } }));
+          return;
+        }
+        if (req.url === '/model.glb') {
+          res.writeHead(200, { 'content-type': 'model/gltf-binary' });
+          res.end(sampleGlb);
+          return;
+        }
+        res.writeHead(404);
+        res.end('{}');
+      });
+      const mockPort = await freePort();
+      await new Promise((resolve) => mockTripo.listen(mockPort, '127.0.0.1', resolve));
+      try {
+        const setup = await cdp.evaluate(`(async () => {
+          const api3d = (op, params) => api.box3d.gen3d(op, params);
+          const before = await api3d('status');
+          const blocked = await api3d('create', { provider: 'tripo', mode: 'text', prompt: '一把木椅' });
+          const comfy = await api3d('create', { provider: 'comfy', mode: 'text', prompt: '一把木椅' });
+          const saved = await api3d('config', { provider: 'tripo', key: 'sk-test-1234567890', baseUrl: 'http://127.0.0.1:${mockPort}' });
+          return { before, blocked, comfy, saved };
+        })()`);
+        const tripoBefore = (setup.before.providers || []).find((item) => item.provider === 'tripo');
+        check('gen3d 未配置时状态如实说明',
+          Boolean(setup.before.ok && tripoBefore && tripoBefore.configured === false && /未配置/.test(tripoBefore.note)),
+          JSON.stringify({ configured: tripoBefore?.configured, note: tripoBefore?.note }));
+        check('gen3d 未配置 Key 时创建被明确拒绝',
+          Boolean(setup.blocked.ok === false && /未配置 Tripo 的 Key/.test(String(setup.blocked.error || ''))),
+          JSON.stringify({ error: setup.blocked?.error }));
+        check('gen3d ComfyUI 未配置工作流时创建被明确拒绝',
+          Boolean(setup.comfy.ok === false && /ComfyUI/.test(String(setup.comfy.error || ''))),
+          JSON.stringify({ error: setup.comfy?.error }));
+        const masked = (setup.saved.providers || []).find((item) => item.provider === 'tripo');
+        check('gen3d 配置后 Key 只回脱敏串',
+          Boolean(setup.saved.ok && masked?.configured === true && masked?.key?.includes('····')
+            && !JSON.stringify(setup.saved).includes('sk-test-1234567890')),
+          JSON.stringify({ key: masked?.key }));
+
+        const created = await cdp.evaluate(`(async () => {
+          const api3d = (op, params) => api.box3d.gen3d(op, params);
+          const before = await api3d('status');
+          const create = await api3d('create', { provider: 'tripo', mode: 'text', prompt: '一把木椅' });
+          return { create, before };
+        })()`);
+        check('gen3d.create 返回任务 id',
+          Boolean(created.create?.ok && String(created.create.jobId || '').startsWith('g')),
+          JSON.stringify(created.create));
+
+        let final = null;
+        for (let i = 0; i < 12; i += 1) {
+          await sleep(1200);
+          final = await cdp.evaluate(`api.box3d.gen3d('status', { jobId: ${JSON.stringify(created.create.jobId)} })`);
+          if (final && final.state !== 'running') break;
+        }
+        check('gen3d 轮询到 done 并落盘',
+          Boolean(final && final.state === 'done' && final.file && final.progress === 100),
+          JSON.stringify({ state: final?.state, file: final?.file, error: final?.error }));
+
+        const placed = await cdp.evaluate(`(async () => {
+          const api3d = (op, params) => api.box3d.gen3d(op, params);
+          const before = await window.mcodexBox3D.handle({ id: 0, op: 'state', params: {} });
+          const place = await api3d('place', { jobId: ${JSON.stringify(created.create.jobId)} });
+          const after = await window.mcodexBox3D.handle({ id: 0, op: 'state', params: {} });
+          const added = after.models.find((item) => item.id === place.id) || null;
+          return { place, beforeCount: before.modelCount, afterCount: after.modelCount, added };
+        })()`);
+        check('gen3d.place 把生成结果加进场景',
+          Boolean(placed.place?.ok && placed.afterCount === placed.beforeCount + 1 && (placed.added?.vertices ?? 0) > 0),
+          JSON.stringify({ id: placed.place?.id, count: placed.afterCount, vertices: placed.added?.vertices, error: placed.place?.error }));
+      } finally {
+        mockTripo.close();
+      }
     }
 
     check('全程无渲染脚本异常', cdp.errors.length === 0, cdp.errors.slice(0, 2).join(' | '));

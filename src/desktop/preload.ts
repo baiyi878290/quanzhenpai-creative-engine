@@ -296,6 +296,8 @@ contextBridge.exposeInMainWorld('studio', {
     models: (query?: string) => ipcRenderer.invoke(CH_BOX3D.models, { query }),
     /** 读指定模型的 GLB 字节（base64），供渲染层 GLTFLoader 解析 */
     readModel: (id: string) => ipcRenderer.invoke(CH_BOX3D.readModel, { id }),
+    /** 云/本地 3D 生成：status / config / create / place */
+    gen3d: (op: string, params?: Record<string, unknown>) => ipcRenderer.invoke(CH_BOX3D.gen3d, { op, params }),
     saveModel: (name: string, base64: string) => ipcRenderer.invoke(CH_BOX3D.saveModel, { name, base64 }),
   },
   mcp: {

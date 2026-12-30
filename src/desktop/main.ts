@@ -37,7 +37,7 @@ import { FileGrants, type AccessMode, type GrantMode } from './fileGrants.js';
 import { CaptureService } from './capture.js';
 import { DownloadQueue } from './downloads.js';
 import { Diagnostics } from './diagnostics.js';
-import { CH_CAPTURE, CH_COMMAND, CH_DATA, CH_DESKTOP, CH_DIAG, CH_DOWNLOAD, CH_EVENT, CH_FILES, CH_IPC, CH_LEARN, CH_LOCAL, CH_MCP, CH_MEDIA, CH_PRODUCE } from './bridge/channels.js';
+import { CH_BOX3D, CH_CAPTURE, CH_COMMAND, CH_DATA, CH_DESKTOP, CH_DIAG, CH_DOWNLOAD, CH_EVENT, CH_FILES, CH_IPC, CH_LEARN, CH_LOCAL, CH_MCP, CH_MEDIA, CH_PRODUCE } from './bridge/channels.js';
 import { runProduction, type RoleAgentRequest } from './production.js';
 import { emptyReport, machineCheck, writeQualityFiles } from './quality.js';
 import { learnStats, mineCandidates, recall, recallText } from './experience.js';
@@ -76,6 +76,7 @@ import { BOX3D_TOOLS } from '../tools/box3d.js';
 import type { AssistantPermission, AssistantSettings } from './assistant/types.js';
 import { DesktopPet } from './pet.js';
 import { Box3dBridge } from './box3dBridge.js';
+import { Gen3dService } from './gen3d.js';
 
 // 对外品牌已改为「全帧引擎 QuanFrame」：用户数据目录（含 data-dir.json 指针）仍沿用旧名，
 // 避免升级后找不到自定义数据目录；测试用 --user-data-dir 隔离时不覆盖，保证验证互不影响。
@@ -629,8 +630,20 @@ const box3dBridge = new Box3dBridge({
 });
 box3dBridge.install();
 
-/** 助手工具侧的 3D 调用：回传里的 dataUrl 会撑爆上下文，只留尺寸与状态 */
+/**
+ * 云 / 本地 3D 生成：任务态与密钥都在主进程，生成完成后经 box3d 桥把 GLB 加进场景。
+ * 配置存 dataDir()/gen3d.json，与 settings.json 分开，避免密钥散落在设置文件里。
+ */
+const gen3d = new Gen3dService({
+  modelDir: () => path.join(dataDir(), 'models'),
+  addToScene: async (fileName) => box3dBridge.request('model.add', { id: `user:${fileName}` }, 30000),
+});
+register(CH_BOX3D.gen3d, (_event, payload: { op?: string; params?: Record<string, unknown> }) =>
+  gen3d.handle(String(payload?.op || ''), payload?.params || {}));
+
+/** 助手工具侧的 3D 调用：gen3d 走主进程任务，其余走渲染层；回传里的 dataUrl 一律省略 */
 async function box3dCall(op: string, params: Record<string, unknown>): Promise<string> {
+  if (op.startsWith('gen3d.')) return gen3d.text(op, params);
   const result = await box3dBridge.request(op, params);
   return JSON.stringify(
     result,

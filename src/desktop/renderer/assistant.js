@@ -1871,6 +1871,9 @@ import DOMPurify from 'dompurify';
         await saveSettings({ ...state.settings, browserVisible });
       } catch (error) { reportError(error); }
     });
+    $('assistantMinimize')?.addEventListener('click', () => {
+      if (window.studio && typeof window.studio.selfMinimize === 'function') window.studio.selfMinimize();
+    });
     $('assistantClose').addEventListener('click', () => {
       if (detached) window.close();
       else toggle(false);

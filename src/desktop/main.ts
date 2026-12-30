@@ -6437,6 +6437,10 @@ app.whenReady().then(async () => {
   void fetchEdgeVoices().catch(() => { /* 失败时使用内置音色表 */ });
   // 去掉 Electron 默认的 File/Edit/View/Window 菜单栏（浅色横条会破坏深色界面）
   Menu.setApplicationMenu(null);
+  // 无边框浮窗自绘标题栏用：最小化发送方所在窗口
+  ipcMain.on('window:self-minimize', (event) => {
+    BrowserWindow.fromWebContents(event.sender)?.minimize();
+  });
   createWindow();
   applyAssistantSettings(assistantStore.getSettings());
   // 桌面精灵的显隐已由 applyMainProcessSettings → desktopPet.applySettings 按配置恢复

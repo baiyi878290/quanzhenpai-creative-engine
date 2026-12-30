@@ -1453,13 +1453,30 @@ body.assistant-detached .agent-panel.assistant-panel {
 
 body.assistant-detached .assistant-header {
   display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) 30px;
+  grid-template-columns: 30px minmax(0, 1fr) 30px 30px;
   align-items: center;
   gap: 6px;
   min-height: 56px;
   padding: 10px 12px;
   border-bottom: 1px solid #1c1c1f;
   background: #0e0e10;
+  -webkit-app-region: drag;
+}
+
+body.assistant-detached .assistant-header button,
+body.assistant-detached .assistant-header .assistant-brand {
+  -webkit-app-region: no-drag;
+}
+
+#assistantMinimize {
+  display: none;
+}
+
+body.assistant-detached #assistantMinimize {
+  display: inline-flex;
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
 }
 
 body.assistant-detached .assistant-heading,
@@ -1481,7 +1498,7 @@ body.assistant-detached #assistantNew {
 }
 
 body.assistant-detached #assistantClose {
-  grid-column: 3;
+  grid-column: 4;
   grid-row: 1;
   justify-self: end;
 }

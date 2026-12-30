@@ -475,6 +475,8 @@ contextBridge.exposeInMainWorld('studio', {
     dismiss: (id: string) => ipcRenderer.invoke(CH_IPC.mcodexLearnDismiss, { id }),
     stats: () => ipcRenderer.invoke(CH_IPC.mcodexLearnStats),
   },
+  // 无边框浮窗的自绘标题栏用：最小化当前窗口
+  selfMinimize: () => ipcRenderer.send('window:self-minimize'),
   // 桌面精灵窗口专用：拖拽、右键菜单、尺寸同步
   pet: {
     dragStart: () => ipcRenderer.send('pet:drag-start'),

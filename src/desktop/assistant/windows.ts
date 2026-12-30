@@ -31,6 +31,8 @@ export class AssistantWindows {
       minHeight: 420,
       ...(parent ? { parent } : {}),
       ...(this.icon ? { icon: this.icon } : {}),
+      // 浮窗不要系统标题栏：只保留助手内容，最小化/关闭由内容头部自绘
+      frame: false,
       title: '全帧引擎 AI 助手',
       backgroundColor: '#111111',
       webPreferences: { preload: this.preload, contextIsolation: true, nodeIntegration: false, sandbox: false },

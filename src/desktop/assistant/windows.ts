@@ -13,7 +13,7 @@ export class AssistantWindows {
   private browserOwner: BrowserWindow | null = null;
   private browserVisible = false;
 
-  constructor(private preload: string, private renderer: string) {}
+  constructor(private preload: string, private renderer: string, private icon: string | null = null) {}
 
   /** 独立小助手窗口；parent 为空时不挂父窗口，避免主窗口收起时被一起隐藏 */
   float(parent: BrowserWindow | null, sessionId: string, draft = ''): { ok: boolean; sessionId: string } {
@@ -30,6 +30,7 @@ export class AssistantWindows {
       minWidth: 340,
       minHeight: 420,
       ...(parent ? { parent } : {}),
+      ...(this.icon ? { icon: this.icon } : {}),
       title: '全帧引擎 AI 助手',
       backgroundColor: '#111111',
       webPreferences: { preload: this.preload, contextIsolation: true, nodeIntegration: false, sandbox: false },

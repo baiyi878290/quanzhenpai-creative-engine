@@ -620,6 +620,7 @@ const assistantStore = new AssistantStore(dataDir());
 const assistantWindows = new AssistantWindows(
   path.join(__dirname, 'preload.cjs'),
   path.join(app.getAppPath(), 'src/desktop/renderer/studio.html'),
+  appIconPath(),
 );
 let assistantPowerBlocker: number | null = null;
 /** 桌面精灵 → 助手对话入口：打开主窗口并预填问候语，只填不发，避免误触消耗额度 */

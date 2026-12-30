@@ -3590,6 +3590,31 @@ $('sSpeechRefresh').onclick = async () => {
     $('sSpeechRefresh').disabled = false;
   }
 };
+/* ── 模型接入：类型选择 → 详情 ──
+   入口只保留「对话模型 / 生成模型」两张卡，具体表单留在同页子视图里，
+   控件 id 与保存、测试逻辑全部沿用原实现，切换只控制显隐。 */
+function showModelsView(view) {
+  const hub = $('modelsHub');
+  const detail = $('modelsDetail');
+  if (!hub || !detail) return;
+  const entering = Boolean(view);
+  hub.hidden = entering;
+  detail.hidden = !entering;
+  if (entering) {
+    const title = $('modelsDetailTitle');
+    if (title) title.textContent = view === 'chat' ? '对话模型' : '生成模型';
+    detail.querySelectorAll('[data-models-group]').forEach((card) => {
+      card.hidden = card.dataset.modelsGroup !== view;
+    });
+  }
+  const content = document.querySelector('.settings-content');
+  if (content) content.scrollTop = 0;
+}
+document.querySelectorAll('[data-models-enter]').forEach((el) => {
+  el.onclick = () => showModelsView(el.dataset.modelsEnter);
+});
+if ($('modelsBack')) $('modelsBack').onclick = () => showModelsView('');
+
 let modelsAdvancedLoaded = false;
 $('sModelsAdvanced').addEventListener('toggle', () => {
   if (modelsAdvancedLoaded || !$('sModelsAdvanced').open) return;

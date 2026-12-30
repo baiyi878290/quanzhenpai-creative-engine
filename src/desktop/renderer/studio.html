@@ -1889,9 +1889,33 @@
     .role-grid{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
     .editor{grid-template-columns:170px minmax(0,1fr) 300px}
   }
-  /* ── 皮肤族（8 套，写在最后以覆盖上面的默认主题）──
+  /* ── 模型接入：类型选择 → 详情 ──
+     入口只留两张类型卡，具体配置收进子视图，避免一屏堆五张表单。 */
+  .models-hub{display:flex;flex-direction:column}
+  .models-hub-list{display:flex;flex-direction:column;gap:10px;margin-top: var(--space-5)}
+  .models-hub-card{display:flex;align-items:center;gap: var(--space-6);width:100%;text-align:left;
+    padding:18px var(--space-8);border:1px solid var(--border);border-radius:14px;background:var(--card);color:var(--text);
+    transition:border-color var(--dur) var(--ease),transform var(--dur) var(--ease),background var(--dur) var(--ease)}
+  .models-hub-card:hover{border-color:rgba(var(--tint),.4);background:var(--card-hi);transform:translateY(-1px)}
+  .models-hub-card:active{transform:translateY(0)}
+  .mh-ico{display:grid;place-items:center;width:38px;height:38px;flex:none;border-radius:11px;
+    border:1px solid rgba(var(--tint),.26);background:rgba(var(--tint),.10);color:var(--gold-ink)}
+  .mh-ico svg{width:20px;height:20px}
+  .mh-body{display:flex;flex-direction:column;gap:3px;min-width:0}
+  .mh-body b{font-size: var(--fs-lg);font-weight:600;letter-spacing:.1px}
+  .mh-body i{font-style:normal;font-size: var(--fs-sm);color:var(--sub);line-height:1.5}
+  .mh-arrow{margin-left:auto;color:var(--muted);font-size: var(--fs-3xl);line-height:1}
+  .models-detail-bar{display:flex;align-items:center;gap: var(--space-5);margin-bottom: var(--space-4)}
+  .models-back{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:8px;
+    border:1px solid var(--border);background:var(--ctl);color:var(--sub);font-size: var(--fs-base);
+    transition:border-color var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease),background var(--dur-fast) var(--ease)}
+  .models-back:hover{background:var(--ctl-hover);color:var(--text);border-color:var(--ctl-border-strong)}
+  .models-detail-title{font-size: var(--fs-md);color:var(--muted);letter-spacing:.3px}
+  .models-hub[hidden],.models-detail[hidden],.models-detail .settings-card[hidden]{display:none}
+
+  /* ── 皮肤族（11 套，写在最后以覆盖上面的默认主题）──
      皮肤决定「配色气质」：主题色、光斑倾向、表面明暗；明暗本身仍由 data-theme 决定。
-     切换自带明暗倾向的皮肤（mono / paper）时会同时把 data-theme 设成 light。 */
+     切换自带明暗倾向的皮肤（mono / paper / mint）时会同时把 data-theme 设成 light。 */
   :root[data-skin="deepspace"]{--tint:91,140,255;--tint-2:168,85,247;
     --gold:#5b8cff;--gold-strong:#4a72cc;--gold-line:#2b3a5c;--gold-line-soft:#243047;
     --accent:#5b8cff;--accent-soft:#131b2c;--accent-line:#2b3a5c;--accent-line-soft:#243047;
@@ -4380,10 +4404,30 @@
           </section>
 
           <section class="settings-page" data-settings-page="models">
-            <div class="settings-page-head"><h4>模型接入</h4><p>选服务商 → 选模型 → 填 Key → 保存并测试；接口地址、请求路径等细节收在页面底部的「高级」里</p></div>
-            <div class="settings-summary" id="sModelsSummary">正在读取当前配置…</div>
+            <div class="models-hub" id="modelsHub">
+              <div class="settings-page-head"><h4>模型类型</h4><p>先选类型，再填写服务商、模型与 Key；接口地址等细节收在子页底部的高级里。</p></div>
+              <div class="settings-summary" id="sModelsSummary">正在读取当前配置…</div>
+              <div class="models-hub-list">
+                <button class="models-hub-card" data-models-enter="chat">
+                  <span class="mh-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.7-.8L3 21l1.9-5.1A8.4 8.4 0 0 1 12 3.1a8.4 8.4 0 0 1 9 8.4Z"/></svg></span>
+                  <span class="mh-body"><b>对话模型</b><i>用于 Agent 对话，支持 OpenAI、Anthropic 等兼容接口。</i></span>
+                  <span class="mh-arrow" aria-hidden="true">›</span>
+                </button>
+                <button class="models-hub-card" data-models-enter="gen">
+                  <span class="mh-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 16l4.5-4.5a2 2 0 0 1 2.8 0L15 16"/><circle cx="15.5" cy="8.5" r="1.6"/><path d="M18 19.5 21 22"/></svg></span>
+                  <span class="mh-body"><b>生成模型</b><i>用于图片、视频、语音和音乐生成。</i></span>
+                  <span class="mh-arrow" aria-hidden="true">›</span>
+                </button>
+              </div>
+            </div>
 
-            <div class="settings-card padded">
+            <div class="models-detail" id="modelsDetail" hidden>
+              <div class="models-detail-bar">
+                <button class="models-back" id="modelsBack" type="button"><span aria-hidden="true">←</span> 返回模型类型</button>
+                <div class="models-detail-title" id="modelsDetailTitle">对话模型</div>
+              </div>
+
+            <div class="settings-card padded" data-models-group="chat">
               <div class="settings-card-head"><div class="settings-card-title">对话模型</div><span class="settings-badge ok">已生效</span></div>
               <div class="settings-inline">
                 <label class="settings-field"><span>服务商</span><select class="settings-select" id="sChatPreset"></select></label>
@@ -4397,7 +4441,7 @@
               </div>
             </div>
 
-            <div class="settings-card padded">
+            <div class="settings-card padded" data-models-group="gen">
               <div class="settings-card-head"><div class="settings-card-title">图片模型</div><span class="settings-badge ok">已生效</span></div>
               <div class="settings-inline">
                 <label class="settings-field"><span>服务商</span><select class="settings-select" id="sImagePreset"></select></label>
@@ -4412,7 +4456,7 @@
               </div>
             </div>
 
-            <div class="settings-card padded">
+            <div class="settings-card padded" data-models-group="gen">
               <div class="settings-card-head"><div class="settings-card-title">视频模型</div><span class="settings-badge">直连</span></div>
               <div class="settings-desc" style="margin-bottom:10px">Seedance 2.5 / 2.6、可灵 4.5、HappyWan 三家均可直连；保存后写入对应服务商槽位，API Key 可先留空。</div>
               <div class="settings-inline">
@@ -4426,7 +4470,7 @@
               </div>
             </div>
 
-            <div class="settings-card padded">
+            <div class="settings-card padded" data-models-group="gen">
               <div class="settings-card-head"><div class="settings-card-title">语音与字幕</div><span class="settings-badge">本地优先</span></div>
               <div class="settings-desc" id="sSpeechState">正在读取本地音色…</div>
               <div class="speech-langs" id="sSpeechLangs"></div>
@@ -4459,7 +4503,7 @@
               <div class="settings-desc">配乐模型：Mureka V8 / V9.5、ACE Music v1 / 1.1（见音频页「配乐」区）</div>
             </div>
 
-            <div class="settings-card padded">
+            <div class="settings-card padded" data-models-group="chat">
               <div class="settings-card-head"><div class="settings-card-title">本地模型</div><span class="settings-badge">本地</span></div>
               <div class="field"><label>对话来源</label><select id="sChatProvider" class="mini-input" style="width:100%"><option value="cloud">云端接口（OpenAI 兼容）</option><option value="ollama">本地 Ollama</option></select></div>
               <div class="field"><label>Ollama 模型名</label><input id="sOllamaModel" placeholder="qwen2.5:7b" /></div>
@@ -4504,6 +4548,7 @@
             </details>
 
             <div class="settings-actions"><button class="btn primary" id="sSave">保存模型设置</button></div>
+            </div>
           </section>
 
           <section class="settings-page" data-settings-page="memory">

@@ -277,12 +277,16 @@ async function main() {
     check('preload 暴露 box3d 四方法', surface.preload, JSON.stringify(surface));
     check('渲染层桥已载入并识别到渲染层', surface.bridge && surface.ready, JSON.stringify(surface));
 
+    // 模型包装没装看磁盘清单，不看臆测：装了要报 installed 且数量够，没装要如实说明
+    const packManifestPath = path.join(ROOT, 'assets', 'models', 'manifest.json');
+    const packManifest = fs.existsSync(packManifestPath) ? JSON.parse(fs.readFileSync(packManifestPath, 'utf8')) : null;
     const modelsEmpty = await cdp.evaluate(`api.box3d.models()`);
-    // 模型包尚未落地时必须是「如实说没装」；模型包里程碑落地后这条要改成断言 installed:true 且 count>=200
-    check('未装模型包时索引如实说明',
-      Boolean(modelsEmpty && modelsEmpty.ok === true && modelsEmpty.installed === false
-        && modelsEmpty.count === 0 && /尚未安装/.test(String(modelsEmpty.note || ''))),
-      JSON.stringify({ installed: modelsEmpty?.installed, count: modelsEmpty?.count }));
+    check('模型索引如实反映磁盘状态',
+      Boolean(modelsEmpty && modelsEmpty.ok === true && modelsEmpty.installed === Boolean(packManifest)
+        && (packManifest
+          ? modelsEmpty.total >= packManifest.models.length
+          : modelsEmpty.total === 0 && /尚未安装/.test(String(modelsEmpty.note || '')))),
+      JSON.stringify({ installed: modelsEmpty?.installed, total: modelsEmpty?.total, pack: packManifest ? packManifest.models.length : 0 }));
 
     const badModel = await cdp.evaluate(`(async () => {
       try {
@@ -484,9 +488,11 @@ async function main() {
       steps.indexed = await call('model.list', { query: 'verify-library' });
       return steps;
     })()`);
-    check('未装模型包时 model.list 如实说明',
-      Boolean(library.empty?.ok && library.empty.installed === false && /尚未安装/.test(String(library.empty.note || ''))),
-      JSON.stringify({ installed: library.empty?.installed, count: library.empty?.count }));
+    // 模型包是否装了要看磁盘，不看臆测：清单在就应当 installed，数量至少等于清单条数
+    check('model.list 与磁盘模型包一致',
+      Boolean(library.empty?.ok && library.empty.installed === Boolean(packManifest)
+        && library.empty.total >= (packManifest ? packManifest.models.length : 0)),
+      JSON.stringify({ installed: library.empty?.installed, total: library.empty?.total, pack: packManifest ? packManifest.models.length : 0 }));
 
     const modelId = library.indexed && library.indexed.models ? library.indexed.models[0]?.id : '';
     check('model.list 能检索到刚导出的用户模型',
@@ -520,6 +526,29 @@ async function main() {
       Boolean(added.removed?.ok && added.finalCount === added.beforeCount),
       JSON.stringify({ count: added.finalCount }));
     if (library.exported && library.exported.file) fs.unlinkSync(library.exported.file);
+
+    // 模型包 GLB 必须真的能被 GLTFLoader 解析——这是对抓取脚本打出来的单文件 GLB 的验收
+    if (packManifest) {
+      const packId = packManifest.models[0].id;
+      const packed = await cdp.evaluate(`(async () => {
+        const bridge = window.mcodexBox3D;
+        const call = (op, params) => bridge.handle({ id: 0, op, params });
+        const before = await call('state', {});
+        const add = await call('model.add', { id: ${JSON.stringify(packId)} });
+        const after = await call('state', {});
+        const removed = await call('model.remove', { objectId: add.id });
+        return {
+          add, removed,
+          beforeCount: before.modelCount,
+          afterCount: after.modelCount,
+          added: after.models.find((item) => item.id === add.id) || null,
+        };
+      })()`);
+      check('模型包 GLB 可加载进场景',
+        Boolean(packed.add?.ok && packed.afterCount === packed.beforeCount + 1
+          && (packed.added?.vertices ?? 0) > 0 && packed.removed?.ok),
+        JSON.stringify({ from: packId, id: packed.add?.id, vertices: packed.added?.vertices, error: packed.add?.error }));
+    }
 
     check('全程无渲染脚本异常', cdp.errors.length === 0, cdp.errors.slice(0, 2).join(' | '));
   } finally {

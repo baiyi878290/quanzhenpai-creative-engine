@@ -18,7 +18,9 @@
     "dist:app": "node scripts/build-desktop.mjs --package",
     "verify:video": "node scripts/verify-video-node.mjs",
     "verify:canvas": "node scripts/verify-canvas-parity.mjs",
+    "verify:box3d": "node scripts/verify-box3d.mjs",
     "verify:assistant": "node scripts/verify-assistant-node.mjs",
+    "fetch:models": "node scripts/fetch-models.mjs",
     "test:assistant": "tsx --test tests/assistant-*.test.ts",
     "benchmark:assistant": "node scripts/benchmark-assistant-node.mjs"
   },
@@ -38,6 +40,14 @@
       {
         "from": "scripts/media",
         "to": "media"
+      },
+      {
+        "from": "assets/models",
+        "to": "models",
+        "filter": [
+          "manifest.json",
+          "**/*.glb"
+        ]
       },
       {
         "from": "build/icon.ico",

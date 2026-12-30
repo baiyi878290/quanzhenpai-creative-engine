@@ -24,3 +24,6 @@ release-test/
 
 # 3D-BOX：three.js 由 esbuild 打成浏览器 IIFE，属于构建产物
 src/desktop/renderer/box3d.bundle.js
+
+# CC0 模型包：体积以百 MB 计，由 scripts/fetch-models.mjs 抓取，不进版本库
+assets/models/

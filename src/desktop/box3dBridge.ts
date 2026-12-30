@@ -173,7 +173,9 @@ export class Box3dBridge {
       userDir,
       installed: Boolean(pack),
       version: pack ? pack.version : '',
-      count: all.length,
+      // count 是过滤后的条数，total 才是全部——检索时两者不同，别让调用方误判
+      count: models.length,
+      total: all.length,
       models,
       note: pack ? '' : '模型包尚未安装（assets/models/manifest.json 不存在），当前只有用户模型',
     };

@@ -26,8 +26,20 @@ await build({
   format: 'iife',
   logLevel: 'info',
 });
+// 3D-BOX：three.js 场景打成浏览器 IIFE，页面仍是经典 script，不引 importmap、不改 CSP
+await build({
+  entryPoints: ['src/renderer/box3d/index.js'],
+  outfile: 'src/desktop/renderer/box3d.bundle.js',
+  bundle: true,
+  platform: 'browser',
+  target: 'chrome120',
+  format: 'iife',
+  minify: true,
+  legalComments: 'none',
+  logLevel: 'info',
+});
 
-console.log('\n桌面端已构建：dist-desktop/main.cjs + preload.cjs + assistant-renderer.js');
+console.log('\n桌面端已构建：dist-desktop/main.cjs + preload.cjs + assistant-renderer.js + box3d.bundle.js');
 console.log('启动：npx electron .');
 
 if (!wantPackage) {

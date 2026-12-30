@@ -16,7 +16,11 @@ release-test/
 .verify-plugins-profile/
 .verify-desktop-profile/
 .verify-mcp-profile/
+.verify-box3d-profile/
 .tmp-*/
 
 # 小云雀原始出图（不入库，仅留 manifest 溯源）
 .gen-src/
+
+# 3D-BOX：three.js 由 esbuild 打成浏览器 IIFE，属于构建产物
+src/desktop/renderer/box3d.bundle.js

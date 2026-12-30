@@ -14674,491 +14674,30 @@
     }
   }
 
-  /* ── 3D-BOX：把画布节点映射到三维空间盒（WebGL 自研，不引三方库） ── */
-  const BOX3D_VS = [
-    'attribute vec3 aPos;',
-    'attribute vec2 aUV;',
-    'uniform mat4 uMVP;',
-    'varying vec2 vUV;',
-    'void main(){ vUV = aUV; gl_Position = uMVP * vec4(aPos, 1.0); }',
-  ].join('\n');
-  const BOX3D_FS = [
-    'precision mediump float;',
-    'varying vec2 vUV;',
-    'uniform sampler2D uTex;',
-    'uniform float uUseTex;',
-    'uniform vec3 uColor;',
-    'uniform float uAlpha;',
-    'void main(){',
-    '  vec4 c = uUseTex > 0.5 ? texture2D(uTex, vUV) : vec4(uColor, 1.0);',
-    '  gl_FragColor = vec4(c.rgb, c.a * uAlpha);',
-    '}',
-  ].join('\n');
-  const BOX3D_TYPE_COLORS = {
-    text: '#1f2a33', script: '#22301f', director: '#33291a', image: '#242832', video: '#2b2433',
-    audio: '#1d3030', subject: '#30222a', table: '#25282d', imageGen: '#242832',
-  };
+  /* ── 3D-BOX：three.js 三维预览 ──
+     渲染层在 src/renderer/box3d（three.js + esbuild 打包成 box3d.bundle.js），
+     这里只保留界面门面：显隐、机位下拉、截图落库。 */
   let box3d = null;
   let box3dSpace = false;
 
-  function m4mul(a, b) {
-    const out = new Float32Array(16);
-    for (let col = 0; col < 4; col += 1) {
-      for (let row = 0; row < 4; row += 1) {
-        out[col * 4 + row] = a[row] * b[col * 4]
-          + a[4 + row] * b[col * 4 + 1]
-          + a[8 + row] * b[col * 4 + 2]
-          + a[12 + row] * b[col * 4 + 3];
-      }
-    }
-    return out;
-  }
-
-  function m4perspective(fovyDeg, aspect, near, far) {
-    const f = 1 / Math.tan((fovyDeg * Math.PI) / 360);
-    const nf = 1 / (near - far);
-    return new Float32Array([
-      f / aspect, 0, 0, 0,
-      0, f, 0, 0,
-      0, 0, (far + near) * nf, -1,
-      0, 0, 2 * far * near * nf, 0,
-    ]);
-  }
-
-  function m4lookAt(eye, center, up) {
-    let zx = eye[0] - center[0];
-    let zy = eye[1] - center[1];
-    let zz = eye[2] - center[2];
-    let len = Math.hypot(zx, zy, zz) || 1;
-    zx /= len; zy /= len; zz /= len;
-    let xx = up[1] * zz - up[2] * zy;
-    let xy = up[2] * zx - up[0] * zz;
-    let xz = up[0] * zy - up[1] * zx;
-    len = Math.hypot(xx, xy, xz) || 1;
-    xx /= len; xy /= len; xz /= len;
-    const yx = zy * xz - zz * xy;
-    const yy = zz * xx - zx * xz;
-    const yz = zx * xy - zy * xx;
-    return new Float32Array([
-      xx, yx, zx, 0,
-      xy, yy, zy, 0,
-      xz, yz, zz, 0,
-      -(xx * eye[0] + xy * eye[1] + xz * eye[2]),
-      -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
-      -(zx * eye[0] + zy * eye[1] + zz * eye[2]),
-      1,
-    ]);
-  }
-
-  function box3dShader(gl, type, source) {
-    const shader = gl.createShader(type);
-    gl.shaderSource(shader, source);
-    gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-      throw new Error('3D-BOX 着色器编译失败：' + gl.getShaderInfoLog(shader));
-    }
-    return shader;
-  }
-
-  function box3dCreate(canvas) {
-    const gl = canvas.getContext('webgl', { antialias: true, alpha: false, preserveDrawingBuffer: true });
-    if (!gl) return null;
-    const program = gl.createProgram();
-    gl.attachShader(program, box3dShader(gl, gl.VERTEX_SHADER, BOX3D_VS));
-    gl.attachShader(program, box3dShader(gl, gl.FRAGMENT_SHADER, BOX3D_FS));
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      throw new Error('3D-BOX 着色器链接失败：' + gl.getProgramInfoLog(program));
-    }
-    gl.useProgram(program);
-    return {
-      canvas,
-      gl,
-      program,
-      buffer: gl.createBuffer(),
-      aPos: gl.getAttribLocation(program, 'aPos'),
-      aUV: gl.getAttribLocation(program, 'aUV'),
-      uMVP: gl.getUniformLocation(program, 'uMVP'),
-      uTex: gl.getUniformLocation(program, 'uTex'),
-      uUseTex: gl.getUniformLocation(program, 'uUseTex'),
-      uColor: gl.getUniformLocation(program, 'uColor'),
-      uAlpha: gl.getUniformLocation(program, 'uAlpha'),
-      yaw: 28,
-      pitch: 22,
-      dist: 2.2,
-      target: { x: 0, y: 0, z: -0.04 },
-      drag: null,
-      dirty: true,
-      frames: 0,
-      raf: 0,
-      dead: false,
-      cameras: [],
-      camNode: null,
-      imgTex: new Map(),
-      vidTex: new Map(),
-      labelTex: new Map(),
-    };
-  }
-
-  function box3dScene() {
-    const nodes = cv.nodes.filter(isNodeVisible);
-    const bounds = nodes.reduce((acc, node) => {
-      const size = nodeSize(node);
-      acc.minX = Math.min(acc.minX, node.x);
-      acc.minY = Math.min(acc.minY, node.y);
-      acc.maxX = Math.max(acc.maxX, node.x + size.w);
-      acc.maxY = Math.max(acc.maxY, node.y + size.h);
-      return acc;
-    }, { minX: 0, minY: 0, maxX: 1, maxY: 1 });
-    return {
-      nodes,
-      cx: (bounds.minX + bounds.maxX) / 2,
-      cy: (bounds.minY + bounds.maxY) / 2,
-      w: Math.max(1, bounds.maxX - bounds.minX),
-      h: Math.max(1, bounds.maxY - bounds.minY),
-    };
-  }
-
-  function box3dEye(state) {
-    const yaw = (state.yaw * Math.PI) / 180;
-    const pitch = (Math.max(-80, Math.min(80, state.pitch)) * Math.PI) / 180;
-    const d = state.dist;
-    return [
-      state.target.x + d * Math.cos(pitch) * Math.sin(yaw),
-      state.target.y + d * Math.sin(pitch),
-      state.target.z + d * Math.cos(pitch) * Math.cos(yaw),
-    ];
-  }
-
-  /** 卡片贴图：图片节点贴实图，其它类型用色块 + 标题（离屏 2D 画好再上传） */
-  function box3dImageTexture(state, src) {
-    const cached = state.imgTex.get(src);
-    if (cached) return cached.tex;
-    const entry = { tex: null };
-    state.imgTex.set(src, entry);
-    const img = new Image();
-    img.onload = () => {
-      if (state.dead) return;
-      try {
-        const gl = state.gl;
-        const tex = gl.createTexture();
-        gl.bindTexture(gl.TEXTURE_2D, tex);
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        entry.tex = tex;
-        state.dirty = true;
-      } catch {
-        /* 单张贴图失败不影响其它卡片 */
-      }
-    };
-    img.src = src;
-    return null;
-  }
-
-  /** 视频节点贴帧：取 0.1s 处一帧当纹理，取不到就退回标签卡（不阻塞渲染） */
-  function box3dVideoTexture(state, src) {
-    const cached = state.vidTex.get(src);
-    if (cached) return cached.tex;
-    const entry = { tex: null };
-    state.vidTex.set(src, entry);
-    const video = document.createElement('video');
-    video.src = src;
-    video.muted = true;
-    video.preload = 'auto';
-    video.playsInline = true;
-    const upload = () => {
-      if (state.dead || !video.videoWidth) return;
-      try {
-        const gl = state.gl;
-        const tex = gl.createTexture();
-        gl.bindTexture(gl.TEXTURE_2D, tex);
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        entry.tex = tex;
-        state.dirty = true;
-      } catch {
-        /* 单帧贴图失败不影响其它卡片 */
-      }
-    };
-    video.addEventListener('loadeddata', () => {
-      try {
-        video.currentTime = Math.min(0.1, Number(video.duration) || 0.1);
-      } catch {
-        upload();
-      }
-    }, { once: true });
-    video.addEventListener('seeked', upload, { once: true });
-    return null;
-  }
-
-  function box3dLabelTexture(state, node, size) {
-    const label = node.title || node.name || typeLabel(node.type);
-    const key = `${node.type}|${label}|${Math.round(size.w)}x${Math.round(size.h)}`;
-    const cached = state.labelTex.get(key);
-    if (cached) return cached;
-    const stage = document.createElement('canvas');
-    stage.width = 512;
-    stage.height = 320;
-    const ctx = stage.getContext('2d');
-    ctx.fillStyle = BOX3D_TYPE_COLORS[node.type] || '#262a30';
-    ctx.fillRect(0, 0, 512, 320);
-    ctx.strokeStyle = 'rgba(255,255,255,.16)';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(3, 3, 506, 314);
-    ctx.fillStyle = 'rgba(255,255,255,.55)';
-    ctx.font = '500 26px system-ui, sans-serif';
-    ctx.fillText(typeLabel(node.type), 28, 52);
-    ctx.fillStyle = '#f1f1ee';
-    ctx.font = '600 34px system-ui, sans-serif';
-    const words = String(label).slice(0, 40).split('');
-    let line = '';
-    let y = 140;
-    words.forEach((ch) => {
-      if (ctx.measureText(line + ch).width > 440) {
-        ctx.fillText(line, 28, y);
-        line = ch;
-        y += 46;
-      } else {
-        line += ch;
-      }
-    });
-    if (line) ctx.fillText(line, 28, Math.min(y, 270));
-    const gl = state.gl;
-    const tex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, stage);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    state.labelTex.set(key, tex);
-    return tex;
-  }
-
-  function box3dDrawCard(state, mvp, node, scene, scale) {
-    const gl = state.gl;
-    const size = nodeSize(node);
-    const cx = (node.x + size.w / 2 - scene.cx) * scale;
-    const cy = -(node.y + size.h / 2 - scene.cy) * scale;
-    const hw = Math.max(0.005, (size.w / 2) * scale);
-    const hh = Math.max(0.005, (size.h / 2) * scale);
-    // 深度按图层 z 分布：图层越高越靠前，卡片不再全部贴在 z=0
-    const depth = ((Number(node.z) || 1) % 12) * 0.02 - 0.12;
-    const verts = new Float32Array([
-      cx - hw, cy - hh, depth, 0, 0,
-      cx + hw, cy - hh, depth, 1, 0,
-      cx - hw, cy + hh, depth, 0, 1,
-      cx + hw, cy + hh, depth, 1, 1,
-    ]);
-    gl.useProgram(state.program);
-    gl.uniformMatrix4fv(state.uMVP, false, mvp);
-    gl.enableVertexAttribArray(state.aPos);
-    gl.enableVertexAttribArray(state.aUV);
-    gl.bindBuffer(gl.ARRAY_BUFFER, state.buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
-    gl.vertexAttribPointer(state.aPos, 3, gl.FLOAT, false, 20, 0);
-    gl.vertexAttribPointer(state.aUV, 2, gl.FLOAT, false, 20, 12);
-    const tex = node.type === 'image' && node.src
-      ? (box3dImageTexture(state, node.src) || box3dLabelTexture(state, node, size))
-      : node.type === 'video' && node.src
-        ? (box3dVideoTexture(state, node.src) || box3dLabelTexture(state, node, size))
-        : box3dLabelTexture(state, node, size);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.uniform1i(state.uTex, 0);
-    gl.uniform1f(state.uUseTex, 1);
-    gl.uniform1f(state.uAlpha, 1);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-  }
-
-  function box3dDrawLines(state, mvp, points, color) {
-    if (!points.length) return;
-    const gl = state.gl;
-    gl.useProgram(state.program);
-    gl.uniformMatrix4fv(state.uMVP, false, mvp);
-    gl.uniform1f(state.uUseTex, 0);
-    gl.uniform3fv(state.uColor, color);
-    gl.uniform1f(state.uAlpha, 1);
-    gl.disableVertexAttribArray(state.aUV);
-    gl.bindBuffer(gl.ARRAY_BUFFER, state.buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(points.flat()), gl.DYNAMIC_DRAW);
-    gl.enableVertexAttribArray(state.aPos);
-    gl.vertexAttribPointer(state.aPos, 3, gl.FLOAT, false, 12, 0);
-    gl.drawArrays(gl.LINES, 0, points.length);
-  }
-
-  /** 空间盒线框：把内容范围画成一个可见的盒子，给"三维空间"一个参照 */
-  function box3dBoxLines() {
-    const x = 0.55;
-    const y = 0.55;
-    const z0 = -0.08;
-    const z1 = 0.34;
-    const c = [
-      [-x, -y, z0], [x, -y, z0], [x, y, z0], [-x, y, z0],
-      [-x, -y, z1], [x, -y, z1], [x, y, z1], [-x, y, z1],
-    ];
-    const edges = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
-    return edges.map(([a, b]) => [c[a], c[b]]);
-  }
-
-  /** 视锥：机位在导演台节点上方，按焦段算 FOV、按仰俯角改视轴，画出四棱锥 */
-  function box3dFrustumLines(scene, scale, camInfo) {
-    const { cam, node } = camInfo;
-    const nx = (node.x + (Number(node.w) || 300) / 2 - scene.cx) * scale;
-    const ny = -(node.y + Math.min(120, Number(node.h) || 120) / 2 - scene.cy) * scale;
-    const apex = [nx * 0.55, ny * 0.55, 0.3];
-    const aim = [0, 0, 0];
-    const dx = aim[0] - apex[0];
-    const dy = aim[1] - apex[1];
-    const dz = aim[2] - apex[2];
-    const reach = Math.hypot(dx, dy, dz) || 0.5;
-    let axis = [dx / reach, dy / reach, dz / reach];
-    const right = (() => {
-      const cross = [axis[1] * 1 - axis[2] * 0, axis[2] * 0 - axis[0] * 1, 0];
-      const len = Math.hypot(cross[0], cross[1], cross[2]) || 1;
-      return [cross[0] / len, cross[1] / len, cross[2] / len];
-    })();
-    const up = [
-      right[1] * axis[2] - right[2] * axis[1],
-      right[2] * axis[0] - right[0] * axis[2],
-      right[0] * axis[1] - right[1] * axis[0],
-    ];
-    // 仰俯角：正数向上抬视轴
-    const tilt = (cam.pitch * Math.PI) / 180;
-    const cos = Math.cos(tilt);
-    const sin = Math.sin(tilt);
-    axis = [
-      axis[0] * cos + up[0] * sin,
-      axis[1] * cos + up[1] * sin,
-      axis[2] * cos + up[2] * sin,
-    ];
-    const fov = 2 * Math.atan(18 / cam.focal);
-    const halfW = reach * Math.tan(fov / 2);
-    const halfH = halfW * (9 / 16);
-    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => [
-      apex[0] + axis[0] * reach + right[0] * halfW * u + up[0] * halfH * v,
-      apex[1] + axis[1] * reach + right[1] * halfW * u + up[1] * halfH * v,
-      apex[2] + axis[2] * reach + right[2] * halfW * u + up[2] * halfH * v,
-    ]);
-    const lines = corners.map((corner) => [apex, corner]);
-    for (let i = 0; i < 4; i += 1) lines.push([corners[i], corners[(i + 1) % 4]]);
-    lines.push([apex, [aim[0], aim[1], aim[2]]]);
-    return lines;
-  }
-
-  function box3dRender(state) {
-    const { gl, canvas } = state;
-    if (state.dead || !canvas.isConnected) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const rect = canvas.getBoundingClientRect();
-    const w = Math.max(1, Math.round((rect.width || 1) * dpr));
-    const h = Math.max(1, Math.round((rect.height || 1) * dpr));
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
-    }
-    const scene = box3dScene();
-    const scale = 1 / Math.max(scene.w, scene.h, 1);
-    const proj = m4perspective(42, w / h, 0.02, 60);
-    const view = m4lookAt(box3dEye(state), [state.target.x, state.target.y, state.target.z], [0, 0, 1]);
-    const mvp = m4mul(proj, view);
-    gl.viewport(0, 0, w, h);
-    gl.clearColor(0.027, 0.031, 0.039, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.enable(gl.DEPTH_TEST);
-    gl.depthFunc(gl.LEQUAL);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    box3dDrawLines(state, mvp, box3dBoxLines(), [0.19, 0.21, 0.25]);
-    scene.nodes.forEach((node) => box3dDrawCard(state, mvp, node, scene, scale));
-    const camInfo = box3dCameraInfo(state);
-    if (camInfo) box3dDrawLines(state, mvp, box3dFrustumLines(scene, scale, camInfo), [0.93, 0.73, 0.33]);
-    state.frames += 1;
-    state.dirty = false;
-    // 自检可读：视角、卡片数、累计帧数
-    canvas.dataset.yaw = state.yaw.toFixed(1);
-    canvas.dataset.pitch = state.pitch.toFixed(1);
-    canvas.dataset.dist = state.dist.toFixed(2);
-    canvas.dataset.cards = String(scene.nodes.length);
-    canvas.dataset.frames = String(state.frames);
-    // 深度分布与贴帧卡片数：给验证脚本可读的自检数据
-    canvas.dataset.depths = String(new Set(scene.nodes.map((item) => ((Number(item.z) || 1) % 12))).size);
-    canvas.dataset.videoCards = String(scene.nodes.filter((item) => item.type === 'video' && item.src).length);
-  }
-
-  function box3dLoop() {
-    if (!box3d) return;
-    if (box3d.dirty) box3dRender(box3d);
-    box3d.raf = requestAnimationFrame(box3dLoop);
-  }
-
-  function box3dKick() {
-    if (!box3d) return;
-    box3d.dirty = true;
-    box3dRender(box3d);
-  }
-
-  function box3dCameraInfo(state) {
+  /** 把当前画布状态交给渲染层；AI 侧通过 QFrame3D.setProvider 复用同一份来源 */
+  function box3dProvider() {
+    box3dCamList();
     const sel = $('cv3DCam');
-    const id = sel ? sel.value : '';
-    const cam = (state.cameras || []).find((item) => item.id === id) || (state.cameras || [])[0];
-    if (!cam || !state.camNode) return null;
-    return { cam, node: state.camNode };
-  }
-
-  function box3dBind(state) {
-    const canvas = state.canvas;
-    canvas.addEventListener('contextmenu', (event) => event.preventDefault());
-    canvas.addEventListener('pointerdown', (event) => {
-      const pan = event.button === 2 || box3dSpace;
-      state.drag = { x: event.clientX, y: event.clientY, mode: pan ? 'pan' : 'orbit' };
-      canvas.classList.toggle('panning', pan);
-      try {
-        canvas.setPointerCapture(event.pointerId);
-      } catch {
-        /* 合成事件没有真实 pointerId */
-      }
-    });
-    canvas.addEventListener('pointermove', (event) => {
-      if (!box3d || !state.drag) return;
-      const dx = event.clientX - state.drag.x;
-      const dy = event.clientY - state.drag.y;
-      if (state.drag.mode === 'pan') {
-        const k = state.dist * 0.0022;
-        const yaw = (state.yaw * Math.PI) / 180;
-        state.target.x -= Math.cos(yaw) * dx * k;
-        state.target.y -= Math.sin(yaw) * dx * k;
-        state.target.z += dy * k;
-      } else {
-        state.yaw = (state.yaw - dx * 0.35) % 360;
-        state.pitch = Math.max(-80, Math.min(80, state.pitch + dy * 0.28));
-      }
-      state.drag = { x: event.clientX, y: event.clientY, mode: state.drag.mode };
-      box3dKick();
-    });
-    const end = () => {
-      if (!box3d) return;
-      state.drag = null;
-      canvas.classList.remove('panning');
+    const activeCamera = sel && !sel.disabled ? sel.value : '';
+    const director = activeCamera
+      ? cv.nodes.find((node) => node.type === 'director' && (node.cameras || []).some((cam) => cam.id === activeCamera))
+      : null;
+    if (director) ensureDirectorCameras(director);
+    return {
+      nodes: cv.nodes.filter(isNodeVisible),
+      sizeOf: nodeSize,
+      cameras: director ? director.cameras : [],
+      camNode: director,
+      activeCamera,
+      canvas: $('cv3DCanvas'),
+      isSpace: () => box3dSpace,
     };
-    canvas.addEventListener('pointerup', end);
-    canvas.addEventListener('pointercancel', end);
-    canvas.addEventListener('pointerleave', end);
-    canvas.addEventListener('wheel', (event) => {
-      if (!box3d) return;
-      event.preventDefault();
-      state.dist = Math.max(0.6, Math.min(8, state.dist * Math.exp(event.deltaY * 0.0012)));
-      box3dKick();
-    }, { passive: false });
   }
 
   function box3dCamList() {
@@ -15196,29 +14735,16 @@
     box3dCamList();
     stage.classList.add('show');
     try {
-      if (box3d) {
-        cancelAnimationFrame(box3d.raf);
-        box3d.dead = true;
-      }
-      box3d = box3dCreate(canvas);
-      if (!box3d) throw new Error('当前环境不支持 WebGL，3D-BOX 无法打开');
-      box3dBind(box3d);
-      const sel = $('cv3DCam');
-      const director = sel && !sel.disabled
-        ? cv.nodes.find((node) => node.type === 'director' && (node.cameras || []).some((cam) => cam.id === sel.value))
-        : null;
-      if (director) {
-        ensureDirectorCameras(director);
-        box3d.cameras = director.cameras;
-        box3d.camNode = director;
-      }
-      const count = cv.nodes.filter(isNodeVisible).length;
-      $('cv3DInfo').textContent = `节点 ${count} 个 · 机位 ${box3d.cameras.length} 个 · 为画布空间的三维预览，不是第三方 3D 建模`;
-      $('cv3DStatus').textContent = '拖拽环绕 · 滚轮缩放 · 右键 / 空格平移 · Esc 退出';
-      box3dRender(box3d);
-      box3d.raf = requestAnimationFrame(box3dLoop);
+      if (!window.QFrame3D) throw new Error('3D 模块未构建，请先运行 npm run build:app');
+      const src = box3dProvider();
+      window.QFrame3D.setProvider(box3dProvider);
+      const info = window.QFrame3D.open(src);
+      box3d = { canvas, cameras: src.cameras, camNode: src.camNode };
+      $('cv3DInfo').textContent = `节点 ${info.cardCount} 个 · 机位 ${info.cameraCount} 个 · 为画布空间的三维预览，不是第三方 3D 建模`;
+      $('cv3DStatus').textContent = '拖拽环绕 · 滚轮缩放 · 右键 / 空格平移 · 单击卡片选中 · Esc 退出';
     } catch (err) {
       box3d = null;
+      if (window.QFrame3D) window.QFrame3D.close();
       stage.classList.remove('show');
       const message = err && err.message ? err.message : String(err);
       toast('3D-BOX 打开失败：' + message);
@@ -15228,42 +14754,23 @@
   function close3D() {
     const stage = $('cv3DView');
     if (!stage || !stage.classList.contains('show')) return false;
-    if (box3d) {
-      cancelAnimationFrame(box3d.raf);
-      box3d.dead = true;
-      try {
-        box3d.imgTex.forEach((entry) => { if (entry.tex) box3d.gl.deleteTexture(entry.tex); });
-        box3d.vidTex.forEach((entry) => { if (entry.tex) box3d.gl.deleteTexture(entry.tex); });
-        box3d.labelTex.forEach((tex) => box3d.gl.deleteTexture(tex));
-        box3d.gl.deleteProgram(box3d.program);
-      } catch {
-        /* 上下文可能已丢失 */
-      }
-    }
+    if (window.QFrame3D) window.QFrame3D.close();
     box3d = null;
     stage.classList.remove('show');
     return true;
   }
 
   function reset3DView() {
-    if (!box3d) return;
-    box3d.yaw = 28;
-    box3d.pitch = 22;
-    box3d.dist = 2.2;
-    box3d.target = { x: 0, y: 0, z: -0.04 };
-    box3dKick();
+    if (!box3d || !window.QFrame3D) return;
+    window.QFrame3D.reset();
   }
 
-  /** 3D 视口截图：WebGL 画布转 PNG，可落成图片节点或存进项目素材 */
+  /** 3D 视口截图：渲染层出 PNG，可落成图片节点或存进项目素材 */
   async function box3dCapture(mode) {
-    if (!box3d) return toast('先打开 3D-BOX 再导出视口');
-    box3dRender(box3d);
-    let dataUrl = '';
-    try {
-      dataUrl = box3d.canvas.toDataURL('image/png');
-    } catch {
-      return toast('视口截图失败：当前 WebGL 上下文不允许读取像素');
-    }
+    if (!box3d || !window.QFrame3D) return toast('先打开 3D-BOX 再导出视口');
+    const shot = window.QFrame3D.capture();
+    if (!shot || !shot.ok) return toast('视口截图失败：' + ((shot && shot.error) || '未取到像素'));
+    const dataUrl = shot.dataUrl;
     if (!dataUrl || dataUrl.length < 64) return toast('视口截图失败：没有取到像素');
     $('cv3DStatus').textContent = '正在保存视口截图…';
     try {
@@ -16276,7 +15783,7 @@
     if ($('cv3DCam')) {
       $('cv3DCam').onchange = () => {
         // 换机位：视锥随所选机位重画
-        if (!box3d) return;
+        if (!box3d || !window.QFrame3D) return;
         const target = $('cv3DCam').value;
         const director = box3d.camNode || cv.nodes.find((node) => (node.cameras || []).some((cam) => cam.id === target));
         if (director) {
@@ -16286,7 +15793,7 @@
           paintDirectorNode(director);
           scheduleSave();
         }
-        box3dKick();
+        window.QFrame3D.dispatch('camera.set', { id: target });
       };
     }
     if ($('cvTtsClose')) $('cvTtsClose').onclick = () => $('cvTtsPanel').classList.remove('show');

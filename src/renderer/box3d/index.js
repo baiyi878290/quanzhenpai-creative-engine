@@ -1,0 +1,212 @@
+import * as THREE from 'three';
+import S from './state.js';
+import { createRenderer, renderNow, invalidate, startLoop, disposeRenderer, snapView } from './render.js';
+import { buildScene, cardWorldPosition, selectNode, paintDataset } from './scene.js';
+import { bindControls, orbitBy, zoomBy, setView } from './controls.js';
+import { setCameras, currentCamera, setCamera } from './cameras.js';
+
+const bound = new WeakSet();
+let provider = null;
+
+function defaultSize(node) {
+  return { w: Number(node.w) || 300, h: Number(node.h) || 200 };
+}
+
+function stateOf() {
+  return {
+    open: S.open,
+    firstFrame: S.firstFrame,
+    frames: S.frames,
+    yaw: Number(S.yaw.toFixed(2)),
+    pitch: Number(S.pitch.toFixed(2)),
+    dist: Number(S.dist.toFixed(3)),
+    target: { x: Number(S.target.x.toFixed(3)), y: Number(S.target.y.toFixed(3)), z: Number(S.target.z.toFixed(3)) },
+    nodeCount: S.nodes.length,
+    cardCount: S.cards.length,
+    cameraId: S.cameraId,
+    cameraCount: S.camList.length,
+    selectedId: S.selectedId,
+  };
+}
+
+/** openBox3D：重建场景并起渲染循环；已打开时先释放旧上下文 */
+export function open(opts) {
+  const canvas = opts && opts.canvas;
+  if (!canvas) throw new Error('3D 视口缺失');
+  const nodes = Array.isArray(opts.nodes) ? opts.nodes : [];
+  close();
+  createRenderer(canvas);
+  S.open = true;
+  S.yaw = S.yawT = 28;
+  S.pitch = S.pitchT = 22;
+  S.dist = S.distT = 2.2;
+  S.target.set(0, 0, -0.04);
+  S.targetT.copy(S.target);
+  S.selectedId = '';
+  S.isSpace = typeof opts.isSpace === 'function' ? opts.isSpace : () => false;
+  buildScene(nodes, typeof opts.sizeOf === 'function' ? opts.sizeOf : defaultSize);
+  setCameras(opts.cameras || [], opts.camNode || null, opts.activeCamera || '');
+  if (!bound.has(canvas)) {
+    bindControls(canvas);
+    bound.add(canvas);
+  }
+  renderNow();
+  startLoop();
+  return { ok: true, ...stateOf() };
+}
+
+export function close() {
+  disposeRenderer();
+  return { ok: true, open: false };
+}
+
+export function capture() {
+  if (!S.open || !S.canvas) return { ok: false, error: '3D-BOX 未打开' };
+  snapView();
+  renderNow();
+  const size = { w: S.canvas.width, h: S.canvas.height };
+  if (size.w <= 2 || size.h <= 2) return { ok: false, error: `视口尺寸异常（${size.w}×${size.h}）`, size };
+  try {
+    return { ok: true, size, dataUrl: S.canvas.toDataURL('image/png') };
+  } catch {
+    return { ok: false, error: '当前上下文不允许读取像素' };
+  }
+}
+
+export function reset() {
+  setView(28, 22, 2.2);
+  S.targetT.set(0, 0, -0.04);
+  invalidate();
+  return { ok: true, ...stateOf() };
+}
+
+/** 供 AI 侧使用的统一入口：op + params，返回可直接序列化的结果 */
+export function dispatch(op, params) {
+  const p = params || {};
+  switch (op) {
+    case 'open': {
+      const src = provider ? provider() : null;
+      if (!src) return { ok: false, error: '3D-BOX 还没有绑定画布数据' };
+      try {
+        return open(src);
+      } catch (err) {
+        return { ok: false, error: err && err.message ? err.message : String(err) };
+      }
+    }
+    case 'close':
+      return close();
+    case 'state':
+      return { ok: true, ...stateOf() };
+    case 'reset':
+      return reset();
+    case 'orbit':
+      if (Number.isFinite(p.yaw) || Number.isFinite(p.pitch)) {
+        setView(p.yaw, p.pitch, undefined);
+      }
+      if (Number.isFinite(p.dx) || Number.isFinite(p.dy)) {
+        orbitBy(Number(p.dx) || 0, Number(p.dy) || 0);
+      }
+      snapView();
+      renderNow();
+      return { ok: true, ...stateOf() };
+    case 'zoom':
+      zoomBy(Number(p.factor) || 1, Number(p.dist));
+      snapView();
+      renderNow();
+      return { ok: true, ...stateOf() };
+    case 'pan': {
+      const k = S.dist * 0.0022;
+      const right = new THREE.Vector3().setFromMatrixColumn(S.camera.matrixWorld, 0);
+      const up = new THREE.Vector3().setFromMatrixColumn(S.camera.matrixWorld, 1);
+      S.targetT.addScaledVector(right, -(Number(p.dx) || 0) * k).addScaledVector(up, (Number(p.dy) || 0) * k);
+      snapView();
+      renderNow();
+      return { ok: true, ...stateOf() };
+    }
+    case 'camera.list':
+      return { ok: true, cameras: S.camList.map((cam) => ({ id: cam.id, name: cam.name, focal: cam.focal, pitch: cam.pitch })) };
+    case 'camera.set': {
+      const result = setCamera(String(p.id || ''));
+      invalidate();
+      return { ...result, ...stateOf() };
+    }
+    case 'node.list':
+      return {
+        ok: true,
+        nodes: S.cards.map(({ node, mesh }) => ({
+          id: node.id,
+          type: node.type,
+          title: node.title || '',
+          x: Number(mesh.position.x.toFixed(3)),
+          y: Number(mesh.position.y.toFixed(3)),
+          z: Number(mesh.position.z.toFixed(3)),
+        })),
+      };
+    case 'node.focus': {
+      const pos = cardWorldPosition(String(p.nodeId || ''));
+      if (!pos) return { ok: false, error: `场景里没有节点 ${p.nodeId}` };
+      S.targetT.copy(pos);
+      S.distT = Math.max(0.6, Math.min(8, Number(p.dist) || Math.max(0.8, S.dist * 0.6)));
+      selectNode(String(p.nodeId));
+      snapView();
+      invalidate();
+      return { ok: true, ...stateOf() };
+    }
+    case 'capture':
+      return capture();
+    case 'rebuild': {
+      const src = provider ? provider() : null;
+      if (!src) return { ok: false, error: '3D-BOX 还没有绑定画布数据' };
+      buildScene(src.nodes, src.sizeOf || defaultSize);
+      setCameras(src.cameras || [], src.camNode || null, src.activeCamera || '');
+      invalidate();
+      return { ok: true, ...stateOf() };
+    }
+    default:
+      return { ok: false, error: `未知的 3D 操作：${op}` };
+  }
+}
+
+export function debug() {
+  const info = stateOf();
+  let api = '';
+  try {
+    api = S.renderer && S.renderer.capabilities.isWebGL2 ? 'webgl2' : 'webgl';
+  } catch {
+    api = 'none';
+  }
+  return { ...info, renderer: api, bundle: 'three' };
+}
+
+/** 画布侧把「当前节点/机位来源」注入进来，AI 打开时按最新画布重建 */
+export function setProvider(fn) {
+  provider = typeof fn === 'function' ? fn : null;
+  return { ok: true };
+}
+
+export function attach(canvas) {
+  S.canvas = canvas;
+  paintDataset();
+}
+
+const QFrame3D = {
+  open,
+  close,
+  capture,
+  reset,
+  dispatch,
+  debug,
+  setProvider,
+  attach,
+  setCamera: (id) => setCamera(id),
+  get state() {
+    return stateOf();
+  },
+  get camera() {
+    return currentCamera();
+  },
+};
+
+if (typeof window !== 'undefined') window.QFrame3D = QFrame3D;
+
+export default QFrame3D;

@@ -1,0 +1,277 @@
+/**
+ * 3D-BOX（three.js）渲染层验证
+ *
+ * 覆盖重构后的渲染层与对外 ops：
+ * 1. bundle 载入、首帧就绪、视口有真实布局尺寸、卡片/深度/视频贴帧可读；
+ * 2. 阻尼环绕 / 滚轮缩放 / 平移三种交互真的改视角并出帧；
+ * 3. AI 侧 dispatch 的 state/orbit/zoom/pan/node.list/node.focus/camera.list/capture 全通，
+ *    capture 的输出尺寸必须等于视口布局尺寸（不接受 1×1 空图）；
+ * 4. 关闭后停止出帧；全程无渲染脚本异常。
+ *
+ * 用法：node scripts/verify-box3d.mjs
+ */
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const PROFILE = path.join(ROOT, '.verify-box3d-profile');
+const results = [];
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const check = (name, ok, detail = '') => {
+  results.push({ name, ok: Boolean(ok) });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  ${detail}` : ''}`);
+};
+
+const SEED = {
+  mode: 'canvas',
+  view: { x: 80, y: 80, k: 1 },
+  nodes: [
+    { id: 'b1', type: 'text', x: 40, y: 40, w: 220, h: 120, z: 1, text: '三号机位准备' },
+    { id: 'b2', type: 'text', x: 320, y: 40, w: 220, h: 120, z: 2, text: '夜雨街头' },
+    { id: 'b3', type: 'text', x: 600, y: 40, w: 220, h: 120, z: 3, text: '陈默点燃香烟' },
+    { id: 'b4', type: 'text', x: 40, y: 240, w: 220, h: 120, z: 4, text: '法医办公室' },
+    { id: 'b5', type: 'text', x: 320, y: 240, w: 220, h: 120, z: 5, text: '林岚翻开卷宗' },
+    { id: 'b6', type: 'text', x: 600, y: 240, w: 220, h: 120, z: 6, text: '收工' },
+  ],
+  edges: [],
+  groups: [],
+  settings: {},
+};
+
+async function freePort() {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.listen(0, '127.0.0.1', () => {
+      const port = server.address().port;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+function cdpClient(url) {
+  const ws = new WebSocket(url);
+  const pending = new Map();
+  const errors = [];
+  let id = 0;
+  const ready = new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  ws.onmessage = (event) => {
+    const message = JSON.parse(event.data);
+    if (message.id && pending.has(message.id)) {
+      pending.get(message.id)(message);
+      pending.delete(message.id);
+    } else if (message.method === 'Runtime.exceptionThrown') {
+      errors.push(message.params.exceptionDetails.exception?.description || 'renderer exception');
+    }
+  };
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const callId = ++id;
+    const timer = setTimeout(() => { pending.delete(callId); reject(new Error(`CDP ${method} 超时`)); }, 20000);
+    pending.set(callId, (message) => { clearTimeout(timer); resolve(message); });
+    ws.send(JSON.stringify({ id: callId, method, params }));
+  });
+  return {
+    ready,
+    errors,
+    close: () => ws.close(),
+    evaluate: async (expression) => {
+      const response = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true });
+      if (response.result?.exceptionDetails) throw new Error(response.result.exceptionDetails.exception?.description || 'evaluate 失败');
+      return response.result?.result?.value;
+    },
+  };
+}
+
+async function main() {
+  const debugPort = await freePort();
+  const profile = path.join(PROFILE, String(debugPort));
+  const dataDir = path.join(PROFILE, `data-${debugPort}`);
+  fs.mkdirSync(dataDir, { recursive: true });
+  const executable = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
+  const child = spawn(executable, [
+    ROOT,
+    '--disable-background-timer-throttling',
+    '--disable-renderer-backgrounding',
+    `--user-data-dir=${profile}`,
+    `--remote-debugging-port=${debugPort}`,
+  ], { cwd: ROOT, stdio: 'ignore', windowsHide: true, env: { ...process.env, MCODEX_DATA_DIR: dataDir } });
+
+  let cdp;
+  const projects = [];
+  try {
+    let wsUrl = '';
+    for (let i = 0; i < 60; i += 1) {
+      try {
+        const pages = await fetch(`http://127.0.0.1:${debugPort}/json/list`, { signal: AbortSignal.timeout(1000) }).then((res) => res.json());
+        const page = pages.find((item) => item.url.includes('studio.html') && !item.url.includes('assistant=detached'));
+        if (page) { wsUrl = page.webSocketDebuggerUrl; break; }
+      } catch { /* 等待启动 */ }
+      await sleep(500);
+    }
+    if (!wsUrl) throw new Error('应用未能在 30 秒内启动');
+    cdp = cdpClient(wsUrl);
+    await cdp.ready;
+    await sleep(1800);
+
+    check('box3d.bundle.js 已载入（window.QFrame3D 存在）',
+      Boolean(await cdp.evaluate(`Boolean(window.QFrame3D && window.QFrame3D.dispatch)`)));
+
+    const project = await cdp.evaluate(`api.createProject('verify_box3d')`);
+    projects.push(project.id);
+    await cdp.evaluate(`api.canvasSave(${JSON.stringify(project.id)}, ${JSON.stringify(SEED)})`);
+    await cdp.evaluate(`(() => {
+      try { state.current = { id: ${JSON.stringify(project.id)}, name: 'verify_box3d' }; } catch {}
+      return true;
+    })()`);
+    // 3D 视口是浮层内的 WebGL 画布：必须真的停在画布页，祖先链路才有布局尺寸，
+    // 否则 clientWidth 为 0，截图只会得到 1×1（这不是渲染层的正常输入）
+    await cdp.evaluate(`(() => { go('canvas'); return true; })()`);
+    await sleep(400);
+    await cdp.evaluate(`(async () => { await window.mcodexCanvas.enter(); return true; })()`);
+    await sleep(900);
+
+    // 走与用户一致的入口：全部功能 → 3D-Box
+    await cdp.evaluate(`document.getElementById('cvAllFunc').click(); true`);
+    await sleep(250);
+    await cdp.evaluate(`(() => {
+      const panel = document.getElementById('cvAllFeaturesPanel');
+      const btn = [...panel.querySelectorAll('.cv-allf-item')].find((el) => el.textContent.trim() === '3D-Box');
+      if (btn) btn.click();
+      return Boolean(btn);
+    })()`);
+    await sleep(1200);
+
+    const opened = await cdp.evaluate(`(() => {
+      const view = document.getElementById('cv3DView');
+      const canvas = document.getElementById('cv3DCanvas');
+      const rect = canvas.getBoundingClientRect();
+      return {
+        open: view.classList.contains('show'),
+        page: document.getElementById('page-canvas').classList.contains('active'),
+        w: Math.round(rect.width),
+        h: Math.round(rect.height),
+        cards: Number(canvas.dataset.cards || 0),
+        depths: Number(canvas.dataset.depths || 0),
+        frames: Number(canvas.dataset.frames || 0),
+        state: window.QFrame3D.debug(),
+      };
+    })()`);
+    check('打开 3D-BOX 后视口可见且出首帧',
+      opened.open && opened.frames >= 1 && opened.state.firstFrame,
+      JSON.stringify({ frames: opened.frames, renderer: opened.state.renderer }));
+    check('三维视口有真实布局尺寸（不是 0×0 的空渲染）', opened.w > 200 && opened.h > 100,
+      JSON.stringify({ page: opened.page, viewport: `${opened.w}×${opened.h}` }));
+    check('卡片数与可见节点数一致', opened.cards === SEED.nodes.length, `${opened.cards} 张`);
+    check('深度层数按节点 z 分层', opened.depths === new Set(SEED.nodes.map((n) => n.z % 12)).size, `${opened.depths} 层`);
+    check('渲染器为 WebGL（three.js 接管）', /^webgl/.test(opened.state.renderer || ''), opened.state.renderer);
+
+    // 交互：拖拽环绕 / 滚轮缩放 / 右键平移
+    const drag = await cdp.evaluate(`(async () => {
+      const canvas = document.getElementById('cv3DCanvas');
+      const rect = canvas.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      const before = { yaw: window.QFrame3D.state.yaw, frames: window.QFrame3D.state.frames };
+      canvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: y, button: 0, pointerId: 1 }));
+      canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x + 60, clientY: y + 12, button: 0, pointerId: 1 }));
+      canvas.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: x + 60, clientY: y + 12, button: 0, pointerId: 1 }));
+      await new Promise((r) => setTimeout(r, 420));
+      return { before, after: { yaw: window.QFrame3D.state.yaw, frames: window.QFrame3D.state.frames } };
+    })()`);
+    check('拖拽环绕改变 yaw 并继续出帧',
+      Math.abs(drag.after.yaw - drag.before.yaw) > 0.5 && drag.after.frames > drag.before.frames,
+      JSON.stringify(drag));
+
+    const zoom = await cdp.evaluate(`(async () => {
+      const canvas = document.getElementById('cv3DCanvas');
+      const before = window.QFrame3D.state.dist;
+      canvas.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 240, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 420));
+      return { before, after: window.QFrame3D.state.dist };
+    })()`);
+    check('滚轮缩放改变 distance', zoom.after > zoom.before, JSON.stringify(zoom));
+
+    const pan = await cdp.evaluate(`(async () => {
+      const canvas = document.getElementById('cv3DCanvas');
+      const rect = canvas.getBoundingClientRect();
+      const before = JSON.stringify(window.QFrame3D.state.target);
+      canvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: rect.left + 40, clientY: rect.top + 40, button: 2, pointerId: 2 }));
+      canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: rect.left + 120, clientY: rect.top + 80, button: 2, pointerId: 2 }));
+      canvas.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: rect.left + 120, clientY: rect.top + 80, button: 2, pointerId: 2 }));
+      await new Promise((r) => setTimeout(r, 420));
+      return { before, after: JSON.stringify(window.QFrame3D.state.target) };
+    })()`);
+    check('右键拖拽平移改变 target', pan.before !== pan.after, `${pan.before} → ${pan.after}`);
+
+    // AI 语义：同样的能力走 dispatch 也必须通
+    const ops = await cdp.evaluate(`(async () => {
+      const q = window.QFrame3D;
+      const s0 = q.dispatch('state');
+      const orbited = q.dispatch('orbit', { yaw: 60, pitch: 30 });
+      const zoomed = q.dispatch('zoom', { dist: 99 });
+      const panned = q.dispatch('pan', { dx: 30, dy: 10 });
+      const listed = q.dispatch('node.list');
+      const focused = q.dispatch('node.focus', { nodeId: 'b3' });
+      const cams = q.dispatch('camera.list');
+      const shot = q.dispatch('capture');
+      // 截图失败时要把「画布属性尺寸 / 布局尺寸 / 视口显隐」一并带回，便于定位是谁把尺寸压成了 1
+      const canvas = document.getElementById('cv3DCanvas');
+      const rect = canvas.getBoundingClientRect();
+      const dims = {
+        attr: { w: canvas.width, h: canvas.height },
+        client: { w: canvas.clientWidth, h: canvas.clientHeight },
+        rect: { w: Math.round(rect.width), h: Math.round(rect.height) },
+        view: document.getElementById('cv3DView').classList.contains('show'),
+        dpr: window.devicePixelRatio,
+      };
+      return { s0, orbited, zoomed, panned, listed, focused, cams, dims, shot: { ok: shot.ok, len: (shot.dataUrl || '').length, size: shot.size, error: shot.error } };
+    })()`);
+    check('dispatch state 返回完整视角字段',
+      ops.s0.ok && typeof ops.s0.yaw === 'number' && typeof ops.s0.dist === 'number',
+      JSON.stringify({ yaw: ops.s0.yaw, dist: ops.s0.dist }));
+    check('dispatch orbit 直接改视角', ops.orbited.ok && ops.orbited.yaw === 60, `yaw=${ops.orbited.yaw}`);
+    check('dispatch zoom 夹在 0.6–8', ops.zoomed.ok && ops.zoomed.dist <= 8 && ops.zoomed.dist >= 0.6, `dist=${ops.zoomed.dist}`);
+    check('dispatch pan 改变目标点', ops.panned.ok && typeof ops.panned.target.x === 'number', JSON.stringify(ops.panned.target));
+    check('dispatch node.list 与场景卡片一致', ops.listed.ok && ops.listed.nodes.length === SEED.nodes.length, `${ops.listed.nodes?.length}`);
+    check('dispatch node.focus 收敛到目标节点', ops.focused.ok && ops.focused.target.z !== null, JSON.stringify(ops.focused.target));
+    check('dispatch camera.list 结构合法', ops.cams.ok && Array.isArray(ops.cams.cameras), `${ops.cams.cameras?.length} 个机位`);
+    check('dispatch capture 返回 PNG dataURL', ops.shot.ok && ops.shot.len > 5000
+      && ops.shot.size.w >= 200 && ops.shot.size.h >= 100,
+      JSON.stringify({ ...ops.shot, dims: ops.dims }));
+
+    // 关闭后必须停止出帧
+    const closed = await cdp.evaluate(`(async () => {
+      const before = window.QFrame3D.state.frames;
+      document.getElementById('cv3DExit').click();
+      await new Promise((r) => setTimeout(r, 600));
+      const after = window.QFrame3D.debug();
+      await new Promise((r) => setTimeout(r, 600));
+      return {
+        shown: document.getElementById('cv3DView').classList.contains('show'),
+        before,
+        after: after.frames,
+        later: window.QFrame3D.debug().frames,
+        open: after.open,
+      };
+    })()`);
+    check('关闭后视口隐藏且停止出帧',
+      !closed.shown && !closed.open && closed.after === closed.later,
+      JSON.stringify(closed));
+
+    check('全程无渲染脚本异常', cdp.errors.length === 0, cdp.errors.slice(0, 2).join(' | '));
+  } finally {
+    try { for (const id of projects) await cdp?.evaluate(`api.deleteProject(${JSON.stringify(id)})`); } catch { /* 清理失败不掩盖结果 */ }
+    try { cdp?.close(); } catch { /* 已关闭 */ }
+    child.kill();
+  }
+
+  const failed = results.filter((item) => !item.ok);
+  console.log(`\n${results.length - failed.length}/${results.length} 通过`);
+  if (failed.length) process.exitCode = 1;
+}
+
+main().catch((err) => {
+  console.error('验证失败：', err && err.stack ? err.stack : err);
+  process.exitCode = 1;
+});

@@ -50,7 +50,9 @@ function cdpClient(url) {
   };
   const send = (method, params = {}) => new Promise((resolve, reject) => {
     const callId = ++id;
-    const timer = setTimeout(() => { pending.delete(callId); reject(new Error(`CDP ${method} 超时`)); }, 20000);
+    // 本地长任务（faster-whisper 语音切分实测 30–90s，随负载波动）会顶穿 20s，超时后整套验证直接中断，
+    // 所以这里放宽到 180s，只影响 CDP 等待上限，不改变任何断言
+    const timer = setTimeout(() => { pending.delete(callId); reject(new Error(`CDP ${method} 超时`)); }, 180000);
     pending.set(callId, (message) => { clearTimeout(timer); resolve(message); });
     ws.send(JSON.stringify({ id: callId, method, params }));
   });
@@ -886,6 +888,13 @@ async function main() {
       && /翻配中|已完成|失败|部分实现/.test(dubRun.status)
       && (!/失败/.test(dubRun.status) || dubRun.nodes === nodesBeforeDub),
     JSON.stringify({ hint: dubPanel.status.slice(0, 40), run: dubRun.status.slice(0, 70), nodes: dubRun.nodes, cloud: dubConfigured }));
+    // 翻配是真实链路，本机 whisper + Edge-TTS 可能要几分钟；按钮仍是 disabled 就直接进下一条用例，
+    // 会让动作捕捉 / 提示词反推点不动运行按钮，把结果串成假失败。这里按按钮状态等到真正收尾。
+    for (let i = 0; i < 300; i += 1) {
+      const busy = await cdp.evaluate(`Boolean(document.getElementById('cvCloudVideoRun').disabled)`);
+      if (!busy) break;
+      await sleep(1000);
+    }
     await closeVideoPanel();
 
     // 深度动作捕捉：请求构造与校验做完，但接口无动作驱动参数时如实拒绝

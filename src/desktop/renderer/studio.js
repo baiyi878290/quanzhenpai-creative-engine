@@ -130,13 +130,19 @@ function setNavCollapsed(name, collapsed, persist = true) {
 
 readCollapsedGroups().forEach((name) => setNavCollapsed(name, true, false));
 
+// 记录「用户手动展开」的分组，点侧栏外部时只收这些，不动默认展开的组
+const manualOpened = new Set();
+
 document.querySelectorAll('.nav-group[data-collapsible]').forEach((label) => {
   label.setAttribute('role', 'button');
   label.setAttribute('tabindex', '0');
   const toggle = () => {
     const name = label.dataset.collapsible;
     const set = document.querySelector(`.nav-set[data-set="${name}"]`);
-    setNavCollapsed(name, !(set && set.classList.contains('is-collapsed')));
+    const collapse = !(set && set.classList.contains('is-collapsed'));
+    setNavCollapsed(name, collapse);
+    if (collapse) manualOpened.delete(name);
+    else manualOpened.add(name);
   };
   label.addEventListener('click', toggle);
   label.addEventListener('keydown', (event) => {
@@ -145,6 +151,13 @@ document.querySelectorAll('.nav-group[data-collapsible]').forEach((label) => {
       toggle();
     }
   });
+});
+
+// 点击侧栏外部：收起「用户手动展开」的分组；默认展开的分组不受影响，避免侧栏自己乱跳
+document.addEventListener('mousedown', (event) => {
+  if (event.target.closest && event.target.closest('#nav')) return;
+  [...manualOpened].forEach((name) => setNavCollapsed(name, true, false));
+  manualOpened.clear();
 });
 
 /* ── 通用输入弹层 ── */

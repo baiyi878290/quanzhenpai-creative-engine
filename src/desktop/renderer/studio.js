@@ -35,6 +35,61 @@ const api = window.studio;
     if (event.target.closest('.app-titlebar-actions')) return;
     Promise.resolve(controls.toggleMaximize()).then(syncMax).catch(() => {});
   });
+
+  /* ── 标题栏右键菜单 ──
+     原生标题栏的系统菜单随 titleBarStyle:hidden 一起消失，这里按同样的语义补回来。
+     只实现真正可用的动作：还原 / 最小化 / 最大化 / 关闭；
+     原生的「移动」「大小」需要系统级拖动模式，自绘无法伪造，故不放进菜单假装能用。 */
+  const menu = $('tbMenu');
+  if (!menu) return;
+  const menuRestore = $('tbMenuRestore');
+  const menuMax = $('tbMenuMax');
+  const closeMenu = () => {
+    menu.classList.remove('show');
+    menu.setAttribute('aria-hidden', 'true');
+  };
+  const openMenu = (x, y) => {
+    // 与原生菜单一致：还原与最大化互斥，按当前窗口态只看得到可用的那个
+    const maximized = document.body.classList.contains('is-maximized');
+    if (menuRestore) menuRestore.disabled = !maximized;
+    if (menuMax) menuMax.disabled = maximized;
+    menu.classList.add('show');
+    menu.setAttribute('aria-hidden', 'false');
+    // 贴边翻转：菜单不顶出窗口左右/下边界
+    const rect = menu.getBoundingClientRect();
+    const left = Math.max(6, Math.min(x, window.innerWidth - rect.width - 6));
+    const top = Math.max(6, Math.min(y, window.innerHeight - rect.height - 6));
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+  };
+  bar.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    openMenu(event.clientX, event.clientY);
+  });
+  menu.addEventListener('click', (event) => {
+    const btn = event.target.closest('.tb-menu-item');
+    if (!btn || btn.disabled) return;
+    const act = btn.dataset.act;
+    closeMenu();
+    if (act === 'restore' || act === 'maximize') {
+      Promise.resolve(controls.toggleMaximize()).then(syncMax).catch(() => {});
+      return;
+    }
+    if (act === 'minimize') {
+      controls.minimize();
+      return;
+    }
+    if (act === 'close') controls.close();
+  });
+  // 点外部 / Esc / 窗口失焦 / 任意滚动都收起，避免菜单赖在屏幕上
+  document.addEventListener('mousedown', (event) => {
+    if (menu.classList.contains('show') && !menu.contains(event.target)) closeMenu();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeMenu();
+  });
+  window.addEventListener('blur', closeMenu);
+  document.addEventListener('scroll', closeMenu, true);
 })();
 
 const state = {

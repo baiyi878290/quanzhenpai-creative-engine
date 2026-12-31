@@ -34,6 +34,7 @@
     "verify:pack": "tsx scripts/verify-pack-instinct.mjs",
     "verify:route": "tsx scripts/verify-pack-route.mjs",
     "verify:gate": "tsx scripts/verify-pack-gate.mjs",
+    "verify:shot": "node scripts/verify-shot.mjs",
     "fetch:models": "node scripts/fetch-models.mjs",
     "test:assistant": "tsx --test tests/assistant-*.test.ts",
     "benchmark:assistant": "node scripts/benchmark-assistant-node.mjs"

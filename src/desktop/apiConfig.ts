@@ -1,6 +1,6 @@
 /** 自定义接口配置：按功能槽位分别存储，持久化在 settings.json 的 apiConfigs 里 */
 
-export type ApiSlot = 'llm' | 'image' | 'video' | 'videoKling' | 'videoHappywan' | 'mediaStorage' | 'tts' | 'asr' | 'lipsync' | 'comfy';
+export type ApiSlot = 'llm' | 'image' | 'video' | 'videoKling' | 'videoHappywan' | 'mediaStorage' | 'tts' | 'asr' | 'music' | 'lipsync' | 'comfy';
 
 export interface ApiEndpointConfig {
   label: string;
@@ -93,6 +93,12 @@ export const API_SLOTS: ApiSlotDef[] = [
     title: '语音识别 / 字幕',
     desc: '转写与对齐；默认使用本地 faster-whisper',
     defaults: { path: '/audio/transcriptions', label: '语音识别' },
+  },
+  {
+    slot: 'music',
+    title: '音乐 / 音效生成',
+    desc: '按提示词生成音乐或音效；未配置时画布与音频页仍可用本机 ComfyUI 音乐工作流',
+    defaults: { path: '/audio/generations', label: '音乐生成' },
   },
   {
     slot: 'lipsync',
@@ -199,7 +205,7 @@ export function resolveEndpoint(config: ApiEndpointConfig): string {
 
 /* ── 服务商模板：傻瓜化选择服务商即自动带出地址、路径与推荐模型 ── */
 
-export type ProviderKind = 'llm' | 'image' | 'video' | 'tts' | 'asr';
+export type ProviderKind = 'llm' | 'image' | 'video' | 'tts' | 'asr' | 'music';
 
 export interface ProviderPreset {
   id: string;
@@ -456,6 +462,45 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     keyHint: 'sk- 开头',
     keyUrl: 'https://cloud.siliconflow.cn/account/ak',
     note: '预留：保存后接入云端识别',
+  },
+  // 音乐 / 音效：只给端点骨架，model 留空由用户按服务商文档填写（不预置未经验证的模型名）
+  {
+    id: 'ark-music',
+    name: '火山方舟（音乐 / 音效）',
+    kind: 'music',
+    slot: 'music',
+    baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+    path: '/contents/generations/tasks',
+    models: [],
+    modelHint: '填方舟控制台里的音乐 / 音效模型 ID（此处不预置，避免填错不可用）',
+    keyHint: '火山方舟 API Key',
+    keyUrl: 'https://console.volcengine.com/ark',
+    note: '提交后按任务 ID 轮询取音频地址；模型名以控制台为准',
+  },
+  {
+    id: 'openai-music',
+    name: 'OpenAI 兼容（音频生成）',
+    kind: 'music',
+    slot: 'music',
+    baseUrl: 'https://api.openai.com/v1',
+    path: '/audio/generations',
+    models: [],
+    modelHint: '填服务商文档里的音频生成模型名（此处不预置）',
+    keyHint: 'sk- 开头',
+    keyUrl: 'https://platform.openai.com/api-keys',
+    note: '一次请求直接返回音频 url 或 b64_json',
+  },
+  {
+    id: 'custom-music',
+    name: '自定义（自有音频服务）',
+    kind: 'music',
+    slot: 'music',
+    baseUrl: '',
+    path: '',
+    models: [],
+    modelHint: '按自有服务填写模型名，可留空',
+    keyHint: '按自有服务要求填写',
+    note: '完全自定义：附加参数里用 provider / responsePath 指定取址方式',
   },
 ];
 

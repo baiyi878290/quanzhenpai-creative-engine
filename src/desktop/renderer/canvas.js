@@ -10244,14 +10244,51 @@
     return null;
   }
 
+  /** 音频产物落位：云端与 ComfyUI 两条路径共用同一套建节点动作 */
+  async function addAudioNodeFromPath(filePath, title) {
+    const spot = freeSpot(280, 132);
+    const seconds = await probeAudioSeconds(filePath).catch(() => 0);
+    addNode({
+      id: uuid(),
+      type: 'audio',
+      title,
+      src: filePath,
+      duration: seconds || undefined,
+      x: spot.x,
+      y: spot.y,
+      w: 280,
+    });
+    drawEdges();
+    positionEditorCards();
+    pushHistory();
+    scheduleSave();
+  }
+
   async function runCanvasMusicMake() {
     if (!projectId()) return videoInputError('先打开或新建一个项目');
     const prompt = String(($('vdMusicPrompt') && $('vdMusicPrompt').value) || '').trim();
     if (!prompt) return videoInputError('先写一句音乐描述（风格 / 情绪 / 乐器 / 时长）');
     const button = $('vdRunMusicMake');
     if (button) button.disabled = true;
-    videoStatus('已提交 ComfyUI 音乐工作流，等待产出…');
     try {
+      // ① 云端优先：配了音乐槽位就直接走云端；云端失败不自动回落，避免把配置错误伪装成本机成功
+      if (typeof api.audioGenerate === 'function') {
+        videoStatus('已提交云端音乐接口，等待产出…');
+        const cloud = await api.audioGenerate({ projectId: projectId(), prompt, kind: 'music' });
+        if (cloud && cloud.ok && (cloud.path || cloud.raw)) {
+          await addAudioNodeFromPath(cloud.path || cloud.raw, `音乐 · ${prompt.slice(0, 14)}`);
+          videoStatus(`音乐已生成（云端${cloud.model ? ' ' + cloud.model : ''}）：${cloud.name || cloud.path}`);
+          toast('音乐已生成');
+          return;
+        }
+        const reason = String((cloud && cloud.error) || '云端接口没有返回结果');
+        if (reason.indexOf('未配置') === -1) {
+          videoStatus('云端生成失败：' + reason + '；可在设置里改用本机 ComfyUI 工作流');
+          return;
+        }
+      }
+      // ② 未配置云端：保持原有 ComfyUI 工作流路径
+      videoStatus('已提交 ComfyUI 音乐工作流，等待产出…');
       let workflow = cvMusicWorkflow();
       if (!workflow) {
         const picked = await api.pickComfyWorkflow();
@@ -10268,22 +10305,7 @@
       if (!res || !res.ok) return videoInputError((res && res.error) || 'ComfyUI 音乐生成失败');
       const item = (res.items || []).find((entry) => entry && entry.path);
       if (!item) return videoInputError('已提交任务，但 ComfyUI 没有返回文件路径');
-      const spot = freeSpot(280, 132);
-      const seconds = await probeAudioSeconds(item.path).catch(() => 0);
-      addNode({
-        id: uuid(),
-        type: 'audio',
-        title: `音乐 · ${prompt.slice(0, 14)}`,
-        src: item.path,
-        duration: seconds || undefined,
-        x: spot.x,
-        y: spot.y,
-        w: 280,
-      });
-      drawEdges();
-      positionEditorCards();
-      pushHistory();
-      scheduleSave();
+      await addAudioNodeFromPath(item.path, `音乐 · ${prompt.slice(0, 14)}`);
       videoStatus(`音乐已生成并落成音频节点：${item.name || item.path}（工作流 ${workflow.name}）`);
       toast('音乐已生成');
     } finally {

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, Notification, powerSaveBlocker, session, shell, Tray } from 'electron';
+﻿import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, Notification, powerSaveBlocker, session, shell, Tray } from 'electron';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -78,7 +78,13 @@ import type { AssistantPermission, AssistantSettings } from './assistant/types.j
 import { DesktopPet, DEFAULT_PET_SETTINGS, PET_SIZES, type PetSettings } from './pet.js';
 import { Box3dBridge } from './box3dBridge.js';
 import { Gen3dService } from './gen3d.js';
-import { readWebSearchConfig } from './webSearch.js';
+import {
+  WEB_PROVIDERS,
+  effectiveWebProvider,
+  maskWebKey,
+  readWebSearchConfig,
+  saveWebSearchConfig,
+} from './webSearch.js';
 import { matteVideo } from './matting.js';
 import { upscaleVideo, upscaleModelAvailable } from './upscaler.js';
 import { extractSkeleton } from './pose.js';
@@ -1375,6 +1381,34 @@ ipcMain.handle(CH_IPC.settingsApiReset, (_event, payload: { slot: string }) => {
 
 /* ── 服务商模板（纯读）与外链（仅 http/https） ── */
 ipcMain.handle(CH_IPC.settingsProviders, () => ({ presets: PROVIDER_PRESETS }));
+
+/** 联网检索配置：status 读当前生效方式，save 写 dataDir()/websearch.json 并回显脱敏 Key */
+ipcMain.handle(CH_IPC.settingsWebSearch, (_event, payload: { op?: string; provider?: string; apiKey?: string; clearKey?: boolean } = {}) => {
+  const dir = dataDir();
+  if (payload.op === 'save') {
+    const result = saveWebSearchConfig(dir, {
+      provider: payload.provider,
+      apiKey: payload.apiKey,
+      clearKey: payload.clearKey,
+    });
+    const current = readWebSearchConfig(dir);
+    return {
+      ...result,
+      current,
+      key: maskWebKey(current.apiKey || ''),
+      effective: effectiveWebProvider(current),
+      providers: WEB_PROVIDERS,
+    };
+  }
+  const current = readWebSearchConfig(dir);
+  return {
+    ok: true,
+    current,
+    key: maskWebKey(current.apiKey || ''),
+    effective: effectiveWebProvider(current),
+    providers: WEB_PROVIDERS,
+  };
+});
 
 let presetsCache: Record<string, unknown> | null = null;
 

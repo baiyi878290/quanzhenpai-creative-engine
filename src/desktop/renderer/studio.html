@@ -4820,6 +4820,20 @@
             </div>
 
             <div class="settings-card padded" data-models-group="gen">
+              <div class="settings-card-head"><div class="settings-card-title">联网检索</div><span class="settings-badge" id="sWebBadge">免 Key</span></div>
+              <div class="settings-desc" style="margin-bottom:10px">助手工具 web_search 用它联网查资料：填 Tavily / Brave / Serper 的 Key 走官方接口；不填 Key 走 Bing（免 Key，国内可直连），失败自动换 DuckDuckGo。抓正文的 web_fetch 不需要 Key。</div>
+              <div class="settings-inline">
+                <label class="settings-field"><span>服务商</span><select class="settings-select" id="sWebProvider"></select></label>
+                <label class="settings-field"><span>API Key</span><input class="settings-input" id="sWebKey" type="password" placeholder="免 Key 引擎无需填写" autocomplete="off" /></label>
+              </div>
+              <div class="settings-actions">
+                <button class="btn primary" id="sWebSave">保存联网检索</button>
+                <button class="btn" id="sWebClear">清除 Key</button>
+                <span class="test-msg" id="sWebStatus"></span>
+              </div>
+            </div>
+
+            <div class="settings-card padded" data-models-group="gen">
               <div class="settings-card-head"><div class="settings-card-title">语音与字幕</div><span class="settings-badge">本地优先</span></div>
               <div class="settings-desc" id="sSpeechState">正在读取本地音色…</div>
               <div class="speech-langs" id="sSpeechLangs"></div>

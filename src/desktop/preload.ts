@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld('studio', {
   memoryDelete: (id: string) => ipcRenderer.invoke(CH_IPC.memoryDelete, { id }),
   memoryClear: () => ipcRenderer.invoke(CH_IPC.memoryClear),
   settingsTest: (kind: 'chat' | 'image' | 'ollama' | 'comfy') => ipcRenderer.invoke(CH_IPC.settingsTest, { kind }),
+  webSearchConfig: (payload: { op?: 'status' | 'save'; provider?: string; apiKey?: string; clearKey?: boolean }) =>
+    ipcRenderer.invoke(CH_IPC.settingsWebSearch, payload),
   apiConfigList: () => ipcRenderer.invoke(CH_IPC.settingsApiList),
   modelProviders: () => ipcRenderer.invoke(CH_IPC.settingsProviders),
   presets: () => ipcRenderer.invoke(CH_IPC.studioPresets),

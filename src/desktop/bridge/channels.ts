@@ -319,6 +319,7 @@ export const CH_IPC = {
   settingsApiReset: 'settings:api:reset',
   settingsApiSave: 'settings:api:save',
   settingsApiTest: 'settings:api:test',
+  settingsWebSearch: 'settings:websearch',
   settingsClearProxies: 'settings:clearProxies',
   settingsProviders: 'settings:providers',
   settingsStats: 'settings:stats',

@@ -2439,6 +2439,7 @@ async function openSettings() {
   renderApiConfig();
   initModelCards();
   void paintGen3dState();
+  void paintWebSearchState();
   refreshSettingsStats();
 }
 
@@ -4103,6 +4104,106 @@ $('sImageKeyLink').onclick = () => openKeyLink('sImageKeyLink');
 $('sChatSaveTest').onclick = saveChatCard;
 $('sImageSaveTest').onclick = saveImageCard;
 $('sVideoSaveTest').onclick = () => saveSlotCard('video');
+
+/* 联网检索：写进 dataDir/websearch.json，助手工具 web_search 直接读这份配置 */
+function webSearchApi() {
+  return window.studio && typeof window.studio.webSearchConfig === 'function' ? window.studio.webSearchConfig : null;
+}
+
+function webProviderLabel(providers, id) {
+  const hit = (providers || []).find((item) => item.id === id);
+  return hit ? hit.label : (id || '未知');
+}
+
+async function paintWebSearchState() {
+  const call = webSearchApi();
+  const status = $('sWebStatus');
+  const badge = $('sWebBadge');
+  if (!call) {
+    if (status) status.textContent = '联网检索配置不可用（preload 未暴露 webSearchConfig）';
+    return null;
+  }
+  let res = null;
+  try {
+    res = await call({ op: 'status' });
+  } catch (err) {
+    if (status) status.textContent = '读取失败：' + (err && err.message ? err.message : String(err));
+    return null;
+  }
+  const providers = (res && res.providers) || [];
+  const picked = (res && res.current && res.current.provider) || '';
+  const select = $('sWebProvider');
+  if (select && providers.length) {
+    select.innerHTML = providers
+      .map((item) => `<option value="${item.id}">${item.label}</option>`)
+      .join('');
+    select.value = providers.some((item) => item.id === picked) ? picked : (res && res.effective) || 'bing';
+  }
+  const hasKey = Boolean(res && res.current && res.current.apiKey);
+  if ($('sWebKey')) {
+    $('sWebKey').placeholder = hasKey ? `已保存 ${res.key || ''}（留空则不修改）` : '免 Key 引擎无需填写';
+  }
+  if (badge) {
+    badge.textContent = hasKey ? '已配 Key' : '免 Key';
+    badge.className = 'settings-badge' + (hasKey ? ' ok' : '');
+  }
+  if (status) {
+    status.textContent = `当前生效：${webProviderLabel(providers, res && res.effective)}${hasKey ? '' : '（无需 Key）'}`;
+    status.classList.remove('error');
+  }
+  return res;
+}
+
+$('sWebSave').onclick = async () => {
+  const call = webSearchApi();
+  const status = $('sWebStatus');
+  if (!call) {
+    if (status) status.textContent = '联网检索配置不可用（preload 未暴露 webSearchConfig）';
+    return;
+  }
+  const payload = { op: 'save', provider: $('sWebProvider').value };
+  const key = $('sWebKey').value.trim();
+  if (key) payload.apiKey = key;
+  $('sWebSave').disabled = true;
+  try {
+    const res = await call(payload);
+    if (!res || !res.ok) throw new Error((res && res.error) || '保存失败');
+    if ($('sWebKey')) $('sWebKey').value = '';
+    if (status) {
+      status.textContent = res.status || '已保存';
+      status.classList.remove('error');
+    }
+    await paintWebSearchState();
+    if (status && res.status) status.textContent = res.status;
+  } catch (err) {
+    if (status) {
+      status.textContent = '保存失败：' + (err && err.message ? err.message : String(err));
+      status.classList.add('error');
+    }
+  } finally {
+    $('sWebSave').disabled = false;
+  }
+};
+
+$('sWebClear').onclick = async () => {
+  const call = webSearchApi();
+  const status = $('sWebStatus');
+  if (!call) return;
+  try {
+    const res = await call({ op: 'save', provider: $('sWebProvider').value, clearKey: true });
+    if (!res || !res.ok) throw new Error((res && res.error) || '清除失败');
+    await paintWebSearchState();
+    if (status) {
+      status.textContent = '已清除 Key，回到免 Key 引擎';
+      status.classList.remove('error');
+    }
+  } catch (err) {
+    if (status) {
+      status.textContent = '清除失败：' + (err && err.message ? err.message : String(err));
+      status.classList.add('error');
+    }
+  }
+};
 
 /* 3D 生成（云端）：写进 dataDir/gen3d.json，3D-BOX 节点的「云端 · …」模型直接走这条通道 */
 function gen3dApi() {

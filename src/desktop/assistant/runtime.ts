@@ -1133,7 +1133,12 @@ export class AssistantRuntime {
     const uniqueConstraints = [...new Set(constraints)].filter(Boolean).slice(-12);
     const pointBudgetChars = 2400; // ≈600 tokens
     let pointText = points.join('\n');
-    if (pointText.length > pointBudgetChars) pointText = pointText.slice(-pointBudgetChars);
+    if (pointText.length > pointBudgetChars) {
+      // 早期事实（项目代号、客户名、约定）和最近进展同样重要：两头都留，中间省略
+      const headChars = 1600;
+      const tailChars = pointBudgetChars - headChars - 6;
+      pointText = `${pointText.slice(0, headChars)}\n……\n${pointText.slice(-tailChars)}`;
+    }
     const parts = [
       uniqueConstraints.length ? `【不可遗忘约束】\n${uniqueConstraints.join('\n')}` : '',
       pointText ? `【历史要点】\n${pointText}` : '',

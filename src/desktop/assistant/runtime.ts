@@ -43,6 +43,15 @@ import {
   type PlanCommand,
 } from './plan.js';
 import { integrationAgentTools, type AssistantPluginStatus, type IntegrationLike, type McpStateLike } from './plugins.js';
+import {
+  createMemoryStore,
+  hydrateShort,
+  memoryBlockFor,
+  rememberTurn,
+  trackTask,
+  writeTarget,
+} from './memory/index.js';
+import type { MemoryStore } from './memory/store.js';
 import type { AssistantStore } from './store.js';
 import type {
   AssistantAgentInfo,
@@ -91,6 +100,8 @@ export interface AssistantRuntimeDeps {
   onChanged: (payload: { sessionId: string }) => void;
   onNotice?: (settings: AssistantSettings, text: string) => void;
   onTrace?: (record: { turn: number; text: string; toolCalls: string[]; role: string; task: string }) => void;
+  /** 三层记忆库；桌面端由 main.ts 注入（<dataDir>/memory）。未注入时按同一根目录就地建 */
+  memory?: MemoryStore;
 }
 
 interface ActiveRun {
@@ -106,8 +117,21 @@ export class AssistantRuntime {
   private readonly active = new Map<string, ActiveRun>();
   /** 每个会话最近一次真实请求的上下文 token 数（来自接口 usage），用来替代纯字符估算 */
   private readonly measuredPrompt = new Map<string, number>();
+  /** 记忆库实例：与 AssistantStore 同根（<dataDir>/memory），进程内共用一份 */
+  private memoryStore: MemoryStore | null = null;
 
   constructor(private deps: AssistantRuntimeDeps) {}
+
+  /**
+   * 取记忆库
+   *
+   * 桌面端由 main.ts 注入（根目录与 AssistantStore 完全一致）；测试或子进程没有注入时，
+   * 用 store.root 按同一规则就地建，避免两处各写一遍路径拼接。
+   */
+  private memory(): MemoryStore {
+    if (!this.memoryStore) this.memoryStore = this.deps.memory ?? createMemoryStore(this.deps.store.root);
+    return this.memoryStore;
+  }
 
   send(req: AssistantSendRequest): { ok: boolean; runId?: string; messageId?: string; error?: string } {
     const text = req.text.trim();
@@ -185,6 +209,8 @@ export class AssistantRuntime {
     let turnCount = 0;
     let finalStatus: AssistantMessage['status'] = 'running';
     let usageTotal: TokenUsage = { prompt: 0, completion: 0, total: 0 };
+    /** 三层记忆库：本进程共用一份，@see AssistantRuntime.memory */
+    const memory = this.memory();
 
     /** 累计本次运行每个回合的真实用量；接口未返回 usage 时这里是估算值（estimated=true） */
     const noteUsage = (next: TokenUsage): void => {
@@ -234,6 +260,13 @@ export class AssistantRuntime {
       fs.writeFileSync(contextFile, JSON.stringify({ projectId, attachments: req.attachments }, null, 2), 'utf8');
       /** 助手身份名：默认「全崽」，可在设置里改；仅影响提示词角色与卡片文案 */
       const personaName = this.deps.store.getSettings().assistantName?.trim() || '全崽';
+      // 短期记忆随会话消息重建：进程重启后内存是空的，原文在会话文件里，不必另存一份。
+      // 排除本轮消息，否则 finally 里再记一次就成了重复轮次。
+      hydrateShort(
+        memory,
+        req.sessionId,
+        (this.deps.store.get(req.sessionId)?.messages ?? []).filter((item) => item.runId !== assistant.runId),
+      );
 
       /** 计划模式：只读调研 → 计划落盘 → 唯一批准闸门 → 执行并验证。 */
       const runPlanFlow = async (command: PlanCommand): Promise<void> => {
@@ -742,6 +775,16 @@ export class AssistantRuntime {
         }
 
         const totalMs = Date.now() - startedAll;
+        // 编排流程的步骤就是中期任务步骤，直接落进记忆：多步任务最怕「做到第几步」丢失
+        trackTask(memory, {
+          sessionId: req.sessionId,
+          title: req.text,
+          steps: steps.map((item) => ({
+            name: item.title,
+            status: item.status === 'done' ? 'done' : item.status === 'running' ? 'doing' : 'pending',
+          })),
+          status: failed ? 'active' : 'done',
+        });
         agentState = { task, phase: 'done', steps: stepViews(), totalMs, verified };
         emit({ type: 'agent.done', at: now(), totalMs, verified });
         if (!content) {
@@ -824,11 +867,16 @@ export class AssistantRuntime {
           },
         };
         const history = this.prepareHistory(req.sessionId, assistant.runId);
-        // 注入顺序：岗位本能在前（决定由谁干），知识预读在后（补充规范依据）
-        const injected = [route.block, prefetch].filter(Boolean).join('\n\n');
+        // 注入顺序：记忆（已确认的事实）→ 岗位（由谁干）→ 知识预读（规范依据）
+        // 先给事实再给角色，模型不必在「角色本能」和「用户此前说过的设定」之间自己做取舍
+        const memoryBlock = memoryBlockFor(this.memory(), req.sessionId, req.text);
+        const injected = [memoryBlock, route.block, prefetch].filter(Boolean).join('\n\n');
         const task = `${req.text}\n\n${injected ? `${injected}\n\n` : ''}[本轮引用]\n真实引用清单位于 ${contextFile}。\n${JSON.stringify(req.attachments, null, 2)}`;
         // P3 校验闭环：记录本轮实际跑过哪些专家包脚本，用于对照岗位的"必跑校验"
         const ranScripts: string[] = [];
+        // 本轮真正落盘的文件：写盘成功才算产出，失败或取消的不记
+        const wrotePaths: string[] = [];
+        const pendingWrite = new Map<string, string>();
         const requiredScripts = requiredGates(route.roleId);
         const runOnce = (taskText: string) => runAgent({
           cfg,
@@ -850,10 +898,14 @@ export class AssistantRuntime {
                 const script = String((event.args as Record<string, unknown> | undefined)?.script ?? '');
                 if (script) ranScripts.push(script);
               }
+              const target = writeTarget(event.name, event.args as Record<string, unknown> | undefined);
+              if (target) pendingWrite.set(event.callId, target);
               toolCount += 1;
               emit({ ...event, at: event.at || new Date().toISOString() });
             } else if (event.type === 'tool.finished') {
               toolMs += event.durationMs;
+              const target = pendingWrite.get(event.callId);
+              if (event.ok && target) wrotePaths.push(target);
               emit({ ...event, at: event.at || new Date().toISOString() });
             } else if (event.type === 'notice') {
               emit({ ...event, at: event.at || new Date().toISOString() });
@@ -882,6 +934,8 @@ export class AssistantRuntime {
           );
         }
         if (!content && result.text) delta(result.text);
+        // 状态落定前写记忆：有产出才推进任务，偏好与决策按用户原话抽取（不调模型）
+        this.commitMemory(req.sessionId, req.text, wrotePaths);
         finalStatus = result.cancelled || controller.signal.aborted ? 'cancelled' : result.ok ? 'done' : 'error';
       }
       if (controller.signal.aborted) finalStatus = 'cancelled';
@@ -908,11 +962,33 @@ export class AssistantRuntime {
         status: finalStatus,
       });
       this.recordBudget(events);
+      // 短期层：本轮原话与回复进内存窗口，超 maxTurns 时由 store 自动蒸馏成事实
+      memory.appendTurn(req.sessionId, 'user', req.text);
+      if (content) memory.appendTurn(req.sessionId, 'assistant', content);
       const settings = this.deps.store.getSettings();
       this.deps.onRun({ ...base, type: 'run.finished', status: finalStatus, content, usage: usageTotal });
       this.deps.onChanged({ sessionId: req.sessionId });
       this.deps.onNotice?.(settings, finalStatus === 'done' ? 'AI 助手已完成任务' : finalStatus === 'cancelled' ? '任务已取消' : 'AI 助手执行失败');
     }
+  }
+
+  /**
+   * 每轮结束写记忆（不调模型）
+   *
+   * 放在 runAgent 返回之后、finalStatus 落定之前：先入库再宣布结果，避免「界面已经显示完成、
+   * 记忆却没写进去」的中间态。写盘产出同时进中期任务（步骤 + 产物）与长期事实（artifact）。
+   */
+  private commitMemory(sessionId: string, text: string, wrotePaths: string[]): void {
+    const memory = this.memory();
+    if (wrotePaths.length) {
+      trackTask(memory, {
+        sessionId,
+        title: text,
+        steps: wrotePaths.map((file) => ({ name: `产出 ${file}`, status: 'done' as const })),
+        artifacts: wrotePaths,
+      });
+    }
+    rememberTurn(memory, { sessionId, userText: text, wrotePaths });
   }
 
   private agentConfig(workspace: string, model: string, thinking: AssistantThinking): Config {

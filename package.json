@@ -33,6 +33,7 @@
     "verify:assistant": "node scripts/verify-assistant-node.mjs",
     "verify:pack": "tsx scripts/verify-pack-instinct.mjs",
     "verify:route": "tsx scripts/verify-pack-route.mjs",
+    "verify:memory": "tsx scripts/verify-memory.mjs",
     "verify:gate": "tsx scripts/verify-pack-gate.mjs",
     "verify:shot": "node scripts/verify-shot.mjs",
     "fetch:models": "node scripts/fetch-models.mjs",

@@ -62,6 +62,7 @@ import { resolveInRoot, setAccessGuard } from '../safety.js';
 import { CANVAS_CATALOG, getVideoModelCapabilities, type VideoGenerationMode } from './presets/canvasCatalog.js';
 import { PROMPT_TEMPLATES } from './presets/promptTemplates.js';
 import { AssistantStore } from './assistant/store.js';
+import { createMemoryStore } from './assistant/memory/index.js';
 import { AssistantRuntime } from './assistant/runtime.js';
 import { AssistantWindows } from './assistant/windows.js';
 import { registerAssistantIpc } from './assistant/ipc.js';
@@ -622,6 +623,8 @@ const downloadQueue = new DownloadQueue(dataDir());
 const diagnostics = new Diagnostics(dataDir());
 /** 参照画布对等助手：会话与运行状态均在当前数据目录内，窗口能力复用同一 preload。 */
 const assistantStore = new AssistantStore(dataDir());
+/** 三层记忆：与助手数据同根，落在 dataDir()/memory（facts.jsonl + tasks.json） */
+const assistantMemory = createMemoryStore(dataDir());
 const assistantWindows = new AssistantWindows(
   path.join(__dirname, 'preload.cjs'),
   path.join(app.getAppPath(), 'src/desktop/renderer/studio.html'),
@@ -733,6 +736,7 @@ async function box3dCall(op: string, params: Record<string, unknown>): Promise<s
 
 const assistantRuntime = new AssistantRuntime({
   store: assistantStore,
+  memory: assistantMemory,
   bus,
   hermes,
   projectsRoot: path.join(dataDir(), 'projects'),

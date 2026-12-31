@@ -79,8 +79,28 @@ function triggerTokens(instinct: PackInstinct): string[] {
 }
 
 /** 入口命中数：入口是"门"，先缩小范围，再在门内选岗 */
+/**
+ * 情态/泛化关键词：任何入口都能成立（"能不能做"既能问项目也能问单镜），
+ * 计分时权重减半，避免它们压过「模型」「参数」「镜头」这类专业名词。
+ * 只放**情态与商业量词**，不放专业名词——放错会把整类问题挤到 E1。
+ */
+const GENERIC_KEYWORDS = new Set(['能不能做', '多少钱', '多久', '值不值得做', '规格', '过审']);
+
+/**
+ * 入口命中分：命中关键词加权求和。
+ * 泛化词 0.5、专业词 1。用加权而不是计数，是因为「这个镜头模型能不能做」
+ * 会同时命中 E1（能不能做）、E4（镜头）、E5（模型），计数相等时旧实现按声明顺序取 E1，
+ * 结果把「模型可行性」判成「立项」。
+ */
 function entryScore(entry: PackEntryPoint, input: string): number {
-  return entry.keywords.filter((keyword) => keyword && input.includes(keyword)).length;
+  let score = 0;
+  for (const keyword of entry.keywords) {
+    if (!keyword || !input.includes(keyword)) continue;
+    // 长度加权：更长的词更专指（「知识库」比「参数」更能定位专业域）；上限 6 防空长词刷分
+    const weight = Math.min(keyword.length, 6);
+    score += (GENERIC_KEYWORDS.has(keyword) ? 0.5 : 1) * weight;
+  }
+  return score;
 }
 
 /** 岗位全量注入：点名时用，含拒绝条件与边界 */
@@ -163,11 +183,12 @@ function decideRole(
     .filter((item) => item.score > 0)
     .sort((a, b) => b.score - a.score);
 
-  // 入口关键词命中数排序，取命中最多的那个门
+  // 入口关键词加权命中数排序：同分时取**门更小**的入口（岗少＝更专业），
+  // 避免同分被声明顺序决定（E1 永远排第一 → 「模型能不能做」被立项吃掉）。
   const entry = (pack.entryPoints ?? [])
     .map((item) => ({ item, score: entryScore(item, input) }))
     .filter((item) => item.score > 0)
-    .sort((a, b) => b.score - a.score)[0];
+    .sort((a, b) => b.score - a.score || a.item.roleIds.length - b.item.roleIds.length)[0];
 
   if (entry) {
     const inEntry = (id: string) => entry.item.roleIds.includes(id);

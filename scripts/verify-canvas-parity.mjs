@@ -2495,6 +2495,38 @@ async function main() {
     check('浅色主题玻璃透明度仍在 15%-25%',
       typeof lightAlpha === 'number' && lightAlpha >= 0.15 && lightAlpha <= 0.25, `alpha=${lightAlpha}`);
 
+    /* ── 标题栏右键菜单：原生系统菜单随 titleBarStyle:hidden 消失，自绘的要真能弹出并关闭 ── */
+    const tbMenu = await cdp.evaluate(`(() => {
+      const bar = document.getElementById('appTitlebar');
+      const menu = document.getElementById('tbMenu');
+      if (!bar || !menu) return { missing: true };
+      bar.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 320, clientY: 18 }));
+      const cs = getComputedStyle(menu);
+      const rect = menu.getBoundingClientRect();
+      const items = [...menu.querySelectorAll('.tb-menu-item')].map((b) => ({ act: b.dataset.act, disabled: b.disabled }));
+      const state = {
+        show: menu.classList.contains('show'),
+        backdrop: cs.backdropFilter || cs.webkitBackdropFilter || '',
+        inside: rect.left >= 0 && rect.top >= 0
+          && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight,
+        acts: items.map((i) => i.act),
+        restoreDisabled: Boolean((items.find((i) => i.act === 'restore') || {}).disabled),
+        maxDisabled: Boolean((items.find((i) => i.act === 'maximize') || {}).disabled),
+      };
+      // 点菜单外部应收起
+      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      state.closed = !menu.classList.contains('show');
+      return state;
+    })()`);
+    check('标题栏右键菜单可弹出且四项齐全',
+      !tbMenu.missing && tbMenu.show && /blur\(20px\)/.test(tbMenu.backdrop)
+        && JSON.stringify(tbMenu.acts) === JSON.stringify(['restore', 'minimize', 'maximize', 'close']),
+      JSON.stringify({ show: tbMenu.show, acts: tbMenu.acts }));
+    check('右键菜单不越出窗口且按窗口态禁用互斥项',
+      tbMenu.inside && tbMenu.restoreDisabled === true && tbMenu.maxDisabled === false,
+      JSON.stringify({ inside: tbMenu.inside, restoreDisabled: tbMenu.restoreDisabled }));
+    check('右键菜单点外部即关闭', tbMenu.closed === true, `closed=${tbMenu.closed}`);
+
     // 自绘标题栏的窗口控制必须真的可用：最大化往返一次，验证 IPC 与主进程窗口状态同步
     const winCtrl = await cdp.evaluate(`(async () => {
       const api = window.studio.appWindow;

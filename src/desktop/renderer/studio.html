@@ -394,6 +394,26 @@
     white-space:pre-wrap;word-break:break-all;font-family:ui-monospace,Consolas,monospace}
   /* 浅色主题下深底会显得突兀，换成淡灰底，文字仍用正文字色保证可读 */
   :root[data-theme="light"] .cv-cli-out{background:rgba(20,20,25,.06)}
+  /* 出图 / 出视频预设的参数面板：沿用上面输入框的配色与圆角，宽度跟着 340px 节点自适应 */
+  .cv-cli-params{display:flex;flex-direction:column;gap:6px;padding:8px;border-radius:8px;
+    border:1px solid rgba(128,128,128,.25);background:rgba(128,128,128,.07)}
+  .cv-cli-dims{display:flex;flex-direction:column;gap:6px}
+  .cv-cli-dims:empty{display:none}
+  .cv-cli-row{display:flex;align-items:center;gap:6px}
+  .cv-cli-row>label{flex:none;width:64px;font-size:11px;color:var(--sub);white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis}
+  .cv-cli-row .cv-cli-field{flex:1 1 auto;min-width:0}
+  .cv-cli-row.is-col{flex-direction:column;align-items:stretch;gap:3px}
+  .cv-cli-row.is-col>label{width:auto}
+  .cv-cli-params textarea.cv-cli-field{height:auto;min-height:46px;padding:5px 8px;line-height:1.45;
+    font-family:inherit;resize:vertical}
+  .cv-cli-params select.cv-cli-field{background:rgba(0,0,0,.22);font-family:inherit;cursor:pointer}
+  .cv-cli-params select.cv-cli-field:disabled{opacity:.6;cursor:default}
+  .cv-cli-params input.cv-cli-field{font-family:inherit}
+  .cv-cli-note{font-size:10.5px;line-height:1.45;color:var(--muted)}
+  .cv-cli-note.is-error{color:#c42b1c}
+  :root[data-theme="light"] .cv-cli-params{background:rgba(20,20,25,.04);border-color:rgba(20,20,25,.12)}
+  :root[data-theme="light"] .cv-cli-params select.cv-cli-field{background:#fff}
   .page{display:none;padding:22px 26px 30px}
   .page.active{display:block}
   .page-head{display:flex;align-items:center;gap: var(--space-6);margin-bottom:18px;flex-wrap:nowrap}
@@ -5264,9 +5284,24 @@
           </section>
 
           <section class="settings-page" data-settings-page="updates">
-            <div class="settings-page-head"><h4>软件更新</h4><p>检查工作区内已有的本地安装包，不伪造在线更新状态</p></div>
-            <div class="settings-card"><div class="settings-row"><div class="settings-copy"><div class="settings-label">当前版本</div><div class="settings-desc">全帧引擎 QuanFrame</div></div><div class="settings-control"><b id="sVer">-</b></div></div><div class="settings-row"><div class="settings-copy"><div class="settings-label">构建类型</div><div class="settings-desc">Windows 单文件便携构建</div></div><div class="settings-control"><b id="sBuildType">便携版</b></div></div><div class="settings-row"><div class="settings-copy"><div class="settings-label">本地安装包检查</div><div class="settings-desc" id="sUpdateStatus">尚未检查</div></div><div class="settings-control"><button class="btn" id="sCheckUpdates">重新检查</button></div></div></div>
-            <div class="settings-actions"><button class="btn primary" id="sOpenRelease">打开安装包目录</button></div><div class="settings-path" id="sUpdatePath">-</div>
+            <div class="settings-page-head"><h4>软件更新</h4><p>全帧引擎与专家团各自独立更新：本体从 GitHub Release 下载安装包，专家团走 pack 包切换，互不牵连</p></div>
+            <div class="settings-card">
+              <div class="settings-row"><div class="settings-copy"><div class="settings-label">当前版本</div><div class="settings-desc">全帧引擎 QuanFrame</div></div><div class="settings-control"><b id="sVer">-</b></div></div>
+              <div class="settings-row"><div class="settings-copy"><div class="settings-label">构建类型</div><div class="settings-desc">Windows 单文件便携构建</div></div><div class="settings-control"><b id="sBuildType">便携版</b></div></div>
+              <div class="settings-row"><div class="settings-copy"><div class="settings-label">本地安装包检查</div><div class="settings-desc" id="sUpdateStatus">尚未检查</div></div><div class="settings-control"><button class="btn" id="sCheckUpdates">重新检查</button></div></div>
+            </div>
+            <div class="settings-card">
+              <div class="settings-row"><div class="settings-copy"><div class="settings-label">本体远程版本</div><div class="settings-desc" id="sRemoteAppState">尚未检查远程版本</div></div><div class="settings-control"><b id="sRemoteAppVer">-</b></div></div>
+              <div class="settings-row"><div class="settings-copy"><div class="settings-label">专家团远程版本</div><div class="settings-desc" id="sRemotePackState">尚未检查远程版本</div></div><div class="settings-control"><b id="sRemotePackVer">-</b></div></div>
+              <div class="settings-row"><div class="settings-copy"><div class="settings-label">发布源</div><div class="settings-desc" id="sRemoteRepo">-</div></div><div class="settings-control"><span class="settings-desc" id="sRemoteChecked">-</span></div></div>
+            </div>
+            <div class="settings-actions">
+              <button class="btn" id="sRemoteCheck">检查远程更新</button>
+              <button class="btn primary" id="sRemoteDownloadApp" disabled>下载安装包</button>
+              <button class="btn primary" id="sRemoteInstallPack" disabled>更新专家团</button>
+              <button class="btn" id="sOpenRelease">打开安装包目录</button>
+            </div>
+            <div class="settings-path" id="sUpdatePath">-</div>
           </section>
         </div>
       </div>

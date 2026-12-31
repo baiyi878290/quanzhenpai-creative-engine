@@ -2686,7 +2686,93 @@ async function refreshUpdates() {
   } catch (err) {
     $('sUpdateStatus').textContent = '检查失败：' + (err && err.message ? err.message : String(err));
   }
+  if (remoteState.checkedAt) paintRemote();
 }
+
+/* ── 远程更新：全帧引擎（本体）与专家团（pack）各自独立判定 ── */
+const remoteState = { app: null, pack: null, repo: '', checkedAt: '', busy: false };
+
+function paintRemote() {
+  const app = remoteState.app;
+  const pack = remoteState.pack;
+  $('sRemoteRepo').textContent = remoteState.repo ? 'GitHub · ' + remoteState.repo : '-';
+  $('sRemoteChecked').textContent = remoteState.checkedAt ? new Date(remoteState.checkedAt).toLocaleString() : '-';
+  if (app) {
+    $('sRemoteAppVer').textContent = app.latestVersion || '-';
+    $('sRemoteAppState').textContent = app.message || (app.hasUpdate ? `发现 ${app.latestVersion}` : '已是最新');
+  }
+  if (pack) {
+    $('sRemotePackVer').textContent = pack.latestVersion || '-';
+    $('sRemotePackState').textContent = pack.message || (pack.hasUpdate ? `发现 ${pack.latestVersion}` : '已是最新');
+  }
+  $('sRemoteDownloadApp').disabled = !(app && app.hasUpdate && app.asset);
+  $('sRemoteInstallPack').disabled = !(pack && pack.hasUpdate && pack.asset);
+}
+
+async function checkRemoteUpdates(silent) {
+  if (remoteState.busy || typeof api.updateCheck !== 'function') return;
+  remoteState.busy = true;
+  if (!silent) {
+    $('sRemoteAppState').textContent = '正在检查远程版本…';
+    $('sRemotePackState').textContent = '正在检查远程版本…';
+  }
+  try {
+    const res = await api.updateCheck();
+    remoteState.app = res.app || null;
+    remoteState.pack = res.pack || null;
+    remoteState.repo = res.repo || '';
+    remoteState.checkedAt = res.checkedAt || '';
+    paintRemote();
+    if (silent) {
+      const parts = [];
+      if (res.app && res.app.hasUpdate) parts.push(`本体 ${res.app.latestVersion}`);
+      if (res.pack && res.pack.hasUpdate) parts.push(`专家团 ${res.pack.latestVersion}`);
+      if (parts.length) toast(`发现新版本：${parts.join(' / ')}（设置 → 软件更新）`);
+    }
+  } catch (err) {
+    const msg = '检查失败：' + (err && err.message ? err.message : String(err));
+    $('sRemoteAppState').textContent = msg;
+    $('sRemotePackState').textContent = msg;
+  } finally {
+    remoteState.busy = false;
+  }
+}
+
+$('sRemoteCheck').onclick = () => checkRemoteUpdates(false);
+
+$('sRemoteDownloadApp').onclick = async () => {
+  $('sRemoteAppState').textContent = '正在下载安装包…';
+  $('sRemoteDownloadApp').disabled = true;
+  const res = await api.updateDownload();
+  if (!res || !res.ok) {
+    $('sRemoteAppState').textContent = '下载失败：' + ((res && res.error) || '未知原因');
+    $('sRemoteDownloadApp').disabled = false;
+    return;
+  }
+  $('sRemoteAppState').textContent = res.verified
+    ? `已下载并校验通过：${res.version}，退出应用后手动覆盖 exe`
+    : `已下载：${res.version}，该发布未提供 sha256，无法校验完整性`;
+  $('sUpdatePath').textContent = res.path || '-';
+  toast('安装包已下载，目录已打开');
+};
+
+$('sRemoteInstallPack').onclick = async () => {
+  $('sRemotePackState').textContent = '正在下载并安装专家团…';
+  $('sRemoteInstallPack').disabled = true;
+  const res = await api.packInstall();
+  if (!res || !res.ok) {
+    $('sRemotePackState').textContent = '专家团更新失败：' + ((res && res.error) || '未知原因');
+    $('sRemoteInstallPack').disabled = false;
+    return;
+  }
+  $('sRemotePackState').textContent = `已切到专家团 ${res.version}${res.displayName ? '《' + res.displayName + '》' : ''}${res.warning ? '（' + res.warning + '）' : ''}`;
+  toast('专家团已更新');
+  await refreshUpdates();
+};
+
+// 启动静默检查：只比对版本，有新版才提示，不自动下载
+setTimeout(() => { checkRemoteUpdates(true); }, 6000);
+
 
 async function refreshComfyStatus() {
   $('sComfyState').textContent = '正在检测 ComfyUI…';

@@ -3,6 +3,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import zlib from 'node:zlib';
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { loadConfig } from '../config.js';
@@ -28,6 +30,16 @@ import {
 } from './apiConfig.js';
 import { runVideoProvider, type VideoProviderId } from './videoProviders.js';
 import { generateAudio } from './audioProviders.js';
+import {
+  checkChannel,
+  downloadVerified,
+  normalizeReleases,
+  RELEASES_API,
+  UPDATE_REPO,
+  type ReleaseAsset,
+  type ReleaseEntry,
+  type UpdateCheck,
+} from './updater.js';
 import { uploadHappywanVideo, uploadTosVideo } from './mediaUpload.js';
 import { ActionBus, type ActionHost, type Shot, type VideoExportRequest } from './actions.js';
 import { HermesRuntime } from './hermes.js';
@@ -2292,6 +2304,218 @@ function findLocalUpdates() {
 }
 
 ipcMain.handle(CH_IPC.settingsUpdates, () => findLocalUpdates());
+
+/* ── 远程更新：全帧引擎（本体）与专家团（pack）两条独立通道 ── */
+
+function remoteUpdatesDir(): string {
+  return path.join(dataDir(), 'updates');
+}
+
+function currentPackVersion(): string {
+  try {
+    const dir = packDirResolved();
+    if (!dir) return '0.0.0';
+    return loadPack(dir)?.version || '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
+
+async function fetchReleases(): Promise<ReleaseEntry[]> {
+  const res = await desktopFetch(RELEASES_API, {
+    headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'QuanFrame-Updater' },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) {
+    const text = (await res.text().catch(() => '')).slice(0, 200);
+    throw new Error(`GitHub Releases 返回 ${res.status}${text ? '：' + text : ''}`);
+  }
+  return normalizeReleases(await res.json());
+}
+
+async function readReleaseAssetText(_entry: ReleaseEntry, asset: ReleaseAsset): Promise<string | null> {
+  try {
+    const res = await desktopFetch(asset.url, {
+      headers: { 'User-Agent': 'QuanFrame-Updater' },
+      signal: AbortSignal.timeout(15000),
+    });
+    return res.ok ? await res.text() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function downloadToFile(url: string, destPath: string): Promise<void> {
+  const res = await desktopFetch(url, { headers: { 'User-Agent': 'QuanFrame-Updater' } });
+  if (!res.ok) {
+    const text = (await res.text().catch(() => '')).slice(0, 200);
+    throw new Error(`下载失败：HTTP ${res.status}${text ? '：' + text : ''}`);
+  }
+  await fs.promises.mkdir(path.dirname(destPath), { recursive: true });
+  const body = res.body;
+  if (!body) {
+    await fs.promises.writeFile(destPath, Buffer.from(await res.arrayBuffer()));
+    return;
+  }
+  await pipeline(Readable.fromWeb(body as never), fs.createWriteStream(destPath));
+}
+
+async function sha256File(filePath: string): Promise<string> {
+  const hash = crypto.createHash('sha256');
+  await new Promise<void>((resolve, reject) => {
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', reject);
+    stream.on('end', () => resolve());
+  });
+  return hash.digest('hex');
+}
+
+/** 两条通道各自独立判定：一条失败不拖累另一条 */
+ipcMain.handle(CH_IPC.updateCheck, async () => {
+  const currentVersion = app.getVersion();
+  const packVersion = currentPackVersion();
+  try {
+    const releases = await fetchReleases();
+    const [appCheck, packCheck] = await Promise.all([
+      checkChannel({ channel: 'app', currentVersion, releases, readAssetText: readReleaseAssetText }),
+      checkChannel({ channel: 'pack', currentVersion: packVersion, releases, readAssetText: readReleaseAssetText }),
+    ]);
+    return { ok: true, repo: UPDATE_REPO, checkedAt: new Date().toISOString(), app: appCheck, pack: packCheck };
+  } catch (err) {
+    const message = (err as Error).message;
+    const failed = (channel: 'app' | 'pack', version: string): UpdateCheck => ({
+      channel,
+      ok: false,
+      currentVersion: version,
+      latestVersion: '',
+      hasUpdate: false,
+      notes: '',
+      asset: null,
+      verified: false,
+      message: '检查失败：' + message,
+      error: message,
+    });
+    return {
+      ok: false,
+      repo: UPDATE_REPO,
+      checkedAt: new Date().toISOString(),
+      app: failed('app', currentVersion),
+      pack: failed('pack', packVersion),
+      error: message,
+    };
+  }
+});
+
+ipcMain.handle(CH_IPC.updateDownload, async () => {
+  const currentVersion = app.getVersion();
+  try {
+    const releases = await fetchReleases();
+    const check = await checkChannel({ channel: 'app', currentVersion, releases, readAssetText: readReleaseAssetText });
+    if (!check.hasUpdate || !check.asset) {
+      return { ok: false, error: check.message, path: '', verified: false };
+    }
+    const dest = path.join(remoteUpdatesDir(), check.asset.name);
+    const result = await downloadVerified(
+      {
+        download: downloadToFile,
+        sha256: sha256File,
+        remove: async (target) => { await fs.promises.unlink(target); },
+      },
+      check,
+      dest,
+    );
+    if (result.ok) await shell.openPath(path.dirname(dest));
+    return { ...result, version: check.latestVersion };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message, path: '', verified: false };
+  }
+});
+
+/** 找到解压目录里真正含 pack.json 的那一层 */
+function findPackRoot(dir: string, depth = 0): string | null {
+  if (depth > 3) return null;
+  if (fs.existsSync(path.join(dir, 'pack.json'))) return dir;
+  let entries: fs.Dirent[] = [];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const hit = findPackRoot(path.join(dir, entry.name), depth + 1);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+ipcMain.handle(CH_IPC.packInstall, async () => {
+  const previousDir = readSettings().packDir;
+  const previousResolved = packDirResolved();
+  try {
+    const releases = await fetchReleases();
+    const check = await checkChannel({
+      channel: 'pack',
+      currentVersion: currentPackVersion(),
+      releases,
+      readAssetText: readReleaseAssetText,
+    });
+    if (!check.hasUpdate || !check.asset) {
+      return { ok: false, error: check.message, version: '', packDir: '' };
+    }
+    const stage = path.join(app.getPath('temp'), `quanframe-pack-${Date.now()}`);
+    await fs.promises.mkdir(stage, { recursive: true });
+    const zipPath = path.join(stage, check.asset.name);
+    const result = await downloadVerified(
+      {
+        download: downloadToFile,
+        sha256: sha256File,
+        remove: async (target) => { await fs.promises.unlink(target); },
+      },
+      check,
+      zipPath,
+    );
+    if (!result.ok) return { ok: false, error: result.error || '下载或校验失败', version: '', packDir: '' };
+
+    const extractDir = path.join(stage, 'unpacked');
+    await fs.promises.mkdir(extractDir, { recursive: true });
+    // 用系统自带 tar（Windows 10+ 的 bsdtar 支持 zip），避免为一个解压再引入依赖
+    await new Promise<void>((resolve, reject) => {
+      execFile('tar', ['-xf', zipPath, '-C', extractDir], (err, _stdout, stderr) => {
+        if (err) reject(new Error(`解压失败：${String(stderr || err.message).trim()}`));
+        else resolve();
+      });
+    });
+    const root = findPackRoot(extractDir);
+    if (!root) throw new Error('这个专家团包里没有 pack.json，已放弃安装');
+
+    const target = path.join(dataDir(), 'packs', check.latestVersion);
+    await fs.promises.rm(target, { recursive: true, force: true });
+    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    await fs.promises.cp(root, target, { recursive: true });
+
+    writeSettings({ packDir: target });
+    const installed = loadPack(target);
+    if (!installed) {
+      // 装上去读不出来就退回原来的专家团，避免用户打开应用发现专家团消失
+      writeSettings({ packDir: previousDir });
+      throw new Error(`新专家团 ${check.latestVersion} 无法加载，已回滚到 ${previousResolved || '原目录'}`);
+    }
+    await fs.promises.rm(stage, { recursive: true, force: true }).catch(() => undefined);
+    return {
+      ok: true,
+      version: check.latestVersion,
+      packDir: target,
+      displayName: installed.displayName,
+      verified: result.verified,
+      warning: result.verified ? '' : '该发布未提供 sha256，已安装但无法校验完整性',
+    };
+  } catch (err) {
+    writeSettings({ packDir: previousDir });
+    return { ok: false, error: (err as Error).message, version: '', packDir: '' };
+  }
+});
 
 ipcMain.handle(CH_IPC.settingsTest, async (_event, payload: { kind: 'chat' | 'image' | 'ollama' | 'comfy' }) => {
   const cfg = chatConfig(dataDir());

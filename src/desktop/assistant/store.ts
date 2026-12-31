@@ -211,9 +211,18 @@ export class AssistantStore {
     const message = session.messages.find((item) => item.id === messageId);
     if (!message) return null;
     const { events, attachments, ...rest } = patch;
+    const nextEvents = events === undefined ? undefined : normalizeEvents(events);
+    // 内容完全没变化时直接返回：流式输出会把同一状态反复提交，此时推进 updatedAt 只会带来一次全量写盘
+    const sameRest = Object.entries(rest).every(
+      ([key, value]) => (message as unknown as Record<string, unknown>)[key] === value,
+    );
+    const sameAttachments = attachments === undefined
+      || JSON.stringify(message.attachments) === JSON.stringify(attachments);
+    const sameEvents = nextEvents === undefined || JSON.stringify(message.events) === JSON.stringify(nextEvents);
+    if (sameRest && sameAttachments && sameEvents) return message;
     Object.assign(message, rest);
     if (attachments !== undefined) message.attachments = attachments;
-    if (events !== undefined) message.events = normalizeEvents(events);
+    if (nextEvents !== undefined) message.events = nextEvents;
     session.updatedAt = new Date().toISOString();
     this.saveSession(session);
     return message;

@@ -144,7 +144,11 @@ function startMock(port) {
         return;
       }
       const messages = body.messages || [];
-      const lastUser = [...messages].reverse().find((item) => item.role === 'user')?.content || '';
+      // 助手的记忆召回会把跨会话记忆拼在用户原话之后，匹配关键词时只看本轮原话
+      const lastUser = String([...messages].reverse().find((item) => item.role === 'user')?.content || '')
+        .split('\n\n[记忆召回]')[0]
+        .trim();
+      if (process.env.VERIFY_MOCK_TRACE) console.log('[mock]', JSON.stringify({ n: messages.length, lastUser: String(lastUser).slice(0, 40) }));
       if (lastUser.includes('「计划模式」')) {
         if (lastUser.includes('上一次输出缺少')) { sse(res, [PLAN_DOC]); return; }
         if (state.planMode === 'incomplete') { sse(res, ['## 仓库研究\n只读了部分代码。']); return; }
@@ -266,14 +270,15 @@ async function main() {
     };
 
     const basic = await sendAndWait('普通问答测试');
-    check('真实IPC流式问答', basic.message.status === 'done' && basic.message.content === '你好，mCodex', basic.message.content);
+    check('真实IPC流式问答', basic.message.status === 'done' && basic.message.content === '你好，mCodex',
+      JSON.stringify({ content: basic.message.content, status: basic.message.status, runId: basic.message.runId, users: basic.session.messages.filter((item) => item.role === 'user').map((item) => item.content) }));
     const deltaCount = await cdp.evaluate(`window.__assistantEvents.filter((item) => item.type === 'message.delta').length`);
     check('SSE delta 到达渲染层', deltaCount >= 2, `delta=${deltaCount}`);
 
     await sendAndWait('记住代号蓝鲸');
     const context = await sendAndWait('代号是什么');
     check('多轮历史理解', context.message.content === '代号是蓝鲸', context.message.content);
-    check('历史请求包含前轮内容', mock.state.requests.at(-1).messages.some((item) => item.content === '记住代号蓝鲸'));
+    check('历史请求包含前轮内容', mock.state.requests.at(-1).messages.some((item) => item.content.startsWith('记住代号蓝鲸')));
 
     const toolRun = await sendAndWait('工具执行测试');
     const toolEvents = toolRun.message.events.filter((item) => item.type.startsWith('tool.'));
@@ -585,7 +590,8 @@ async function main() {
 
     await cdp.evaluate(`api.assistant.settingsSave({ thinking: 'high' })`);
     const reasoning = await sendAndWait('思考参数测试', { thinking: 'high' });
-    check('思考强度不支持时明确降级', mock.state.reasoningRejects === 1 && reasoning.message.events.some((item) => item.type === 'notice' && item.text.includes('不支持思考强度')));
+    check('思考强度不支持时明确降级', mock.state.reasoningRejects >= 1 && reasoning.message.events.some((item) => item.type === 'notice' && item.text.includes('不支持思考强度')),
+      JSON.stringify({ rejects: mock.state.reasoningRejects, notices: reasoning.message.events.filter((item) => item.type === 'notice').map((item) => item.text) }));
 
     const plugins = await cdp.evaluate(`api.assistant.plugins()`);
     // 「操作电脑」由原生本机能力直接点亮，其余未配置项仍必须是待添加

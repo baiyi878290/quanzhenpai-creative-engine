@@ -6086,7 +6086,11 @@ register(CH_MCP.list, () => mcpManager.listStates());
 
 register(
   CH_MCP.test,
-  (_event, payload: { command: string; args?: string; token?: string }) => mcpManager.testConnection(payload || { command: '' }),
+  (_event, payload: { id?: string; command?: string; args?: string; token?: string }) => {
+    // 按 id 时用已保存的原始配置复现；直接给 command 时用于「保存前先试一下」
+    if (payload && payload.id) return mcpManager.testSaved(payload.id);
+    return mcpManager.testConnection({ command: String(payload?.command || ''), args: payload?.args, token: payload?.token });
+  },
 );
 
 register(CH_CLI.status, () => cliStatus());

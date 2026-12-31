@@ -349,8 +349,8 @@ contextBridge.exposeInMainWorld('studio', {
     call: (serverId: string, tool: string, args?: Record<string, unknown>) =>
       ipcRenderer.invoke(CH_IPC.mcodexMcpCall, { serverId, tool, args }),
     openDir: () => ipcRenderer.invoke(CH_IPC.mcodexMcpOpenDir),
-    /** 一次性连通性诊断：不写配置，返回 { ok, error?, tools?, stderr? } */
-    test: (payload: { command: string; args?: string; token?: string }) =>
+    /** 一次性连通性诊断：传 id 复现已保存配置，传 command/args 试跑未保存的配置 */
+    test: (payload: { id?: string; command?: string; args?: string; token?: string }) =>
       ipcRenderer.invoke(CH_IPC.mcodexMcpTest, payload),
     catalog: () => ipcRenderer.invoke(CH_IPC.mcodexMcpCatalog),
     onChange: (cb: (states: unknown) => void) => {

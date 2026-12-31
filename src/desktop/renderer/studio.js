@@ -5404,11 +5404,13 @@ function mcpNode(item) {
     <div class="cmd-code" title="${cmdEsc(item.command)}">${cmdEsc(item.command)}</div>
     ${item.error ? `<div class="cmd-meta">${cmdEsc(item.error)}</div>` : ''}
     ${tools.length ? `<div class="mcp-tools">${chips.join('')}</div>` : ''}
+    <div class="cmd-meta mcp-test-result"></div>
     <div class="cmd-ops">
       ${item.enabled
         ? `<button class="btn" data-mcp="toggle" data-id="${item.id}" data-enabled="0">停用</button>`
         : `<button class="btn" data-mcp="toggle" data-id="${item.id}" data-enabled="1">启用</button>`}
       <button class="btn" data-mcp="restart" data-id="${item.id}">重启</button>
+      <button class="btn" data-mcp="test" data-id="${item.id}">测试连接</button>
       <button class="btn danger" data-mcp="remove" data-id="${item.id}">删除</button>
     </div>
   </div>`;
@@ -5432,6 +5434,11 @@ function mcpBind() {
     const btn = event.target.closest('button[data-mcp]');
     if (!btn) return;
     const { mcp: action, id: targetId, enabled } = btn.dataset;
+    // 诊断结果要留在行里供对照，不能走后面的 renderMcp 整体重绘
+    if (action === 'test') {
+      await mcpTestRow(btn, targetId);
+      return;
+    }
     btn.disabled = true;
     try {
       if (action === 'toggle') await api.mcp.toggle(targetId, enabled === '1');
@@ -5474,6 +5481,38 @@ function mcpBind() {
     const page = $('page-mcp');
     if (page && page.classList.contains('active')) renderMcp();
   });
+}
+
+/**
+ * 测试连接：按已保存的原始配置临时起一次会话，握手 + tools/list 后立刻关闭。
+ * 不动常驻会话、不改配置，因此可以在服务「错误」状态下直接用来定位问题。
+ */
+async function mcpTestRow(btn, id) {
+  const row = btn.closest('.cmd-item');
+  const slot = row ? row.querySelector('.mcp-test-result') : null;
+  const setSlot = (text, ok) => {
+    if (!slot) return;
+    slot.textContent = text;
+    slot.style.color = ok ? '' : '#e06c60';
+  };
+  const origin = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '测试中…';
+  setSlot('正在握手…', true);
+  try {
+    const res = await api.mcp.test({ id });
+    const ok = Boolean(res && res.ok);
+    const tools = (res && res.tools) || [];
+    setSlot(ok ? `握手成功，${tools.length} 个工具${tools.length ? '：' + tools.slice(0, 6).join(' / ') : ''}`
+      : `失败：${(res && res.error) || '未知原因'}`, ok);
+    toast(ok ? `连接正常（${tools.length} 个工具）` : '测试失败，原因见该服务下方');
+  } catch (err) {
+    setSlot('测试失败：' + ((err && err.message) || err), false);
+    toast('测试失败');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origin;
+  }
 }
 
 /* ── 目录授权 ── */

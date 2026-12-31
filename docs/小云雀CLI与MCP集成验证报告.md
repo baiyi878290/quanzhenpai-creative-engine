@@ -111,12 +111,24 @@
 | 工具面板出现「外部 CLI」分组（含小云雀 · 版本） | PASS |
 | CLI 条目可拖拽且带添加提示 | PASS |
 
+### 5.3 MCP 页「测试连接」按钮（真实窗口实测）
+
+| 场景 | 期望 | 实测 |
+|---|---|---|
+| 正常服务 | 行内显示握手结果 | 「握手成功，1 个工具：ping」 |
+| 命令不存在 | 快速失败并高亮原因 | 「失败：无法启动进程：spawn not-a-real-cmd-xyz ENOENT」（红色，< 4s） |
+
+失败路径的提速来自 `testConnection()` 新增的 exit/close/error 竞速：命令起不来时立即失败，
+不再陪等满握手超时。
+
 ## 六、未完成与受限项（如实记录）
 
 1. **原生二进制未装成**：`npx --yes @pippit-dev/cli@latest install` 需从 GitHub Releases 下载 `pippit-tool-cli-1.0.58-windows-amd64.zip`（5.3MB），实测 600s 只下到 2.73MB 即超时，安装失败。这与本机此前下载 NanoVSR 权重遇到的网络问题同源。安装器已能正确报出该失败（含 stderr 末行）。
 2. **真实子命令未校准**：CLI 在原生二进制缺失时只放行 `--help` / `install` 等命令。因此画布预设只固化了已实测可用的 `--help`、`--version`，未臆造 `generate-image`/`generate-video` 之类子命令。网络恢复后可先跑 `pippit-tool-cli --help` 再补预设。
 3. **CLI 节点渲染只做到 DOM 断言级**：未做截图级视觉验收。
-4. **MCP 页「测试连接」按钮未接入 UI**：`mcp.test` IPC 与 `testConnection()` 已就绪并通过验证，前端按钮尚未添加。
+4. ~~MCP 页「测试连接」按钮未接入 UI~~ **已补齐**：MCP 页每个服务行新增「测试连接」按钮，
+   按已保存的原始配置临时起会话做握手诊断，结果直接写回该行（成功显示工具数与前几个工具名，
+   失败标红显示原因）。实测见 5.3。
 
 ## 七、复现与使用
 

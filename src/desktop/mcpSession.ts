@@ -357,24 +357,39 @@ export class McpSessionManager {
     child.on('error', (err) => {
       spawnError = err.message;
     });
+    // 命令不存在时进程根本起不来（只 emit error）或立刻退出（cmd.exe 场景），
+    // 两种情况都不该陪它等满握手超时，这里统一转成一次明确的失败
+    const exited = new Promise<never>((_resolve, reject) => {
+      const fail = (reason: string) => {
+        const tail = session.stderrTail.trim();
+        reject(new Error(`${reason}${tail ? `：${tail.slice(-200)}` : ''}`));
+      };
+      child.on('error', (err) => fail(`无法启动进程：${err.message}`));
+      child.on('exit', (code) => fail(`进程启动后立即退出（code ${code}）`));
+      child.on('close', (code) => fail(`进程已关闭（code ${code}）`));
+    });
     child.stdout?.on('data', (chunk: Buffer) => this.onStdout(session, chunk));
     child.stderr?.on('data', (chunk: Buffer) => {
       const text = chunk.toString('utf8');
       session.stderrTail = (session.stderrTail + text).slice(-STDERR_TAIL_LIMIT);
     });
     try {
-      await this.handshake(session);
+      await Promise.race([this.handshake(session), exited]);
       return { ok: true, tools: session.tools.map((tool) => tool.name), stderr: session.stderrTail.slice(-300) };
     } catch (error) {
       // spawn 失败的 error 事件可能比握手失败晚一拍，给它一点时间再取详情
       await new Promise((resolve) => setTimeout(resolve, 30));
+      const message = (error as Error).message;
       const detail = spawnError || session.stderrTail.trim();
+      // 失败原因常常已经写在 message 里了，避免同一句 ENOENT 重复两遍
       return {
         ok: false,
-        error: `${(error as Error).message}${detail ? `：${detail.slice(-300)}` : ''}`,
+        error: detail && !message.includes(detail) ? `${message}：${detail.slice(-300)}` : message,
         stderr: session.stderrTail.slice(-300),
       };
     } finally {
+      // exited 是永不 resolve 的 Promise，未捕获的 reject 会冒到进程级，这里兜住
+      exited.catch(() => undefined);
       for (const resolver of session.pending.values()) resolver({ error: { message: '诊断已结束' } });
       session.pending.clear();
       try {
@@ -383,6 +398,17 @@ export class McpSessionManager {
         /* 已退出 */
       }
     }
+  }
+
+  /**
+   * 按已保存配置做一次诊断。
+   * 界面上的 command 是「命令 + 参数」合并后的展示串，不能直接拿去 spawn，
+   * 必须回到 configs 取原始的 command / args 才能真实复现启动。
+   */
+  async testSaved(id: string): Promise<{ ok: boolean; error?: string; tools?: string[]; stderr?: string }> {
+    const config = this.configs.find((item) => item.id === id);
+    if (!config) return { ok: false, error: '服务不存在或已被删除' };
+    return this.testConnection({ command: config.command, args: config.args, token: config.token });
   }
 
   private ensureSession(config: McpServerConfig): Session {

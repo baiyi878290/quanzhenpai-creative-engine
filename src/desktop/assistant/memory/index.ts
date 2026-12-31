@@ -13,17 +13,69 @@ import path from 'node:path';
 import { deriveKeys } from './compact.js';
 import { recallBlock } from './recall.js';
 import { MemoryStore } from './store.js';
-import type { MemoryFact, MemoryLimits, MemoryTurn, TaskState, TaskStep } from './types.js';
+import type { MemoryFact, MemoryKind, MemoryLimits, MemoryTurn, TaskState, TaskStep } from './types.js';
 
 export { recallBlock } from './recall.js';
 export { MemoryStore } from './store.js';
 export { DEFAULT_MEMORY_LIMITS } from './types.js';
 export type { MemoryFact, MemoryKind, MemoryLimits, MemoryTurn, TaskState, TaskStep } from './types.js';
 
-/** 用户显式要求记住的措辞：命中即写 pinned 偏好，永不淘汰 */
-const PREFERENCE_TRIGGER = /记住|以后都|不要再|必须|统一用/;
-/** 已经拍板的设定：命中即写决定 */
-const DECISION_TRIGGER = /就叫|名字是|设定为|已经定了/;
+/**
+ * 抽取规则表：从上往下匹配，**每句只命中第一条**。
+ * 这样「记住：不要冷色调」只写一条 pinned 偏好，不会又被"不要"记成第二条。
+ *
+ * 扩面的原则是**只收句式明确的话**，不收"我觉得还行"这类含糊评价：
+ * 记错比漏记贵——错记会被召回进下一轮，把 Agent 越带越偏。
+ */
+interface ExtractRule {
+  re: RegExp;
+  kind: MemoryKind;
+  weight: number;
+  pinned: boolean;
+}
+
+const EXTRACT_RULES: ExtractRule[] = [
+  // 显式要求长期记住
+  {
+    re: /记住|记一下|记下来|别忘了|以后都|以后不|今后|每次都要|一律|统一(?:用|按|成)|坚持|始终|永远/,
+    kind: 'preference',
+    weight: 0.9,
+    pinned: true,
+  },
+  // 否定式硬约束：短剧里出现频率最高的一类要求，原实现漏掉了"不要"
+  {
+    re: /不要|别用|不能用|不许|不准|严禁|不得|避免|去掉|删掉|不再|不能出现/,
+    kind: 'preference',
+    weight: 0.85,
+    pinned: false,
+  },
+  // 明确偏好句式：只认主谓清晰的，不收"我觉得还行"
+  {
+    re: /我希望|我想要|我倾向|我更倾向|宁愿|宁可|偏好|不太喜欢|不喜欢|最好不要|尽量不要/,
+    kind: 'preference',
+    weight: 0.8,
+    pinned: false,
+  },
+  // 拍板与改口：改口也算拍板，新旧冲突由召回层按时间择一
+  {
+    re: /就叫|叫做|名字是|设定为|定为|定了|最终(?:用|选|定)|决定用|确定用|选用|采用|就用|改成|换成|改为|更新为|调整成/,
+    kind: 'decision',
+    weight: 0.85,
+    pinned: false,
+  },
+  // 参数与出处：含可复算数值或位置，记下来才能跨会话复用
+  {
+    re: /\d+(?:\.\d+)?\s*(?:秒|分钟|帧|fps|px|%|dB|Hz|K|kb|mb)|分辨率|码率|画幅比|时长|素材在|路径是|文件夹是/,
+    kind: 'fact',
+    weight: 0.55,
+    pinned: false,
+  },
+];
+
+/** 短于这个长度的句子基本没有信息量，"好的""继续"进库只会挤占召回预算 */
+const MIN_SENTENCE = 6;
+/** 单轮最多抽 3 条：粘贴一整段剧本时不该被拆成几十条记忆 */
+const MAX_PER_TURN = 3;
 /** 算「产出」的工具：只有这两个会真正改盘 */
 const WRITE_TOOLS = new Set(['write_file', 'edit_file']);
 
@@ -100,34 +152,25 @@ export function rememberTurn(store: MemoryStore, input: TurnMemoryInput): Memory
   const scope = scopeOf(store, input.sessionId) ?? input.sessionId;
   const facts: MemoryFact[] = [];
 
+  let extracted = 0;
   for (const sentence of splitSentences(input.userText)) {
-    const keys = deriveKeys(sentence, store.limits.maxKeys);
-    if (PREFERENCE_TRIGGER.test(sentence)) {
-      facts.push(
-        store.remember({
-          kind: 'preference',
-          text: sentence,
-          keys,
-          weight: 0.9,
-          scope,
-          sessionId: input.sessionId,
-          pinned: true,
-        }),
-      );
-    } else if (DECISION_TRIGGER.test(sentence)) {
-      facts.push(
-        store.remember({
-          kind: 'decision',
-          text: sentence,
-          keys,
-          // 0.8：拍板过的设定比普通事实重要，但没到「永不淘汰」的程度
-          weight: 0.8,
-          scope,
-          sessionId: input.sessionId,
-          pinned: false,
-        }),
-      );
-    }
+    if (extracted >= MAX_PER_TURN) break;
+    const text = sentence.trim();
+    if (text.length < MIN_SENTENCE) continue;
+    const rule = EXTRACT_RULES.find((item) => item.re.test(text));
+    if (!rule) continue;
+    facts.push(
+      store.remember({
+        kind: rule.kind,
+        text,
+        keys: deriveKeys(text, store.limits.maxKeys),
+        weight: rule.weight,
+        scope,
+        sessionId: input.sessionId,
+        pinned: rule.pinned,
+      }),
+    );
+    extracted += 1;
   }
 
   for (const file of input.wrotePaths ?? []) {

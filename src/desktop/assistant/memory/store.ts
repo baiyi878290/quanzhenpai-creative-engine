@@ -145,6 +145,8 @@ export class MemoryStore {
   private readonly tasksFile: string;
   private facts: MemoryFact[] = [];
   private tasks: TaskState[] = [];
+  /** 上一次写记忆的时间戳（毫秒）：时间戳既是排序键也是冲突择一的依据，必须单调 */
+  private lastStamp = 0;
   private readonly short = new Map<string, MemoryTurn[]>();
   private badFactLines = 0;
 
@@ -166,7 +168,9 @@ export class MemoryStore {
   // ---------- 长期事实 ----------
 
   remember(input: Omit<MemoryFact, 'id' | 'createdAt' | 'updatedAt' | 'hits'>): MemoryFact {
-    const now = new Date().toISOString();
+    // 同一毫秒内连写两条会让"谁更新"失去依据，召回时就可能留下旧的那条，所以强制 +1ms
+    this.lastStamp = Math.max(Date.now(), this.lastStamp + 1);
+    const now = new Date(this.lastStamp).toISOString();
     const text = this.clipText(input.text);
     if (!text) throw new Error('记忆文本不能为空');
     const scope = (input.scope || '').trim() || input.sessionId;

@@ -293,6 +293,68 @@ check('容错：JSONL 坏行跳过并计数，tasks.json 损坏备份成 .bad �
   return `坏行 1 / 备份 ${bad[0]}`;
 });
 
+check('抽取扩面：五类句式各归其类', () => {
+  const store = new MemoryStore({ dir: tempDir('extract-kinds') });
+  const cases = [
+    ['不要冷色调，整体偏暖', 'preference'],
+    ['我希望能再亮一点', 'preference'],
+    ['以后都按 1080p 出', 'preference'],
+    ['主角就叫沈砚', 'decision'],
+    ['单镜时长 7 秒', 'fact'],
+  ];
+  const miss = [];
+  for (const [text, kind] of cases) {
+    const got = rememberTurn(store, { sessionId: SESSION, userText: text });
+    if (!got.length || got[0].kind !== kind) {
+      miss.push(`${text}→${got[0]?.kind ?? '未入库'}(期望 ${kind})`);
+    }
+  }
+  assert(!miss.length, miss.join('；'));
+  return `${cases.length} 句式全对`;
+});
+
+check('抽取不越界：闲聊与含糊评价不入库', () => {
+  const store = new MemoryStore({ dir: tempDir('extract-negative') });
+  const texts = ['你好，继续', '帮我看看这个文件', '嗯这个方案我觉得还行'];
+  const got = texts.flatMap((text) => rememberTurn(store, { sessionId: SESSION, userText: text }));
+  assert(got.length === 0, `不该入库却记了 ${got.length} 条：${got.map((f) => f.text).join('；')}`);
+  return '3 句均未入库';
+});
+
+check('单轮上限：长段粘贴最多 3 条', () => {
+  const store = new MemoryStore({ dir: tempDir('extract-cap') });
+  const text = Array.from({ length: 10 }, (_, i) => `不要用第${i}种冷色`).join('。');
+  const got = rememberTurn(store, { sessionId: SESSION, userText: text });
+  assert(got.length === 3, `期望 3 条，实际 ${got.length}`);
+  return '10 句只取前 3';
+});
+
+check('改口择一：新旧冲突只召回最新一条', () => {
+  const store = new MemoryStore({ dir: tempDir('supersede') });
+  store.remember({
+    kind: 'preference',
+    text: '不要冷色调',
+    keys: ['色调'],
+    weight: 0.85,
+    scope: 's1',
+    sessionId: SESSION,
+    pinned: false,
+  });
+  const latest = store.remember({
+    kind: 'preference',
+    text: '改成暖色调',
+    keys: ['色调'],
+    weight: 0.85,
+    scope: 's1',
+    sessionId: SESSION,
+    pinned: false,
+  });
+  const lines = recallBlock(store, SESSION, '色调').split('\n').filter((line) => line.startsWith('- '));
+  assert(lines.length === 1, `应只召回 1 条，实际 ${lines.length}`);
+  assert(lines[0].includes('暖色调'), `应保留最新那条，实际：${lines[0]}`);
+  return `保留「${latest.text}」`;
+});
+
 const failed = results.filter((result) => !result.ok);
 for (const result of results) {
   console.log(`${result.ok ? 'PASS' : 'FAIL'}  ${result.name}${result.detail ? `  — ${result.detail}` : ''}`);

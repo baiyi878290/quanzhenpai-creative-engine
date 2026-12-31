@@ -3,7 +3,8 @@
  *
  * 分级（命中即停，不叠加）：
  *   1 点名      文本里出现岗位 id / 花名 / 职务  → 注入该岗全量本能
- *   2 任务类型  命中该岗触发词                   → 注入首产物 + 输出规范
+ *   2 任务类型  入口关键词命中 → 在入口内按岗位触发词选岗 → 注入首产物 + 输出规范
+ *               入口一个都没命中时，退回全库触发词匹配（旧行为）
  *   3 关键词    命中知识库路由表                 → 由 prefetchKnowledge 负责注入
  *   4 兜底      有创作语汇但无对口岗             → 只注入主理人 + P1 索引
  *   5 无关      连创作语汇都没有                 → 零注入，且不带专家团工具
@@ -12,8 +13,9 @@
  * - 本模块只做判定与文本拼装，不读盘以外的事、不调模型，判据可复算、可被门禁断言。
  * - 注入量逐级递减并硬截断：岗位全量 1200 字 / 任务类型 900 字 / 兜底 800 字。
  * - 第 5 级返回空串，由调用方把 pack 置空，从工具表里摘掉专家团工具。
+ * - 入口是检索层不是权限层：入口只负责缩小范围，不改变岗位的 P0–P3 优先级。
  */
-import type { Pack, PackInstinct } from '../../pack/loader.js';
+import type { Pack, PackEntryPoint, PackInstinct } from '../../pack/loader.js';
 import { gateBlock, requiredGates } from './gates.js';
 
 export type RouteLevel = 1 | 2 | 3 | 4 | 5;
@@ -53,6 +55,11 @@ function triggerTokens(instinct: PackInstinct): string[] {
     .map((token) => token.trim())
     .filter((token) => token.length >= 2 && token.length <= 12)
     .filter((token) => !WEAK_TOKENS.some((weak) => token === weak));
+}
+
+/** 入口命中数：入口是"门"，先缩小范围，再在门内选岗 */
+function entryScore(entry: PackEntryPoint, input: string): number {
+  return entry.keywords.filter((keyword) => keyword && input.includes(keyword)).length;
 }
 
 /** 岗位全量注入：点名时用，含拒绝条件与边界 */
@@ -122,7 +129,7 @@ export function routeRole(pack: Pack | null, text: string, knowledgeHit = false)
     };
   }
 
-  // 第 2 级：任务类型。按触发词命中数排序，取命中最多的一岗
+  // 第 2 级：任务类型。先把触发词在全库算一遍分（入口命中时只在这个结果里收窄）
   const scored = pack.instincts
     .map((instinct) => ({
       instinct,
@@ -130,6 +137,39 @@ export function routeRole(pack: Pack | null, text: string, knowledgeHit = false)
     }))
     .filter((item) => item.score > 0)
     .sort((a, b) => b.score - a.score);
+
+  // 入口关键词命中数排序，取命中最多的那个门
+  const entry = (pack.entryPoints ?? [])
+    .map((item) => ({ item, score: entryScore(item, input) }))
+    .filter((item) => item.score > 0)
+    .sort((a, b) => b.score - a.score)[0];
+
+  if (entry) {
+    const inEntry = (id: string) => entry.item.roleIds.includes(id);
+    const hit = scored.find((item) => inEntry(item.instinct.id));
+    if (hit) {
+      return {
+        level: 2,
+        roleId: hit.instinct.id,
+        reason: `命中入口「${entry.item.name}」，入口内触发词命中 ${hit.score} 条`,
+        block: roleBlock(pack, hit.instinct, 2),
+      };
+    }
+    // 入口命中但入口内无触发词命中：不许跨入口捡最近的岗，取该入口内首个 P1
+    const firstP1 = entry.item.roleIds
+      .map((id) => pack.instincts.find((item) => item.id === id))
+      .find((item) => item?.priority === 'P1');
+    if (firstP1) {
+      return {
+        level: 2,
+        roleId: firstP1.id,
+        reason: `命中入口「${entry.item.name}」，入口内无触发词命中，取该入口首个 P1 岗`,
+        block: roleBlock(pack, firstP1, 2),
+      };
+    }
+  }
+
+  // 入口一个都没命中（或旧包没有入口分组）：退回全库触发词匹配，行为与入口上线前一致
   if (scored.length) {
     const top = scored[0];
     return {

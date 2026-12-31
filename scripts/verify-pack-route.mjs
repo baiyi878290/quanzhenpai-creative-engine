@@ -110,6 +110,67 @@ check('主理人岗位在包内可识别', () => {
   return `${lead.id} · ${lead.name}`;
 });
 
+// ---------------------------------------------------------------- 入口分组（EP-1）
+
+/** 与 route.ts 的 triggerTokens 同口径切词（不滤弱词，作为"无触发词命中"的严格判据） */
+const splitTrigger = (instinct) =>
+  instinct.trigger
+    .split(/[、，,；;／/|（）()「」“”"]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && t.length <= 12);
+
+check('入口分组：6 个入口 / roleIds 合计 46 / 与 roles 一一对应', () => {
+  const entries = pack.entryPoints ?? [];
+  assert(entries.length === 6, `期望 6 个入口，实际 ${entries.length}`);
+  const all = entries.flatMap((entry) => entry.roleIds);
+  assert(all.length === 46, `roleIds 合计 ${all.length} 条，期望 46`);
+  const dup = [...new Set(all.filter((id, i) => all.indexOf(id) !== i))];
+  assert(!dup.length, `重岗：${dup.join(', ')}`);
+  const declared = new Set(all);
+  const actual = new Set(pack.roles.map((role) => role.id));
+  const missing = [...actual].filter((id) => !declared.has(id));
+  const ghost = [...declared].filter((id) => !actual.has(id));
+  assert(!missing.length, `漏岗：${missing.join(', ')}`);
+  assert(!ghost.length, `幽灵岗：${ghost.join(', ')}`);
+  return entries.map((entry) => `${entry.code}${entry.name}(${entry.roleIds.length})`).join(' / ');
+});
+
+check('入口收窄：入口命中但入口内无触发词 → 第 2 级该入口内首个 P1', () => {
+  const sentence = '这项目到底能不能做';
+  const hits = (pack.entryPoints ?? []).filter((entry) =>
+    entry.keywords.some((word) => sentence.includes(word)),
+  );
+  assert(
+    hits.length === 1,
+    `测试句应恰命中 1 个入口，实际 ${hits.map((e) => `${e.code}${e.name}`).join(' / ') || '0 个'}`,
+  );
+  const entry = hits[0];
+  const fired = pack.instincts.flatMap(splitTrigger).filter((t) => sentence.includes(t));
+  assert(!fired.length, `测试句意外命中岗位触发词「${fired.join('、')}」，验证不了入口内无命中的分支`);
+  const route = routeRole(pack, sentence);
+  assert(route.level === 2, `期望 level=2，实际 ${route.level}（${route.reason}）`);
+  assert(route.roleId, '第 2 级未给出岗位');
+  assert(
+    entry.roleIds.includes(route.roleId),
+    `roleId ${route.roleId} 不属于入口「${entry.name}」`,
+  );
+  assert(route.block.includes('首产物'), '第 2 级注入缺「首产物」');
+  return `「${sentence}」→ 入口「${entry.name}」→ ${route.roleId}（${route.reason}）`;
+});
+
+check('兜底未被入口吃掉：无入口词无触发词 → 仍落第 4 级', () => {
+  const sentence = '这个剧组今天吃什么盒饭';
+  const hits = (pack.entryPoints ?? []).filter((entry) =>
+    entry.keywords.some((word) => sentence.includes(word)),
+  );
+  assert(!hits.length, `测试句意外命中入口「${hits.map((e) => e.name).join('/')}」`);
+  const fired = pack.instincts.flatMap(splitTrigger).filter((t) => sentence.includes(t));
+  assert(!fired.length, `测试句意外命中岗位触发词「${fired.join('、')}」，验证不了兜底`);
+  const route = routeRole(pack, sentence, false);
+  assert(route.level === 4, `期望 level=4，实际 ${route.level}（${route.reason}）`);
+  return `「${sentence}」→ level=${route.level} ${route.reason}`;
+});
+
 const failed = results.filter((r) => !r.ok);
 for (const r of results) {
   console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? `  — ${r.detail}` : ''}`);

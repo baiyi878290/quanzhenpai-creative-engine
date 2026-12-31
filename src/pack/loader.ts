@@ -35,7 +35,21 @@ export interface Pack {
   roles: PackRole[];
   /** 本能矩阵解析结果；文件缺失或格式不符时为空数组（不抛错，由调用方判空） */
   instincts: PackInstinct[];
+  /** 入口分组解析结果；文件缺失（旧版包）时为空数组（不抛错，由调用方判空） */
+  entryPoints: PackEntryPoint[];
   hasScripts: boolean;
+}
+
+/** 入口分组：本包 references/entry-points.md 每行一条，先定入口再在入口内选岗 */
+export interface PackEntryPoint {
+  /** 入口代号：E1–E6 */
+  code: string;
+  /** 入口名：立项 / 剧本 / 视觉 / 分镜·拍摄·表演 / 生成提示 / 审片与成片 */
+  name: string;
+  /** 入口触发词：用户说这些词就进这个门 */
+  keywords: string[];
+  /** 入口内岗位 id；顺序即入口内优先序 */
+  roleIds: string[];
 }
 
 interface PluginMeta {
@@ -79,6 +93,7 @@ export function loadPack(dir: string): Pack | null {
     displayName: meta.displayName?.zh ?? meta.name ?? 'expert-pack',
     roles,
     instincts: loadInstincts(root),
+    entryPoints: loadEntryPoints(root),
     hasScripts: fs.existsSync(path.join(root, 'scripts')),
   };
 }
@@ -114,6 +129,51 @@ export function loadInstincts(root: string): PackInstinct[] {
       boundary: cells[5],
       refuse: cells[6],
       handoff: cells[7],
+    });
+  }
+  return out;
+}
+
+/**
+ * 解析 references/entry-points.md 的入口机器块。
+ * 行格式：E1|入口名|触发词（、分隔）|岗位id（, 分隔）
+ * 优先取 ```entries 围起来的块；旧包没标语言标记时按「含 E1| 的行」全文兜底。
+ * 文件不存在（旧版包）返回空数组，不抛错。
+ */
+export function loadEntryPoints(root: string): PackEntryPoint[] {
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(root, 'references', 'entry-points.md'), 'utf8');
+  } catch {
+    return [];
+  }
+  const row = /^(E\d+)\|([^|]*)\|([^|]*)\|([^|]*)$/;
+  const pick = (body: string): string[] =>
+    body
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => row.test(line));
+  const blocks = [...text.matchAll(/```(?:entries)?[ \t]*\r?\n([\s\S]*?)```/gi)].map((m) => m[1]);
+  let rows = blocks.flatMap(pick);
+  if (!rows.length) rows = pick(text);
+
+  const out: PackEntryPoint[] = [];
+  for (const line of rows) {
+    const m = row.exec(line);
+    if (!m) continue;
+    const code = m[1].trim();
+    if (out.some((entry) => entry.code === code)) continue; // 重复代号只认第一条
+    out.push({
+      code,
+      name: m[2].trim(),
+      keywords: m[3]
+        .split(/[、，,]/)
+        .map((word) => word.trim())
+        .filter(Boolean),
+      roleIds: m[4]
+        .split(/[,，]/)
+        .map((id) => id.trim())
+        .filter(Boolean),
     });
   }
   return out;

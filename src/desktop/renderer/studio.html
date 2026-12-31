@@ -383,14 +383,16 @@
   .cv-cli-dot.is-ok{background:#3aa76d}
   .cv-cli-dot.is-error{background:#c42b1c}
   .cv-cli-state{font-size:11px;color:var(--sub);margin-right:auto}
-  .cv-cli-run{height:22px;padding:0 10px;border-radius:6px;background:rgba(128,128,128,.28);color:inherit;font-size:11px}
+  .cv-cli-run{height:22px;padding:0 10px;border-radius:6px;background:rgba(128,128,128,.28);color:var(--text);font-size:11px}
   .cv-cli-run:hover{background:rgba(128,128,128,.42)}
   .cv-cli-run:disabled{opacity:.6;cursor:default}
   .cv-cli-field{height:24px;padding:0 8px;border-radius:6px;border:1px solid rgba(128,128,128,.35);
-    background:transparent;color:inherit;font-size:11px;font-family:ui-monospace,Consolas,monospace}
+    background:transparent;color:var(--text);font-size:11px;font-family:ui-monospace,Consolas,monospace}
   .cv-cli-out{max-height:160px;overflow:auto;margin:0;padding:8px;border-radius:8px;
-    background:rgba(0,0,0,.28);color:var(--sub);font-size:10.5px;line-height:1.5;
+    background:rgba(0,0,0,.28);color:var(--text);font-size:10.5px;line-height:1.5;
     white-space:pre-wrap;word-break:break-all;font-family:ui-monospace,Consolas,monospace}
+  /* 浅色主题下深底会显得突兀，换成淡灰底，文字仍用正文字色保证可读 */
+  :root[data-theme="light"] .cv-cli-out{background:rgba(20,20,25,.06)}
   .page{display:none;padding:22px 26px 30px}
   .page.active{display:block}
   .page-head{display:flex;align-items:center;gap: var(--space-6);margin-bottom:18px;flex-wrap:nowrap}

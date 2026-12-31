@@ -55,9 +55,15 @@ function taskLine(task: TaskState): string {
  */
 function dropSuperseded(facts: MemoryFact[]): MemoryFact[] {
   const kept: MemoryFact[] = [];
+  const isSetting = (kind: MemoryKind) => kind === 'preference' || kind === 'decision';
   for (const fact of facts) {
+    // 只有"设定类"才有改口冲突；参数、产物是并列事实，共享"参数"标签不代表互相取代
+    if (!isSetting(fact.kind)) {
+      kept.push(fact);
+      continue;
+    }
     const clash = kept.findIndex(
-      (other) => other.kind === fact.kind && other.keys.some((key) => fact.keys.includes(key)),
+      (other) => isSetting(other.kind) && other.keys.some((key) => fact.keys.includes(key)),
     );
     if (clash === -1) {
       kept.push(fact);

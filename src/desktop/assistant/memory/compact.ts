@@ -189,6 +189,48 @@ export function distill(
   return { kept, distilled: distilled.slice(0, limits.maxTurns * 2) };
 }
 
+/** 指令词：抽中文实义片段前先删掉它们，否则会把"以后都""我希望"当成关键词 */
+const INSTRUCTION_WORDS =
+  /记住|记一下|记下来|别忘了|以后都|以后不|以后|今后|每次都要|每次|一律|统一(?:用|按|成|叫)|坚持|始终|永远|不要|不许|不准|严禁|不得|不能用|不能出现|别用|避免|去掉|删掉|不再|我希望|我想要|我倾向|我更倾向|宁愿|宁可|偏好|不太喜欢|不喜欢|最好不要|尽量不要|就叫|叫做|名字是|设定为|定为|定了|最终(?:用|选|定)|决定用|确定用|选用|采用|就用|改成|换成|改为|更新为|调整成|这个|那个|我们|帮我|请|一下|一点|还是|可以|需要|的话|整体|这块|左右|大约|前面说错了/g;
+
+/**
+ * 最长公共子串长度（按字）
+ *
+ * 召回不能用 includes：中文换个说法就匹配不上——实测里「冷色调」召不回「色调怎么定」，
+ * 结果召回退化成"只召回 pinned"，看着在跑，其实没起作用。
+ */
+export function commonRun(a: string, b: string): number {
+  if (!a || !b) return 0;
+  let best = 0;
+  let prev: number[] = new Array(b.length + 1).fill(0);
+  for (let i = 1; i <= a.length; i += 1) {
+    const cur: number[] = new Array(b.length + 1).fill(0);
+    for (let j = 1; j <= b.length; j += 1) {
+      if (a[i - 1] === b[j - 1]) {
+        cur[j] = prev[j - 1] + 1;
+        if (cur[j] > best) best = cur[j];
+      }
+    }
+    prev = cur;
+  }
+  return best;
+}
+
+/**
+ * 主题标签：给事实补一个"领域"关键词
+ *
+ * 纯字面匹配的死角：「画幅比例用多少」与「最终用 9:16」零重合，再好的关键词也召不回。
+ * 加一层有限领域标签，让同义不同词的提问也能命中——标签是写死的几类，不引入语义模型。
+ */
+const TOPIC_TAGS: Array<{ re: RegExp; tag: string }> = [
+  { re: /画幅|比例|竖屏|横屏|\d+:\d+|1080x1920|2160x3840/, tag: '画幅' },
+  { re: /色调|色温|冷色|暖色|偏暖|偏冷|橘|蓝调|打光|曝光/, tag: '色调' },
+  { re: /时长|秒|帧率|fps|分辨率|像素|码率|大小|体积/, tag: '参数' },
+  { re: /主角|女主|男主|人物|角色|就叫|名字|年龄|职业/, tag: '人物' },
+  { re: /台词|对白|配音|口音|方言/, tag: '台词' },
+  { re: /分镜|镜头|镜号|景别|运镜|机位/, tag: '分镜' },
+];
+
 /**
  * 从一句话里抽召回关键词
  *
@@ -211,6 +253,17 @@ export function deriveKeys(text: string, maxKeys = DEFAULT_MEMORY_LIMITS.maxKeys
     /(?:不要|不许|不准|不用|别用|别|禁止|避免|必须|一定要|一律)([\u4e00-\u9fa5A-Za-z0-9_]{2,12})/g,
   )) push(match[1]);
   for (const match of text.matchAll(/[A-Za-z0-9_./-]*[A-Za-z][A-Za-z0-9_./-]*/g)) push(match[0]);
+  // 数字+单位与画幅比：参数类事实的唯一抓手。没有这些 key，"7 秒"永远匹配不上"时长多少"
+  for (const match of text.matchAll(/\d+(?:\.\d+)?\s*(?:秒|帧|fps|px|%|dB|Hz|k|万|字)/g)) {
+    push(match[0].replace(/\s+/g, ''));
+  }
+  for (const match of text.matchAll(/\d+:\d+/g)) push(match[0]);
+  // 中文实义片段：去掉指令词后剩下的 2–6 字块。中文短句除此之外产不出任何 key
+  const stripped = text.replace(INSTRUCTION_WORDS, ' ');
+  for (const match of stripped.matchAll(/[\u4e00-\u9fa5]{2,6}/g)) push(match[0]);
+  for (const { re, tag } of TOPIC_TAGS) {
+    if (re.test(text)) keys.add(tag);
+  }
 
   return [...keys].slice(0, maxKeys);
 }

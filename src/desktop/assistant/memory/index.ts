@@ -161,11 +161,13 @@ export function rememberTurn(store: MemoryStore, input: TurnMemoryInput): Memory
   let extracted = 0;
   for (const sentence of splitSentences(input.userText)) {
     if (extracted >= MAX_PER_TURN) break;
-    const text = sentence.trim();
-    if (text.length < MIN_SENTENCE) continue;
-    if (FALSE_NEGATIVE.test(text)) continue;
-    const rule = EXTRACT_RULES.find((item) => item.re.test(text));
+    const raw = sentence.trim();
+    if (raw.length < MIN_SENTENCE) continue;
+    if (FALSE_NEGATIVE.test(raw)) continue;
+    const rule = EXTRACT_RULES.find((item) => item.re.test(raw));
     if (!rule) continue;
+    // 入库时剥掉「记住：」「前面说错了，」这类前缀：留着它，召回出来像一条命令而不是一条事实
+    const text = raw.replace(/^(记住|记一下|记下来|别忘了|前面说错了|说错了)[：:，,、]\s*/, '').trim() || raw;
     facts.push(
       store.remember({
         kind: rule.kind,

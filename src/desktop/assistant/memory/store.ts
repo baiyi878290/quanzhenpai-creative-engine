@@ -11,7 +11,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ageDays, archiveTasks, deriveKeys, distill, evict, mergePair, mergeSimilar, similarity } from './compact.js';
+import { ageDays, archiveTasks, commonRun, deriveKeys, distill, evict, mergePair, mergeSimilar, similarity } from './compact.js';
 import {
   DEFAULT_MEMORY_LIMITS,
   RECENT_DAYS,
@@ -28,6 +28,10 @@ const MEMORY_KINDS: MemoryKind[] = ['preference', 'decision', 'fact', 'artifact'
 const STEP_STATUSES: TaskStep['status'][] = ['pending', 'doing', 'done'];
 /** 跨任务域可见的记忆类型：用户偏好与拍板设定属于"作品级"，其余留在任务内 */
 const CROSS_SCOPE_KINDS: ReadonlySet<MemoryKind> = new Set<MemoryKind>(['preference', 'decision']);
+/** 改口信号：只有这些说法才该让旧设定降权，补充说明（"再亮一点"）不算 */
+const REVISE_HINT = /改成|换成|改为|更新为|调整成|最终用|前面说错|说错了|定稿/;
+/** 低于这个权重视为"已被改口替换的旧值"，召回时让位给新值 */
+const SUPERSEDED_WEIGHT = 0.3;
 /** 短期层单轮最多留多少字：短期层是上下文补丁不是存档，贴了整份剧本时只留开头【待实测】 */
 const SHORT_TURN_MAX_CHARS = 4000;
 
@@ -102,6 +106,14 @@ function toTask(raw: unknown): TaskState | null {
   };
 }
 
+/** 关键词命中数：按最长公共子串 ≥2 字判断，中文换个说法也能召回 */
+function hitCount(fact: MemoryFact, lowerQuery: string): number {
+  return (
+    fact.keys.filter((key) => key && commonRun(key.toLowerCase(), lowerQuery) >= 2).length +
+    (fact.text.length >= 2 && lowerQuery.includes(fact.text.toLowerCase()) ? 1 : 0)
+  );
+}
+
 /**
  * 单条事实的召回分
  *
@@ -112,9 +124,7 @@ function toTask(raw: unknown): TaskState | null {
  */
 function scoreFact(fact: MemoryFact, query: string, now: Date): number {
   const text = (query || '').toLowerCase();
-  const keyHits =
-    fact.keys.filter((key) => key && text.includes(key.toLowerCase())).length +
-    (fact.text.length >= 2 && text.includes(fact.text.toLowerCase()) ? 1 : 0);
+  const keyHits = hitCount(fact, text);
   const kindBoost = fact.kind === 'preference' || fact.kind === 'decision' ? 2 : 0;
   const days = ageDays(fact.updatedAt, now);
   const decay = days <= RECENT_DAYS ? 1 : days >= STALE_DAYS ? -1 : 0;
@@ -198,6 +208,19 @@ export class MemoryStore {
       this.appendFact(merged);
       return merged;
     }
+    // 只有「改口」才压低旧值：「我希望再亮一点」这类补充不该动旧设定的权重
+    if (REVISE_HINT.test(draft.text) && (draft.kind === 'preference' || draft.kind === 'decision')) {
+      for (const old of this.facts) {
+        if (old.scope !== draft.scope) continue;
+        if (old.kind !== 'preference' && old.kind !== 'decision') continue;
+        if (commonRun(old.text, draft.text) < 2) continue;
+        // 改口后旧值不再是"明令"：必须取消 pinned，否则 pinned 兜底会让错误旧值反超新值
+        const decayed = { ...old, weight: Math.max(0.1, old.weight * 0.3), pinned: false };
+        if (old.pinned) draft.pinned = true;
+        this.facts[this.facts.indexOf(old)] = decayed;
+        this.appendFact(decayed);
+      }
+    }
     this.facts.push(draft);
     this.appendFact(draft);
     return draft;
@@ -217,8 +240,21 @@ export class MemoryStore {
           (fact) => fact.scope === opts.scope || fact.pinned || CROSS_SCOPE_KINDS.has(fact.kind),
         )
       : this.facts;
-    const scored = pool
-      .map((fact) => ({ fact, score: scoreFact(fact, query, now) }))
+    // 被改口压到 0.3 以下的旧设定不再召回：它和新值共享同一个主题标签，
+    // 一起注入只会让模型拿到两个互相打脸的取值（「16:9」与「9:16」就是实测撞到的）
+    const isSetting = (fact: MemoryFact) => fact.kind === 'preference' || fact.kind === 'decision';
+    const usable = pool.filter((fact) => {
+      if (!isSetting(fact) || fact.weight >= SUPERSEDED_WEIGHT) return true;
+      return !pool.some(
+        (other) =>
+          other !== fact &&
+          isSetting(other) &&
+          other.weight >= 0.5 &&
+          other.keys.some((key) => fact.keys.includes(key)),
+      );
+    });
+    const scored = usable
+      .map((fact) => ({ fact, score: scoreFact(fact, query, now), hit: hitCount(fact, (query || '').toLowerCase()) }))
       .filter((item) => item.score > 0)
       .sort(
         (a, b) =>
@@ -231,8 +267,12 @@ export class MemoryStore {
 
     const picked: MemoryFact[] = [];
     let used = 0;
+    let filler = 0;
     for (const item of scored) {
       if (picked.length >= limit) break;
+      // 零命中的 pinned 只在"一条命中都没有"时补 1 条兜底：
+      // 有命中还硬塞旧事，会把名额和预算花在本轮用不上的信息上
+      if (!item.hit && (filler >= 1 || picked.length > 0)) continue;
       // 一行「- 用户偏好：…（3 天前，已召回 2 次）」的固定开销按 24 字估
       const cost = item.fact.text.length + 24;
       if (used + cost > budget) continue; // 超预算就整条少放，不截半句

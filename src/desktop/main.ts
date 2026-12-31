@@ -3925,38 +3925,51 @@ ipcMain.handle(
           pose: { frames: result.frames, persons: result.persons, keypointCount: result.keypointCount, provider: result.provider },
         };
       }
-      // AI 超分：Real-ESRGAN 分块推理，factor=4 输出 4 倍，factor=2 先 4× 再缩到 2 倍
+      // AI 超分：按分辨率分档调度（低分辨率走 NanoVSR 时序模型，高分辨率走 Real-ESRGAN 逐帧分块）
       if (payload.action === 'upscaleAI') {
         const factor = Number(payload.factor) === 2 ? 2 : 4;
-        if (!upscaleModelAvailable()) {
-          // 权重缺失时不阻断：回退到插值放大，并在返回值里标明已降级，避免用户以为拿到了 AI 超分
-          const fallbackArgs = [
-            '-y', '-i', payload.file,
-            '-vf', `scale=iw*${factor}:ih*${factor}:flags=lanczos,unsharp=5:5:0.6:5:5:0`,
-            '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p',
-            '-c:a', 'copy', '-movflags', '+faststart', target,
-          ];
-          const fallbackOk = await runFfmpeg(fallbackArgs, () => {});
-          if (!fallbackOk || !fs.existsSync(target)) {
-            return { ok: false, error: 'AI 超分权重缺失，且插值回退也失败，请检查 ffmpeg 与素材格式' };
-          }
+        try {
+          const result = await upscaleVideoAuto({
+            input: payload.file,
+            output: target,
+            factor,
+            onProgress: (percent) =>
+              videoProgress({ id: payload.id, nodeId: payload.id, stage: 'running', percent, elapsed: 0 }),
+          });
           store().touch(payload.id);
           return {
             ok: true,
             name,
             path: `file:///${target.replace(/\\/g, '/')}`,
-            upscale: { provider: 'interpolate', factor, fallback: true },
+            upscale: {
+              provider: result.provider,
+              factor: result.factor,
+              width: result.width,
+              height: result.height,
+              route: result.route,
+            },
           };
+        } catch (error) {
+          // 只有权重缺失才降级；取消、素材损坏、编码失败等如实上报，不产出"假超分"
+          if (!(VideoSrError.is(error) && error.code === 'MODEL_MISSING')) throw error;
         }
-        const result = await upscaleVideo(payload.file, target, factor, (percent) =>
-          videoProgress({ id: payload.id, nodeId: payload.id, stage: 'running', percent, elapsed: 0 }),
-        );
+        // 权重缺失时不阻断：回退到插值放大，并在返回值里标明已降级，避免用户以为拿到了 AI 超分
+        const fallbackArgs = [
+          '-y', '-i', payload.file,
+          '-vf', `scale=iw*${factor}:ih*${factor}:flags=lanczos,unsharp=5:5:0.6:5:5:0`,
+          '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p',
+          '-c:a', 'copy', '-movflags', '+faststart', target,
+        ];
+        const fallbackOk = await runFfmpeg(fallbackArgs, () => {});
+        if (!fallbackOk || !fs.existsSync(target)) {
+          return { ok: false, error: 'AI 超分权重缺失，且插值回退也失败，请检查 ffmpeg 与素材格式' };
+        }
         store().touch(payload.id);
         return {
           ok: true,
           name,
           path: `file:///${target.replace(/\\/g, '/')}`,
-          upscale: { provider: result.provider, factor: result.factor, width: result.width, height: result.height },
+          upscale: { provider: 'interpolate', factor, fallback: true },
         };
       }
       // 发丝级抠像：RMBG-1.4 逐帧推理 alpha，输出带 Alpha 的 ProRes 4444（权重缺失时明确报错并要求放置权重）

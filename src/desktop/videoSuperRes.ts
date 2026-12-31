@@ -119,6 +119,11 @@ const MODEL_DIR_BY_TIER: Record<VideoSrTier, string> = {
 const MODEL_FILE = 'model.onnx';
 /** 小于这个字节数的 .onnx 一定是残缺文件，交给 ORT 报错的收益不如提前拦下 */
 const MIN_MODEL_BYTES = 1024;
+/**
+ * 画质档模型一次吃满的时序窗口帧数（nanovsr 的输入是 [1,15,3,H,W]）。
+ * 上层选档时按它预估内存，避免先加载模型再被额度拦下。
+ */
+const QUALITY_WINDOW = 15;
 /** 每帧输出的默认编码质量：超分后细节多，用比常规导出更高的码率上限 */
 const DEFAULT_TILE = 0;
 
@@ -291,6 +296,20 @@ interface SessionIo {
 
 /** 单次推理的输入字节上限：超过这个量就大概率 OOM，宁可提前报错也不要让进程被杀 */
 const MAX_INPUT_BYTES = 1_200_000_000;
+
+/**
+ * 预估「画质优先档」能否处理给定尺寸的输入（4× 输出、3 通道 float32、一次吃满 QUALITY_WINDOW 帧）。
+ *
+ * 只用于上层选档：分辨率不高时优先用时序窗口模型，塞不下再退到循环状态档。
+ * 真正的兜底始终是 videoSuperRes 内部对输出张量的守卫——这里预估失准（例如换了权重）
+ * 只会让上层多降一次档，不会放过一次 OOM。
+ */
+export function videoSrQualityFits(width: number, height: number): boolean {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return false;
+  const outW = Math.round(width * 4);
+  const outH = Math.round(height * 4);
+  return QUALITY_WINDOW * 3 * outW * outH * 4 <= MAX_INPUT_BYTES;
+}
 
 /** 一次推理的 float32 张量大小：窗口模型按「窗口 × 3 通道」，循环状态模型额外算上 state */
 function batchBytes(io: SessionIo, width: number, height: number): number {

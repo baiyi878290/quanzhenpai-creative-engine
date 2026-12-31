@@ -33,7 +33,8 @@ function ort(): OrtModule {
   return ortCache;
 }
 
-function modelCandidates(): string[] {
+/** 候选模型路径，按优先级排列；暴露出来是为了在错误信息里直接告诉用户该放哪 */
+export function upscaleModelCandidates(): string[] {
   const fileName = path.join('realesr-general-x4v3', 'model.onnx');
   const roots = [
     process.env.QUANFRAME_MODEL_DIR || '',
@@ -44,15 +45,15 @@ function modelCandidates(): string[] {
 }
 
 export function upscaleModelAvailable(): boolean {
-  return modelCandidates().some((candidate) => fs.existsSync(candidate));
+  return upscaleModelCandidates().some((candidate) => fs.existsSync(candidate));
 }
 
 function resolveModel(): string {
-  for (const candidate of modelCandidates()) {
+  for (const candidate of upscaleModelCandidates()) {
     if (fs.existsSync(candidate)) return candidate;
   }
   throw new Error(
-    `缺少 AI 超分权重：请把 realesr-general-x4v3.onnx 放到 ${modelCandidates()[1] || 'F:\\DevCache\\models\\realesr-general-x4v3\\model.onnx'}`,
+    `缺少 AI 超分权重：请把 realesr-general-x4v3.onnx 放到 ${upscaleModelCandidates()[1] || 'F:\\DevCache\\models\\realesr-general-x4v3\\model.onnx'}`,
   );
 }
 

@@ -172,7 +172,30 @@
       items: [
         { name: '小云雀 · 出图', kind: 'cli', preset: 'xyq-image' },
         { name: '小云雀 · 出视频', kind: 'cli', preset: 'xyq-video' },
+        { name: '小云雀 · 短剧提交', kind: 'cli', preset: 'xyq-short-drama' },
+        { name: '小云雀 · 短剧上传', kind: 'cli', preset: 'xyq-short-drama-upload' },
+        { name: '小云雀 · 上传素材', kind: 'cli', preset: 'xyq-upload' },
+        { name: '小云雀 · 视频超分', kind: 'cli', preset: 'xyq-vsr' },
+        { name: '小云雀 · 擦字幕', kind: 'cli', preset: 'xyq-erase-subtitle' },
+        { name: '小云雀 · 营销生成', kind: 'cli', preset: 'xyq-marketing-generate' },
+        { name: '小云雀 · 营销上传', kind: 'cli', preset: 'xyq-marketing-upload' },
+        { name: '小云雀 · 查询结果', kind: 'cli', preset: 'xyq-query-result' },
+        { name: '小云雀 · 线程详情', kind: 'cli', preset: 'xyq-thread' },
+        { name: '小云雀 · 线程文件', kind: 'cli', preset: 'xyq-thread-files' },
+        { name: '小云雀 · 下载结果', kind: 'cli', preset: 'xyq-download' },
+        { name: '小云雀 · 画布命令', kind: 'cli', preset: 'xyq-canvas-commands' },
         { name: '小云雀 · 查余额', kind: 'cli', preset: 'xyq-credits' },
+        { name: '小云雀 · 积分明细', kind: 'cli', preset: 'xyq-run-credits' },
+        { name: '小云雀 · 营销余额', kind: 'cli', preset: 'xyq-marketing-credits' },
+        { name: '小云雀 · 视频模型', kind: 'cli', preset: 'xyq-models-video' },
+        { name: '小云雀 · 图片模型', kind: 'cli', preset: 'xyq-models-image' },
+        { name: '小云雀 · 空间列表', kind: 'cli', preset: 'xyq-spaces' },
+        { name: '小云雀 · 切换空间', kind: 'cli', preset: 'xyq-space-use' },
+        { name: '小云雀 · 水印查询', kind: 'cli', preset: 'xyq-watermark' },
+        { name: '小云雀 · 开启水印', kind: 'cli', preset: 'xyq-watermark-on' },
+        { name: '小云雀 · 关闭水印', kind: 'cli', preset: 'xyq-watermark-off' },
+        { name: '小云雀 · 出口 IP', kind: 'cli', preset: 'xyq-ip' },
+        { name: '小云雀 · 登录状态', kind: 'cli', preset: 'xyq-status' },
         { name: '通用命令节点', kind: 'cli', preset: 'custom' },
       ],
     },
@@ -1146,11 +1169,45 @@
   /* ── 外部 CLI 节点 ──
      做成「通用命令 + 预设」两用：命令留空走小云雀 CLI（未安装时主进程自动回退 npx），
      填了就走白名单内的命令（主进程侧会再校验一次）。{{input}} 会被替换成上游节点文本。
-     预设只放已实测可用的子命令：原生二进制未装时其它子命令无从校准，不臆造。 */
+     预设只放已用 pippit-tool-cli v1.0.58（应用侧解析到 npm launcher）逐条实跑验证过的子命令，
+     参数按 --help 校准，不臆造。{{input}} 由上游节点提供：传文件路径的（上传/超分/擦字幕）填本地路径，
+     传文本的（出图/出视频/短剧/查询/下载/线程/营销）填提示词、run_id、thread_id 或结果 URL。
+     只读类（status/space list/model/list-run-credits/marketing/watermark/canvas command list/ip）不耗积分。
+     会改账号级设置的（space use、watermark on|off）单独标注，属于显式操作，不做隐式触发。
+     login / logout / update 不进预设：login 需要浏览器往返授权，update 实测在本机 npm 重装
+     @pippit-dev/cli 会失败（node scripts/install.js 退出码 1），都不适合做成画布节点。 */
   const CLI_PRESETS = {
     'xyq-image': { title: '小云雀 · 出图', args: 'generate-image --prompt "{{input}}"' },
     'xyq-video': { title: '小云雀 · 出视频', args: 'generate-video --prompt "{{input}}"' },
+    'xyq-short-drama': { title: '小云雀 · 短剧提交', args: 'short-drama +submit-run --message "{{input}}"' },
+    // 短剧上传只接受剧本文件（.doc/.docx/.txt），传视频/图片会被 CLI 直接拒绝
+    'xyq-short-drama-upload': { title: '小云雀 · 短剧上传', args: 'short-drama +upload-file --path "{{input}}"' },
+    'xyq-upload': { title: '小云雀 · 上传素材', args: 'upload-file --path "{{input}}"' },
+    'xyq-vsr': { title: '小云雀 · 视频超分', args: 'video-super-resolution --video "{{input}}" --output-resolution 1080p' },
+    'xyq-erase-subtitle': { title: '小云雀 · 擦字幕', args: 'erase-video-subtitle --video "{{input}}"' },
+    // 营销 generate 默认只做请求预览（不提交、不扣积分），要真跑在节点里补 --execute
+    'xyq-marketing-generate': { title: '小云雀 · 营销生成', args: 'marketing generate --request "{{input}}"' },
+    'xyq-marketing-upload': { title: '小云雀 · 营销上传', args: 'marketing upload --file "{{input}}"' },
+    // 营销查询要同时给 --thread-id 与 --run-id，单支 {{input}} 填不满两个参数，故不做预设（用通用命令节点）
     'xyq-credits': { title: '小云雀 · 查余额', args: 'get-credit-balance' },
+    'xyq-marketing-credits': { title: '小云雀 · 营销余额', args: 'marketing balance' },
+    'xyq-query-result': { title: '小云雀 · 查询结果', args: 'query-result --run-id "{{input}}"' },
+    'xyq-thread': { title: '小云雀 · 线程详情', args: 'get-thread --thread-id "{{input}}"' },
+    'xyq-thread-files': { title: '小云雀 · 线程文件', args: 'list-thread-file --thread-id "{{input}}"' },
+    // 下载接口强制要求 --output-path 且必须指向文件（传目录会被拒），一支 {{input}} 填不满两个参数，
+    // 所以这里固定落到项目 .trae/downloads 下，文件名按需在节点里改；相对路径已实测可用且会自动建目录。
+    'xyq-download': { title: '小云雀 · 下载结果', args: 'download-result --url "{{input}}" --output-path ".trae/downloads/xiaoyunque-result.mp4"' },
+    'xyq-canvas-commands': { title: '小云雀 · 画布命令', args: 'canvas command list' },
+    'xyq-run-credits': { title: '小云雀 · 积分明细', args: 'list-run-credits --limit 20' },
+    'xyq-models-video': { title: '小云雀 · 视频模型', args: 'model --type video' },
+    'xyq-models-image': { title: '小云雀 · 图片模型', args: 'model --type image' },
+    'xyq-spaces': { title: '小云雀 · 空间列表', args: 'space list' },
+    // 下面三条会改账号级持久设置：space use 改默认空间，watermark on|off 改 AIGC 水印开关
+    'xyq-space-use': { title: '小云雀 · 切换空间', args: 'space use {{input}}' },
+    'xyq-watermark': { title: '小云雀 · 水印查询', args: 'watermark' },
+    'xyq-watermark-on': { title: '小云雀 · 开启水印', args: 'watermark on' },
+    'xyq-watermark-off': { title: '小云雀 · 关闭水印', args: 'watermark off' },
+    'xyq-ip': { title: '小云雀 · 出口 IP', args: 'ip' },
     'xyq-status': { title: '小云雀 · 登录状态', args: 'status' },
     'xyq-help': { title: '小云雀 · 帮助', args: '--help' },
     custom: { title: '外部命令', args: '' },

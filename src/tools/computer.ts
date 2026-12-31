@@ -13,6 +13,8 @@ import os from 'node:os';
 import path from 'node:path';
 import type { DesktopControl } from '../desktop/desktopControl.js';
 import { DesktopPolicy, type PolicyDecision, type TargetInfo } from '../desktop/desktopPolicy.js';
+import { hashText, type DesktopAudit } from '../desktop/audit.js';
+import type { DesktopKillSwitch } from '../desktop/killSwitch.js';
 import type { AgentTool, ToolContext } from './types.js';
 
 const SHOT_DIR = path.join(os.tmpdir(), 'mcodex-shots');
@@ -68,7 +70,16 @@ async function resolveTarget(control: DesktopControl, hwnd: number): Promise<Tar
   return { hwnd: foreground.hwnd, title: String(foreground.title ?? ''), process: String(foreground.process ?? '') };
 }
 
-export function createComputerTools(control: DesktopControl, policy = new DesktopPolicy()): AgentTool[] {
+export interface ComputerToolDeps {
+  audit?: DesktopAudit;
+  killSwitch?: DesktopKillSwitch;
+}
+
+export function createComputerTools(
+  control: DesktopControl,
+  policy = new DesktopPolicy(),
+  deps: ComputerToolDeps = {},
+): AgentTool[] {
   const observeTool: AgentTool = {
     schema: {
       type: 'function',
@@ -182,6 +193,9 @@ export function createComputerTools(control: DesktopControl, policy = new Deskto
 
       const log: string[] = [];
       const target = await resolveTarget(control, hwnd);
+      // 急停优先于一切：拒绝期间连只写的动作都不下发
+      const guarded = deps.killSwitch?.guard();
+      if (guarded) return guarded;
       for (let index = 0; index < actions.length; index += 1) {
         if (cancelled(ctx)) {
           log.push(`第 ${index + 1}/${actions.length} 步被取消`);
@@ -194,12 +208,25 @@ export function createComputerTools(control: DesktopControl, policy = new Deskto
           keys: String(action.keys ?? ''),
         });
         if (!decision.allowed) {
+          deps.audit?.record({
+            action: String(action.type), risk: decision.risk, decision: 'deny', ok: false,
+            hwnd: target.hwnd, title: target.title, process: target.process,
+            elementId: action.elementId ? String(action.elementId) : undefined, note: decision.reason,
+          });
           log.push(`第 ${index + 1}/${actions.length} 步 ${action.type} 被拦截：${decision.reason}（后续未执行）`);
           return log.join('\n');
         }
         const started = Date.now();
         const result = await executeOne(control, action, windowArgs);
         const elapsed = Date.now() - started;
+        deps.killSwitch?.noteResult(result.ok);
+        deps.audit?.record({
+          action: String(action.type), risk: decision.risk, decision: 'allow', ok: result.ok, ms: elapsed,
+          hwnd: target.hwnd, title: target.title, process: target.process,
+          elementId: action.elementId ? String(action.elementId) : undefined,
+          ...(typeof action.text === 'string' ? { textLength: action.text.length, textHash: hashText(action.text) } : {}),
+          ...(result.ok ? {} : { note: String(result.error ?? '失败') }),
+        });
         if (!result.ok) {
           log.push(`第 ${index + 1}/${actions.length} 步 ${action.type} 失败：${result.error || '未知原因'}（已停止，后续未执行）`);
           return log.join('\n');
@@ -223,12 +250,13 @@ export function createComputerTools(control: DesktopControl, policy = new Deskto
         name: 'computer_app',
         description: [
           '管理本机应用与窗口：list 列出可见窗口，launch 启动程序，focus 切到前台，close 发送关闭。',
+          'reset_killswitch 用于在急停后恢复写操作（确认安全后再调用）。',
           'launch 只接受可执行文件绝对路径、已注册应用名或 URI（如 ms-settings:display），不要用它执行任意命令。',
         ].join(''),
         parameters: {
           type: 'object',
           properties: {
-            op: { type: 'string', description: 'list / launch / focus / close' },
+            op: { type: 'string', description: 'list / launch / focus / close / reset_killswitch' },
             path: { type: 'string', description: 'launch：可执行文件、应用名或 URI' },
             args: { type: 'string', description: 'launch：命令行参数' },
             hwnd: { type: 'number', description: 'focus/close：窗口句柄' },
@@ -248,6 +276,16 @@ export function createComputerTools(control: DesktopControl, policy = new Deskto
     run: async (args, ctx) => {
       if (cancelled(ctx)) return '已取消';
       const op = String(args.op ?? '');
+      if (op === 'reset_killswitch') {
+        deps.killSwitch?.reset();
+        deps.audit?.record({ action: 'killswitch.reset', ok: true });
+        return '急停已解除，写操作恢复';
+      }
+      // 急停期间只读仍可用（排查问题时需要看窗口），写操作一律拒绝
+      if (op !== 'list') {
+        const guarded = deps.killSwitch?.guard();
+        if (guarded) return guarded;
+      }
       if (op === 'list') {
         const result = await control.run('window.list');
         if (!result.ok) return fail(result);

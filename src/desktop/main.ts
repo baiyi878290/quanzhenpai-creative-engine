@@ -1,4 +1,4 @@
-﻿import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, Notification, powerSaveBlocker, session, shell, Tray } from 'electron';
+﻿import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeTheme, net, Notification, powerSaveBlocker, session, shell, Tray } from 'electron';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -74,7 +74,11 @@ import type { DesktopSelfTestKind } from './desktopControl.js';
 import { MCP_CATALOG } from './mcpCatalog.js';
 import { createDesktopTools } from '../tools/desktop.js';
 import { createComputerTools } from '../tools/computer.js';
+import { createFileTools } from '../tools/file.js';
 import { DesktopPolicy, policyFromSettings } from './desktopPolicy.js';
+import { DesktopAudit } from './audit.js';
+import { FileRollback } from './rollback.js';
+import { desktopKillSwitch } from './killSwitch.js';
 import { BOX3D_TOOLS } from '../tools/box3d.js';
 import type { AssistantPermission, AssistantSettings } from './assistant/types.js';
 import { DesktopPet, DEFAULT_PET_SETTINGS, PET_SIZES, type PetSettings } from './pet.js';
@@ -88,7 +92,8 @@ import {
   saveWebSearchConfig,
 } from './webSearch.js';
 import { matteVideo } from './matting.js';
-import { upscaleVideo, upscaleModelAvailable } from './upscaler.js';
+import { upscaleVideoAuto } from './videoUpscale.js';
+import { VideoSrError } from './videoSuperRes.js';
 import { extractSkeleton } from './pose.js';
 
 // 对外品牌已改为「全帧引擎 QuanFrame」：用户数据目录（含 data-dir.json 指针）仍沿用旧名，
@@ -634,14 +639,22 @@ function nativeEnabled(): boolean {
   return readSettings().nativeEnabled === true && desktopControl.available;
 }
 
+/** 桌面审计与文件快照都放在数据根的 assistant 目录下，随数据根迁移 */
+const desktopAudit = new DesktopAudit(path.join(dataDir(), 'assistant', 'desktop-audit.jsonl'));
+const fileRollback = new FileRollback(path.join(dataDir(), 'assistant', 'backups'));
+
 function nativeTools(): AgentTool[] {
   // 3D-BOX 与桌面能力同开关：都是「助手能直接操作本机」的能力面
   if (!nativeEnabled()) return [];
   // 默认下线旧的 desktop_*（坐标式），避免和语义工具面同时出现在模型面前；
   // legacyDesktopTools 开关用于快速回到旧行为
-  const tools = createComputerTools(desktopControl, new DesktopPolicy(policyFromSettings(readSettings() as unknown as Record<string, unknown>)));
+  const tools = createComputerTools(
+    desktopControl,
+    new DesktopPolicy(policyFromSettings(readSettings() as unknown as Record<string, unknown>)),
+    { audit: desktopAudit, killSwitch: desktopKillSwitch },
+  );
   const legacy = readSettings().legacyDesktopTools === true ? createDesktopTools(desktopControl) : [];
-  return [...tools, ...legacy, ...BOX3D_TOOLS];
+  return [...tools, ...createFileTools(fileRollback, desktopAudit), ...legacy, ...BOX3D_TOOLS];
 }
 
 /** 设置页与 info() 用的能力清单：只报脚本是否存在 + 总开关，具体可用性靠自检 */
@@ -6623,6 +6636,13 @@ app.whenReady().then(async () => {
   }
   // 后台预热 Edge-TTS 音色表，避免首次打开音频页等待
   void fetchEdgeVoices().catch(() => { /* 失败时使用内置音色表 */ });
+  // 全局急停：桌面失控时按一次就停掉所有后续写操作（只读不受影响）
+  const killRegistered = globalShortcut.register('Control+Alt+Shift+Escape', () => {
+    desktopKillSwitch.trip('用户按下急停热键 Ctrl+Alt+Shift+Esc');
+    desktopAudit.record({ action: 'killswitch.trip', ok: true, note: '全局热键' });
+    new Notification({ title: '全帧引擎：桌面操作已急停', body: '后续写操作被拒绝。确认安全后可让助手调用 computer_app reset_killswitch 恢复。' }).show();
+  });
+  if (!killRegistered) console.warn('[desktop] 急停热键注册失败（可能被其它程序占用）：Ctrl+Alt+Shift+Esc');
   // 去掉 Electron 默认的 File/Edit/View/Window 菜单栏（浅色横条会破坏深色界面）
   Menu.setApplicationMenu(null);
   // 无边框浮窗自绘标题栏用：最小化发送方所在窗口
@@ -6639,6 +6659,8 @@ app.whenReady().then(async () => {
 });
 app.on('before-quit', () => {
   isQuitting = true;
+  globalShortcut.unregister('Control+Alt+Shift+Escape');
+  desktopControl.dispose();
   assistantWindows.dispose();
   if (assistantPowerBlocker !== null) {
     powerSaveBlocker.stop(assistantPowerBlocker);

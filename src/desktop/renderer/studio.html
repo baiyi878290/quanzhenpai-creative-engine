@@ -690,26 +690,28 @@
   .cv-selbar button:hover{background:var(--gray-650);color:var(--gray-0)}
   .cv-selbar button.danger:hover{background:var(--danger-wash-on-dark);color:var(--danger-ink-soft-on-dark)}
   .cv-selbar-sep{width:1px;height:14px;background:var(--gray-600);margin:0 2px}
-  .cv-node{position:absolute;background:var(--card);border:1px solid var(--border);border-radius:10px;box-shadow:var(--cv-shadow-node);overflow:visible;transition:border-color var(--dur-fast) var(--ease),box-shadow var(--dur-fast) var(--ease)}
-  .cv-node.sel{border-color:var(--cv-accent);box-shadow:0 10px 26px rgba(0,0,0,.55),0 0 0 1px var(--accent-line)}
-  .cv-node .hd{display:flex;align-items:center;gap:6px;height:26px;padding:0 8px;font-size:var(--cv-font-xs);color:var(--sub);background:var(--gray-800);border-bottom:1px solid var(--border);border-radius:9px 9px 0 0;cursor:move;user-select:none}
+  /* ── 节点统一外观（标准 = 视频节点）：深底卡片 + 浮动标题行 + 常显圆形端口 ── */
+  .cv-node{position:absolute;background:var(--gray-950);border:1px solid var(--gray-550);border-radius:10px;box-shadow:0 12px 30px rgba(0,0,0,.5);overflow:visible;transition:border-color var(--dur-fast) var(--ease),box-shadow var(--dur-fast) var(--ease)}
+  .cv-node.sel{border-color:var(--cv-accent);box-shadow:0 12px 30px rgba(0,0,0,.5),0 0 0 1px var(--accent-line)}
+  .cv-node .hd{position:absolute;left:0;right:0;top:-22px;height:22px;display:flex;align-items:center;gap:4px;padding:0 2px;font-size:var(--cv-font-xs);color:#a1a2a7;background:linear-gradient(180deg,rgba(255,255,255,.05),transparent);border:0;border-radius:0;cursor:move;user-select:none}
   .cv-node .hd .dot{width:6px;height:6px;border-radius:50%;background:var(--gray-500)}
-  .cv-node .hd .ty{font-size: var(--fs-2xs);color:var(--gold-strong);border:1px solid var(--gold-line-soft);background:var(--gray-850);border-radius:var(--cv-radius-sm);padding:0 5px;line-height:15px}
-  .cv-node .hd .nm{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  /* 类型角标保留 DOM（门禁按文本断言），视觉上与视频节点一致不显示 */
+  .cv-node .hd .ty{display:none}
+  .cv-node .hd .nm{flex:1;min-width:0;font-size:var(--fs-xs);line-height:22px;color:#a1a2a7;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .cv-node .hd .cv-hd-ic{font-size:var(--fs-2xs);color:var(--gray-400)}
   .cv-node .hd-tagc{font-size: var(--fs-2xs);color:#9ad0b0;border:1px solid #24352c;background:var(--success-wash);border-radius:var(--cv-radius-sm);padding:0 5px;line-height:15px}
   .cv-node .hd-tagbtn{width:16px;height:16px;border-radius:var(--cv-radius-sm);color:var(--gray-300);font-size:var(--cv-font-xs);line-height:1}
   .cv-node .hd-tagbtn:hover{background:var(--gray-650);color:var(--gray-0)}
   .cv-node .cv-tagin{width:64px;background:var(--gray-900);border:1px solid var(--gold-line);border-radius:var(--cv-radius-sm);color:var(--gray-50);font-size:10px;padding:0 4px;outline:none}
-  .cv-node:hover .cv-port{display:block}
-  .cv-node .cv-foot{display:flex;flex-direction:column;gap:6px;padding:8px;border-top:1px solid var(--border);background:var(--gray-850);border-radius:0 0 9px 9px}
-  .cv-node .cv-ta{display:block;width:100%;min-height:40px;background:var(--gray-900);border:1px solid var(--gray-650);border-radius:6px;color:var(--gray-100);font-size: var(--fs-sm);line-height:1.5;padding: 6px 6px;outline:none;resize:vertical;font-family:inherit}
+  .cv-node .cv-foot{display:flex;flex-direction:column;gap:6px;padding:8px;border-top:1px solid var(--gray-550);background:var(--gray-900);border-radius:0 0 9px 9px}
+  .cv-node .cv-ta{display:block;width:100%;min-height:40px;background:var(--gray-900);border:1px solid var(--gray-600);border-radius:7px;color:var(--gray-100);font-size: var(--fs-sm);line-height:1.5;padding: 6px 6px;outline:none;resize:vertical;font-family:inherit}
   .cv-node .cv-ta:focus{border-color:var(--gold-line)}
-  .cv-node .cv-inp{background:var(--gray-900);border:1px solid var(--gray-650);border-radius:6px;color:#e6e6e6;font-size:var(--cv-font-sm);padding: 4px 6px;outline:none}
+  .cv-node .cv-inp{background:var(--gray-900);border:1px solid var(--gray-600);border-radius:7px;color:#e6e6e6;font-size:var(--cv-font-sm);padding: 4px 6px;outline:none}
   .cv-node .cv-row{display:flex;align-items:center;gap:6px}
   .cv-node .cv-gen-note{font-size: var(--fs-xs);color:var(--muted);line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .cv-node .cv-gen-status{font-size: var(--fs-xs);color:var(--muted);line-height:1.5;min-height:16px;word-break:break-word}
-  .cv-node .cv-sel{background:var(--gray-900);border:1px solid var(--gray-650);border-radius:6px;color:#c9c9c9;font-size:var(--cv-font-xs);padding: 2px 4px;outline:none}
-  .cv-node .cv-mini{margin-left:auto;font-size:var(--cv-font-xs);color:var(--gray-100);background:var(--gray-700);border:1px solid var(--gray-600);border-radius:6px;padding:0 10px;height:24px;line-height:22px;white-space:nowrap}
+  .cv-node .cv-sel{background:var(--gray-900);border:1px solid var(--gray-600);border-radius:7px;color:#c9c9c9;font-size:var(--cv-font-xs);padding: 2px 4px;outline:none}
+  .cv-node .cv-mini{margin-left:auto;font-size:var(--cv-font-xs);color:var(--gray-100);background:var(--gray-750);border:1px solid var(--gray-600);border-radius:7px;padding:0 10px;height:26px;line-height:24px;white-space:nowrap}
   .cv-node .cv-mini:hover{background:var(--gray-650)}
   .cv-node .cv-row .cv-mini.primary{margin-left:auto;width:auto;flex:0 0 auto}
   .cv-node .cv-mini.primary{color:#1a1710;background:var(--gold-strong);border-color:#b89a55}
@@ -764,23 +766,15 @@
   .cv-node img{display:block;width:100%;height:auto;pointer-events:none;border-radius:0 0 9px 9px}
   .cv-node .txt{padding:10px;font-size: var(--fs-base);color:var(--gray-100);white-space:pre-wrap;min-height:48px;outline:none;border-radius:0 0 9px 9px}
   .cv-node .ph{display:grid;place-items:center;height:156px;color:#5a5a5a;font-size:var(--cv-font-sm);background:var(--gray-850);border-radius:0 0 9px 9px}
-  .cv-port{position:absolute;top:50%;width:10px;height:10px;margin-top:-5px;border-radius:50%;background:var(--gray-550);border:1px solid var(--gray-400);display:none}
-  .mode-node .cv-port{display:block}
-  .cv-port.in{left:-6px}
-  .cv-port.out{right:-6px;cursor:crosshair}
-  .cv-port.out:hover{background:#c9c9c9}
-  /* 图片与文本节点：标题与常显 + 连接点浮在预览框外侧 */
-  .cv-node.cv-image-node,.cv-node.cv-text-node{border-radius:12px;background:var(--card)}
-  .cv-image-node .hd,.cv-text-node .hd{position:absolute;left:0;right:0;top:-22px;height:22px;padding:0 2px;background:transparent;border:0;border-radius:0;color:var(--sub)}
-  .cv-image-node .hd .ty,.cv-text-node .hd .ty{display:none}
-  .cv-image-node .hd .nm,.cv-text-node .hd .nm{font-size: var(--fs-sm);line-height:22px}
-  .cv-image-node .cv-img-preview{border-radius:11px;max-height:420px;object-fit:contain;background:var(--main)}
-  .cv-image-node .ph.cv-img-preview{height:150px;padding:20px;border-radius:11px;text-align:center;color:var(--muted);background:var(--main)}
-  .cv-node.cv-image-node .cv-port,.cv-node.cv-text-node .cv-port{display:grid;place-items:center;width:22px;height:22px;margin-top:-11px;border:1px solid #555;border-radius:50%;background:var(--gray-700);color:var(--gray-100);font:16px/1 Arial,sans-serif;z-index:2;user-select:none}
-  .cv-image-node .cv-port.in,.cv-text-node .cv-port.in{left:-12px}
-  .cv-image-node .cv-port.out,.cv-text-node .cv-port.out{right:-12px}
-  .cv-image-node .cv-port:hover,.cv-text-node .cv-port:hover{background:var(--gray-550);color:var(--gray-0);border-color:var(--gray-300)}
-  .cv-text-preview{min-height:120px;overflow:hidden;border-radius:11px;background:var(--main);color:var(--text)}
+  /* 端口：全类型统一 18×18 圆形常显（与视频节点一致） */
+  .cv-port{position:absolute;top:50%;display:grid;place-items:center;width:18px;height:18px;margin-top:-9px;border:1px solid var(--gray-500);border-radius:50%;background:var(--gray-750);color:#c9cacd;font:13px/1 Arial,sans-serif;z-index:2;user-select:none}
+  .cv-port.in{left:-9px}
+  .cv-port.out{right:-9px;cursor:crosshair}
+  .cv-port:hover{background:#33353a;color:var(--gray-0);border-color:var(--gray-300)}
+  /* 图片与文本节点：只保留与内容相关的规则，外壳与标题行走统一标准 */
+  .cv-image-node .cv-img-preview{border-radius:9px;max-height:420px;object-fit:contain;background:var(--main)}
+  .cv-image-node .ph.cv-img-preview{height:150px;padding:20px;border-radius:9px;text-align:center;color:var(--muted);background:var(--main)}
+  .cv-text-preview{min-height:120px;overflow:hidden;border-radius:9px;background:var(--main);color:var(--text)}
   .cv-text-preview.is-empty{display:flex;flex-direction:column;justify-content:center;align-items:stretch;gap:6px;height:200px;padding:16px 20px}
   .cv-text-try-title{margin-bottom: var(--space-1);color:var(--muted);font-size: var(--fs-sm);line-height:1.5}
   .cv-text-try{width:100%;padding:4px 8px;border-radius:6px;color:var(--sub);font-size: var(--fs-base);line-height:1.5;text-align:left}
@@ -850,10 +844,7 @@
   .cv-node.cv-video-node::after{content:'';position:absolute;left:0;bottom:0;height:2px;width:var(--p,0%);border-radius:0 0 10px 10px;background:linear-gradient(90deg,var(--gold-warm),var(--gold));opacity:0;transition:width .3s linear,opacity .2s;pointer-events:none}
   .cv-node.cv-video-node[style*="--p"]::after{opacity:1}
   .cv-node.cv-video-node:has(.cv-vid-preview.playing){border-color:rgba(201,169,78,.42);box-shadow:0 12px 30px rgba(0,0,0,.5),inset 0 0 0 1px rgba(201,169,78,.22)}
-  .cv-video-node .hd{position:absolute;left:0;right:0;top:-22px;height:22px;display:flex;align-items:center;gap: 4px;padding:0 2px;background:linear-gradient(180deg,rgba(255,255,255,.05),transparent);border:0;border-radius:0;color:#a1a2a7;cursor:move}
-  .cv-video-node .hd .ty{display:none}
-  .cv-video-node .hd .nm{flex:1;min-width:0;font-size: var(--fs-xs);line-height:22px;color:#a1a2a7;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-  .cv-video-node .hd .cv-v-title-ic{font-size: var(--fs-2xs);color:var(--gray-400)}
+  /* 标题行与端口已由上面的统一规则提供，视频节点不再重复定义 */
   .cv-vid-preview{position:absolute;inset:0;border-radius:9px;overflow:hidden;background:var(--gray-950)}
   .cv-vid-preview::after{content:'';position:absolute;inset:0;background:radial-gradient(120% 90% at 50% 50%,transparent 45%,rgba(0,0,0,.42) 100%);pointer-events:none;z-index:1}
   .cv-vid-media{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:var(--gray-1000);border-radius:0}
@@ -897,10 +888,7 @@
   .cv-vid-try-title{color:var(--gray-400);font-size: var(--fs-xs);line-height:1.7}
   .cv-vid-try-item{height:30px;padding:0 8px;border-radius:7px;text-align:left;color:var(--gray-300);font-size: var(--fs-sm);line-height:30px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .cv-vid-try-item:hover{background:var(--gray-750);color:var(--gray-50)}
-  .cv-node.cv-video-node .cv-port{display:grid;place-items:center;width:18px;height:18px;margin-top:-9px;border:1px solid var(--gray-500);border-radius:50%;background:var(--gray-750);color:#c9cacd;font:13px/1 Arial,sans-serif;z-index:2;user-select:none}
-  .cv-video-node .cv-port.in{left:-9px}
-  .cv-video-node .cv-port.out{right:-9px}
-  .cv-video-node .cv-port:hover{background:#33353a;color:var(--gray-0);border-color:var(--gray-300)}
+  /* 视频节点端口沿用统一 18×18 规则 */
   /* 视频节点悬浮编辑卡片 */
   #cvVideoEditorCard{position:absolute;display:none;width:672px;max-width:min(calc(100vw - 80px),calc(100% - 80px));padding:12px;border:1px solid var(--gray-600);border-radius:16px;background:linear-gradient(180deg,var(--gray-750),var(--gray-800));color:var(--gray-50);box-shadow:0 22px 56px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.07);z-index: var(--z-card);cursor:default}
   #cvVideoEditorCard.show{display:block;animation:cv-card-in .16s cubic-bezier(.2,.8,.2,1)}
@@ -1420,16 +1408,13 @@
   .cv-3d-box-empty{padding:14px 10px;color:var(--muted);font-size:12.5px;line-height:1.6}
   /* 3D-BOX 节点卡片：居中立方体图标 + 打开入口 + 提示词输入 */
   .cv-box3d{position:relative;display:flex;flex-direction:column;gap:6px;padding:10px 12px 12px}
-  .cv-box3d-head{position:absolute;left:2px;top:-24px;display:flex;align-items:center;gap:5px;font-size:12px;line-height:1;color:var(--muted);user-select:none;cursor:default}
-  .cv-box3d-head svg{opacity:.8}
-  .cv-box3d-head .cv-box3d-name{max-width:180px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-  .cv-box3d-art{display:flex;align-items:center;justify-content:center;height:84px;border-radius:12px;background:var(--main);color:var(--text)}
-  .cv-node .cv-box3d-open{margin-left:0;width:100%;height:28px;line-height:26px;text-align:center}
+  /* 3D-BOX 标题改用统一 .hd（类型图标 + 名称），不再自建标题行 */
+  .cv-box3d-art{display:flex;align-items:center;justify-content:center;height:84px;border-radius:9px;background:var(--main);color:var(--text)}
+  .cv-node .cv-box3d-open{margin-left:0;width:100%;height:26px;line-height:24px;text-align:center}
   .cv-box3d-prompt{min-height:44px}
   /* 3D-BOX 创作条：上传 / 画布参考 / 展开 + 描述 + 模型 / 画幅 / 时长 / 生成 */
   .cv-box3d-art.has-cover{background-size:cover;background-position:center;background-repeat:no-repeat;border:1px solid var(--cv-border)}
   .cv-box3d-compose{display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid var(--cv-border);border-radius:10px;background:var(--main)}
-  .cv-node.cv-box3d-node>.hd{display:none}
   .cv-box3d-bar{display:flex;align-items:center;flex-wrap:wrap;gap:5px}
   .cv-box3d-chip{display:inline-flex;align-items:center;justify-content:center;height:24px;padding:0 7px;border:1px solid var(--cv-border);border-radius:7px;background:var(--card);color:var(--cv-text);font-size:11px;line-height:1;white-space:nowrap;cursor:pointer}
   .cv-box3d-chip:hover{background:var(--ctl-hover);border-color:var(--cv-border-strong)}
@@ -1883,7 +1868,9 @@
   :root[data-theme="light"] #cvVideoEditorCard .cv-vid-param-lock,
   :root[data-theme="light"] #cvVideoEditorCard .cv-vid-ref-chip{background:var(--gray-50);color:#66665f}
   :root[data-theme="light"] #cvVideoEditorCard .cv-vid-param-section + .cv-vid-param-section{border-color:#e2e2dc}
-  :root[data-theme="light"] .cv-node.cv-video-node{background:var(--gray-50);border-color:var(--gray-100)}
+  :root[data-theme="light"] .cv-node{background:var(--gray-50);border-color:var(--gray-100)}
+  :root[data-theme="light"] .cv-node .hd .nm{color:#6b6b64}
+  :root[data-theme="light"] .cv-node .hd .cv-hd-ic{color:var(--gray-300)}
   :root[data-theme="light"] .cv-vid-preview{background:var(--gray-50)}
   :root[data-theme="light"] .cv-vid-play{border-left-color:#c9c9c2}
   :root[data-theme="light"] .cv-vid-try-title{color:var(--gray-300)}

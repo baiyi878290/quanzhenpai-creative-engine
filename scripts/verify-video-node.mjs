@@ -1348,9 +1348,11 @@ async function main() {
 
   const p6TempFile = p6 && p6.captureId ? path.join(os.homedir(), 'Documents', 'mCodex Studio', 'capture-temp', `${p6.captureId}.webm`) : '';
 
+  // 版本号取自 package.json，避免每次升版本都要改门禁
+  const appVersion = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
   check(
     'P6 能力清单完整',
-    Boolean(p6 && p6.version === '0.48.0' && p6.localOnly && p6.notifySupported && p6.counts && typeof p6.counts.mcpServers === 'number'),
+    Boolean(p6 && p6.version === appVersion && p6.localOnly && p6.notifySupported && p6.counts && typeof p6.counts.mcpServers === 'number'),
     `${p6 && p6.version} · ${p6 && p6.platform}`,
   );
   check('P6 查询缓存读写清', Boolean(p6 && p6.cacheHit && p6.cacheCleared && p6.cacheMiss));

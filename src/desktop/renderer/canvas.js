@@ -901,17 +901,6 @@
   function box3dNodeBody(node) {
     const body = document.createElement('div');
     body.className = 'cv-box3d';
-    // 卡片左上角的节点名（与 LibTV 一致：斜向展开图标 + 标题，浮在卡片上边缘之外）
-    const head = document.createElement('div');
-    head.className = 'cv-box3d-head';
-    head.innerHTML = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" '
-      + 'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-      + '<path d="M6 2H2v4M10 14h4v-4M14 6V2h-4M2 10v4h4"/>'
-      + '</svg>';
-    const name = document.createElement('span');
-    name.className = 'cv-box3d-name';
-    name.textContent = node.title || '3D-BOX';
-    head.appendChild(name);
     const art = document.createElement('div');
     art.className = 'cv-box3d-art';
     // 封面：上传的参考图或最近一次「截图到节点」的画面；没有就回落立方体图标
@@ -948,7 +937,7 @@
       cv.textTimer = setTimeout(pushHistory, 1200);
     });
     prompt.addEventListener('mousedown', (event) => event.stopPropagation());
-    body.append(head, art, open, tryTitle);
+    body.append(art, open, tryTitle);
     BOX3D_TRIES.forEach((text) => {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -1135,6 +1124,12 @@
     return body;
   }
 
+  /* 统一标题行的类型图标（与视频节点的 ▶ 同一位置、同一字号） */
+  const CV_HD_ICON = {
+    text: '¶', script: '☰', image: '▣', imageGen: '✦', video: '▶',
+    audio: '♪', subject: '☺', box3d: '⬢', director: '◆', table: '▦',
+  };
+
   function renderNode(node) {
     const el = document.createElement('div');
     el.className = 'cv-node';
@@ -1154,7 +1149,9 @@
 
     const head = document.createElement('div');
     head.className = 'hd';
-    head.innerHTML = (node.type === 'video' ? '<span class="cv-v-title-ic" aria-hidden="true">▶</span>' : '') + '<span class="ty"></span><span class="nm"></span>';
+    // 统一标题行：类型图标 + 名称（类型角标保留 DOM，视觉上隐藏）
+    head.innerHTML = '<span class="cv-hd-ic" aria-hidden="true"></span><span class="ty"></span><span class="nm"></span>';
+    head.querySelector('.cv-hd-ic').textContent = CV_HD_ICON[node.type] || '◆';
     head.querySelector('.ty').textContent = typeLabel(node.type);
     const imageIndex = node.type === 'image' ? cv.nodes.filter((item) => item.type === 'image').indexOf(node) + 1 : 0;
     const textIndex = node.type === 'text' ? cv.nodes.filter((item) => item.type === 'text').indexOf(node) + 1 : 0;

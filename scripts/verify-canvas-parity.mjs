@@ -2211,6 +2211,76 @@ async function main() {
       !canvasSrc.includes('当前模型接入不支持图片反推，请配置视觉模型'),
     );
 
+    // 节点外观统一：以视频节点为基准，逐类型比对「卡片壳 / 标题行 / 端口」
+    const styleSeed = {
+      mode: 'canvas',
+      view: { x: 40, y: 80, k: 1 },
+      nodes: [
+        { id: 'st1', type: 'text', x: 20, y: 60, w: 240, h: 120, z: 1, text: '风格基准' },
+        { id: 'st2', type: 'video', x: 300, y: 60, w: 320, h: 180, z: 2 },
+        { id: 'st3', type: 'image', x: 660, y: 60, w: 240, z: 3 },
+        { id: 'st4', type: 'script', x: 20, y: 320, w: 240, h: 180, z: 4, text: '镜头一' },
+        { id: 'st5', type: 'audio', x: 300, y: 320, w: 240, h: 120, z: 5 },
+        { id: 'st6', type: 'subject', x: 560, y: 320, w: 160, h: 180, z: 6, name: '主角' },
+        {
+          id: 'st7', type: 'box3d', x: 740, y: 320, w: 240, z: 7, boxId: '', prompt: '',
+          coverUrl: '', threeDBoxScene: null, ratio: '16:9', duration: -1, model: 'local',
+        },
+      ],
+      edges: [],
+      groups: [],
+      settings: {},
+    };
+    const styleProject = await cdp.evaluate(`api.createProject('style_unify')`);
+    await cdp.evaluate(`api.canvasSave(${JSON.stringify(styleProject.id)}, ${JSON.stringify(styleSeed)})`);
+    await cdp.evaluate(`(() => { try { state.current = { id: ${JSON.stringify(styleProject.id)} }; } catch {} return true; })()`);
+    await cdp.evaluate(`(async () => { await window.mcodexCanvas.enter(); return true; })()`);
+    await sleep(700);
+    const nodeStyle = await cdp.evaluate(`(() => {
+      const read = (el) => {
+        const hd = el.querySelector(':scope > .hd');
+        const port = el.querySelector(':scope > .cv-port');
+        const cs = getComputedStyle(el);
+        const hs = hd ? getComputedStyle(hd) : null;
+        const ps = port ? getComputedStyle(port) : null;
+        const ty = hd ? hd.querySelector('.ty') : null;
+        const ic = hd ? hd.querySelector('.cv-hd-ic') : null;
+        return {
+          type: ty ? ty.textContent.trim() : '',
+          radius: cs.borderRadius,
+          border: cs.borderBottomColor,
+          bg: cs.backgroundColor,
+          hdPos: hs ? hs.position : '',
+          hdTop: hs ? hs.top : '',
+          tyDisplay: ty ? getComputedStyle(ty).display : '',
+          icon: ic ? ic.textContent.trim() : '',
+          portW: ps ? ps.width : '',
+          portH: ps ? ps.height : '',
+          portDisplay: ps ? ps.display : '',
+        };
+      };
+      return [...document.querySelectorAll('.cv-node')].map(read);
+    })()`);
+    const baseStyle = nodeStyle.find((item) => item.type === '视频');
+    const others = nodeStyle.filter((item) => item.type !== '视频');
+    check('节点头部统一为视频节点同款（浮动 -22px + 隐藏类型角标 + 类型图标）',
+      Boolean(baseStyle && others.length >= 5 && nodeStyle.length >= 6
+        && nodeStyle.every((item) => item.hdPos === 'absolute' && item.hdTop === '-22px'
+          && item.tyDisplay === 'none' && item.icon)),
+      JSON.stringify(nodeStyle.map((item) => [item.type, item.hdTop, item.tyDisplay, item.icon])));
+    check('节点卡片壳一致（圆角 / 描边 / 底色取视频节点同值）',
+      Boolean(baseStyle && others.length >= 5
+        && nodeStyle.every((item) => item.radius === baseStyle.radius
+          && item.border === baseStyle.border && item.bg === baseStyle.bg)),
+      JSON.stringify({
+        base: [baseStyle && baseStyle.radius, baseStyle && baseStyle.border, baseStyle && baseStyle.bg],
+        others: others.map((item) => [item.type, item.radius, item.border, item.bg]),
+      }));
+    check('节点端口统一 18×18 圆形常显',
+      Boolean(others.length >= 5 && nodeStyle.every((item) => item.portW === '18px'
+        && item.portH === '18px' && item.portDisplay === 'grid')),
+      JSON.stringify(nodeStyle.map((item) => [item.type, item.portW, item.portH, item.portDisplay])));
+
     check('无渲染脚本异常', cdp.errors.length === 0, cdp.errors.slice(0, 2).join(' / '));
   } finally {
     if (cdp) {

@@ -1,6 +1,7 @@
 import { build } from 'esbuild';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 
 const wantPackage = process.argv.includes('--package');
 
@@ -45,6 +46,47 @@ console.log('启动：npx electron .');
 if (!wantPackage) {
   process.exit(0);
 }
+
+/**
+ * 把专家包按「发布所需最小集合」拷进 pack/，由 electron-builder 带到 resources/pack。
+ * 源目录优先级：AGENT_PACK → 与仓库同级的 quanzhenpai-studio。
+ * 找不到源目录时不中断构建，只写一个说明文件——安装包照出，但缺专家团，
+ * 运行时会走 resolvePackDir() 的兜底并在 UI 里显式提示，不会静默挂空。
+ */
+function syncPack() {
+  const keep = ['.codebuddy-plugin', 'agents', 'references', 'checklists', 'scripts'];
+  const candidates = [process.env.AGENT_PACK, path.resolve('..', 'quanzhenpai-studio')]
+    .filter((dir) => typeof dir === 'string' && dir.length > 0);
+  const source = candidates.find((dir) => fs.existsSync(path.join(dir, '.codebuddy-plugin', 'plugin.json')));
+
+  fs.rmSync('pack', { recursive: true, force: true });
+  fs.mkdirSync('pack', { recursive: true });
+
+  if (!source) {
+    fs.writeFileSync(
+      path.join('pack', 'README.txt'),
+      '本目录由 scripts/build-desktop.mjs 生成。\n打包时未找到专家包（可用 AGENT_PACK 指定源目录）。\n',
+      'utf8',
+    );
+    console.warn('[pack] 未找到专家包源目录，安装包将不带专家团（运行时会在设置页提示）');
+    return;
+  }
+
+  for (const name of keep) {
+    const from = path.join(source, name);
+    if (!fs.existsSync(from)) continue;
+    fs.cpSync(from, path.join('pack', name), { recursive: true });
+  }
+  let meta = {};
+  try {
+    meta = JSON.parse(fs.readFileSync(path.join(source, '.codebuddy-plugin', 'plugin.json'), 'utf8'));
+  } catch {
+    // 元信息读不到不影响拷贝，版本号留空即可
+  }
+  console.log(`\n[pack] 已同步专家包《${meta.displayName?.zh ?? meta.name ?? 'expert-pack'}》v${meta.version ?? '?'} 自 ${source}`);
+}
+
+syncPack();
 
 const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
 const r = spawnSync(npx, [

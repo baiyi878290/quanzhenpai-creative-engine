@@ -2,6 +2,7 @@ import type { ToolSchema } from '../llm.js';
 import type { Pack } from '../pack/loader.js';
 import { editFileTool, listDirTool, readFileTool, searchTool, writeFileTool } from './fs.js';
 import {
+  listInstinctsTool,
   listRolesTool,
   loadRoleTool,
   readKnowledgeTool,
@@ -27,6 +28,7 @@ export const CORE_TOOLS: AgentTool[] = [
 /** 挂载剧组专家包后才提供的工具 */
 export const PACK_TOOLS: AgentTool[] = [
   listRolesTool,
+  listInstinctsTool,
   loadRoleTool,
   readKnowledgeTool,
   searchKnowledgeTool,

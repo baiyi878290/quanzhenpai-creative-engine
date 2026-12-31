@@ -8,11 +8,33 @@ export interface PackRole {
   lead: boolean;
 }
 
+/** 岗位本能：本包 references/instinct-matrix.md 每行一条，七列语义见该文件 §〇 */
+export interface PackInstinct {
+  id: string;
+  name: string;
+  /** 出现什么词、什么现象就该找他 */
+  trigger: string;
+  /** 被叫到默认先交什么 */
+  first: string;
+  /** P0 阻塞 / P1 主责 / P2 复核 / P3 供料 */
+  priority: string;
+  /** 交的东西长什么样 */
+  norm: string;
+  /** 不做什么 */
+  boundary: string;
+  /** 什么情况下必须停手退回 */
+  refuse: string;
+  /** 交给谁、交什么 */
+  handoff: string;
+}
+
 export interface Pack {
   root: string;
   version: string;
   displayName: string;
   roles: PackRole[];
+  /** 本能矩阵解析结果；文件缺失或格式不符时为空数组（不抛错，由调用方判空） */
+  instincts: PackInstinct[];
   hasScripts: boolean;
 }
 
@@ -56,8 +78,50 @@ export function loadPack(dir: string): Pack | null {
     version: String(meta.version ?? ''),
     displayName: meta.displayName?.zh ?? meta.name ?? 'expert-pack',
     roles,
+    instincts: loadInstincts(root),
     hasScripts: fs.existsSync(path.join(root, 'scripts')),
   };
+}
+
+/**
+ * 解析 references/instinct-matrix.md 的七列表格。
+ * 行格式：| `role-id` · 名称 | 触发 | 首产物 | 优先级 | 输出规范 | 边界 | 拒绝条件 | 交接 |
+ * 与 scripts/check_translation.py --matrix 的口径保持一致：列数不是 8 的行直接跳过，
+ * 宁可少一条也不要造出一条字段错位的假数据。
+ */
+export function loadInstincts(root: string): PackInstinct[] {
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(root, 'references', 'instinct-matrix.md'), 'utf8');
+  } catch {
+    return [];
+  }
+  const row = /^\|\s*`([a-z0-9][a-z0-9-]*)`\s*·\s*([^|]+)\|/;
+  const out: PackInstinct[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    const m = row.exec(trimmed);
+    if (!m) continue;
+    const cells = trimmed.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+    if (cells.length !== 8) continue;
+    out.push({
+      id: m[1],
+      name: m[2].trim(),
+      trigger: cells[1],
+      first: cells[2],
+      priority: cells[3],
+      norm: cells[4],
+      boundary: cells[5],
+      refuse: cells[6],
+      handoff: cells[7],
+    });
+  }
+  return out;
+}
+
+/** 按岗位 id 取本能；没有该岗返回 undefined */
+export function instinctOf(pack: Pack, id: string): PackInstinct | undefined {
+  return pack.instincts.find((item) => item.id === id);
 }
 
 export function roleFile(pack: Pack, id: string): string | null {

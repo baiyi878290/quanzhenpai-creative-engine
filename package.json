@@ -31,6 +31,7 @@
     "verify:video-region": "node scripts/verify-video-region.mjs",
     "verify:box3d": "node scripts/verify-box3d.mjs",
     "verify:assistant": "node scripts/verify-assistant-node.mjs",
+    "verify:pack": "tsx scripts/verify-pack-instinct.mjs",
     "fetch:models": "node scripts/fetch-models.mjs",
     "test:assistant": "tsx --test tests/assistant-*.test.ts",
     "benchmark:assistant": "node scripts/benchmark-assistant-node.mjs"
@@ -67,6 +68,10 @@
           "manifest.json",
           "**/*.glb"
         ]
+      },
+      {
+        "from": "pack",
+        "to": "pack"
       },
       {
         "from": "build/icon.ico",

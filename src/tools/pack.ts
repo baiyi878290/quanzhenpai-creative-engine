@@ -10,6 +10,8 @@ const ALLOWED_SCRIPTS = new Set([
   'calc_cost.py',
   'check_consistency.py',
   'check_golden.py',
+  'check_translation.py',
+  'assert_shot.py',
   'evaluate_project.py',
   'measure_shots.py',
 ]);
@@ -168,6 +170,44 @@ export const searchKnowledgeTool: AgentTool = {
 
     if (hits.length === 0) return `未在 ${scope} 找到 "${keyword}"（已扫描 ${scanned} 个文件）。`;
     return hits.join('\n') + (hits.length >= 40 ? '\n...(已截断，请缩小关键词)' : '');
+  },
+};
+
+export const listInstinctsTool: AgentTool = {
+  schema: {
+    type: 'function',
+    function: {
+      name: 'list_instincts',
+      description:
+        '列出各岗位的本能响应规则（触发场景 / 首产物 / 优先级 / 拒绝条件）。接活前先判断该由谁主责，再用 load_role 读该岗完整定义。',
+      parameters: {
+        type: 'object',
+        properties: {
+          keyword: { type: 'string', description: '可选：按触发词或岗位名过滤，如「分镜」「调色」' },
+          priority: { type: 'string', description: '可选：只列某个优先级，P0 / P1 / P2 / P3' },
+        },
+      },
+    },
+  },
+  async run(args, ctx) {
+    const pack = needPack(ctx);
+    if (!pack.instincts.length) {
+      return '该专家包没有本能矩阵（references/instinct-matrix.md 缺失或格式不符），只能退回用 list_roles。';
+    }
+    const keyword = String(args.keyword ?? '').trim();
+    const priority = String(args.priority ?? '').trim().toUpperCase();
+    const rows = pack.instincts.filter((item) => {
+      if (priority && item.priority !== priority) return false;
+      if (!keyword) return true;
+      return [item.id, item.name, item.trigger, item.first].some((value) => value.includes(keyword));
+    });
+    if (!rows.length) {
+      return `没有匹配的岗位（keyword=${keyword || '空'}，priority=${priority || '全部'}）。`;
+    }
+    const body = rows
+      .map((r) => `${r.id}\t${r.name}\t${r.priority}\t触发:${r.trigger}\t首产物:${r.first}\t拒绝:${r.refuse}`)
+      .join('\n');
+    return `${pack.displayName} v${pack.version} 本能矩阵 ${rows.length}/${pack.instincts.length} 条：\n${body}`;
   },
 };
 

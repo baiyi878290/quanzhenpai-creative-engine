@@ -19,3 +19,7 @@ src/desktop/renderer/box3d.bundle.js
 # CC0 模型包：体积以百 MB 计，由 scripts/fetch-models.mjs 抓取，不进版本库
 assets/models/
 assets/asr/
+
+# 专家包发布副本：打包前由 scripts/build-desktop.mjs 从源仓库同步，属生成物；
+# 只忽略根目录的 pack/，否则会误伤 src/pack/
+/pack/

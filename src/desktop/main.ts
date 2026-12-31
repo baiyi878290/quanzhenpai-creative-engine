@@ -216,7 +216,9 @@ function settingsFile(): string {
 
 function defaultSettings(): Settings {
   return {
-    packDir: process.env.AGENT_PACK ?? 'C:\\Users\\Administrator\\Desktop\\quanzhenpai-studio',
+    // 空串＝交给 resolvePackDir() 自动解析（设置 → AGENT_PACK → resources/pack → 仓库内），
+    // 不再写死本机绝对路径：写死会让换机后专家团静默消失
+    packDir: '',
     imageBaseUrl: 'https://api.siliconflow.cn/v1',
     imageModel: 'Kwai-Kolors/Kolors',
     imageKey: '',
@@ -781,9 +783,49 @@ registerAssistantIpc({
   },
 });
 
+/** 包目录解析结果的来源，用于把「为什么没挂上」如实告诉用户 */
+type PackDirSource = 'settings' | 'env' | 'resources' | 'repo' | 'sibling' | 'none';
+
+interface PackDirHit {
+  dir: string;
+  source: PackDirSource;
+}
+
+/**
+ * 专家包目录解析链（优先级从高到低）：
+ *   1. settings.packDir                    用户手动指定
+ *   2. AGENT_PACK                          开发 / CI 注入
+ *   3. resources/pack                      随安装包分发（electron-builder extraResources）
+ *   4. <app>/pack                          仓库内自带
+ *   5. <app>/../quanzhenpai-studio         同机开发时与专家包仓库同级
+ * 判据是「目录内存在 .codebuddy-plugin/plugin.json」，目录存在不算数——
+ * 否则会挂上一个空壳目录，表现为"有包但零角色"。
+ */
+function resolvePackDir(): PackDirHit {
+  const candidates: Array<{ dir: string; source: PackDirSource }> = [
+    { dir: readSettings().packDir, source: 'settings' },
+    { dir: process.env.AGENT_PACK ?? '', source: 'env' },
+    { dir: process.resourcesPath ? path.join(process.resourcesPath, 'pack') : '', source: 'resources' },
+    { dir: path.join(app.getAppPath(), 'pack'), source: 'repo' },
+    { dir: path.join(app.getAppPath(), '..', 'quanzhenpai-studio'), source: 'sibling' },
+  ];
+  for (const item of candidates) {
+    const dir = (item.dir || '').trim();
+    if (!dir) continue;
+    if (!fs.existsSync(path.join(dir, '.codebuddy-plugin', 'plugin.json'))) continue;
+    return { dir: path.resolve(dir), source: item.source };
+  }
+  return { dir: '', source: 'none' };
+}
+
+/** 解析出的包目录；空串表示没找到，调用方必须显式告知用户，不允许静默降级 */
+function packDirResolved(): string {
+  return resolvePackDir().dir;
+}
+
 function currentPack(): Pack | null {
-  const { packDir } = readSettings();
-  return packDir && fs.existsSync(packDir) ? loadPack(packDir) : null;
+  const dir = packDirResolved();
+  return dir ? loadPack(dir) : null;
 }
 
 /** 对话配置：按设置切换云端 OpenAI 兼容接口或本地 Ollama（/v1 兼容层） */
@@ -998,6 +1040,9 @@ ipcMain.handle(CH_IPC.studioInfo, () => {
   } catch {
     // 某些系统不允许读取登录项时仍返回已保存的原值
   }
+  // 专家包只解析一次：currentPack() 每次都要读盘，而这里还要一并带回来源与失败原因
+  const packHit = resolvePackDir();
+  const pack = packHit.dir ? loadPack(packHit.dir) : null;
   return {
     version: app.getVersion(),
     model: cfg.model,
@@ -1010,15 +1055,20 @@ ipcMain.handle(CH_IPC.studioInfo, () => {
     dataRootDefault: defaultDataRoot(),
     dataRootSource: dataRootInfo.source,
     dataRootPending: pendingDataRoot(),
-    packDir: settings.packDir,
+    packDir: packHit.dir,
+    // 来源与失败原因一起下发，UI 才能说清「没挂上」是哪种情况
+    packSource: packHit.source,
+    packError: packHit.source === 'none'
+      ? '未找到专家包：请在设置里指定目录，或把包放到应用 resources/pack'
+      : '',
     imageBaseUrl: settings.imageBaseUrl,
     imageModel: settings.imageModel,
     ollamaUrl: settings.ollamaUrl,
     comfyUrl: settings.comfyUrl,
     comfyDir: settings.comfyDir,
     hasImageKey: Boolean(settings.imageKey || cloud.apiKey),
-    packName: currentPack()?.displayName ?? '',
-    packRoles: currentPack()?.roles.length ?? 0,
+    packName: pack?.displayName ?? '',
+    packRoles: pack?.roles.length ?? 0,
     language: settings.language,
     theme: settings.theme,
     skin: settings.skin,
@@ -1203,7 +1253,10 @@ ipcMain.handle(CH_IPC.studioProjectImport, async (_event, payload: { id: string 
 
 ipcMain.handle(CH_IPC.studioOpen, (_event, payload: { which: 'data' | 'config' | 'pack' | 'path' | 'release'; target?: string }) => {
   if (payload.which === 'data') return shell.openPath(dataDir());
-  if (payload.which === 'pack') return shell.openPath(readSettings().packDir);
+  if (payload.which === 'pack') {
+    const dir = packDirResolved();
+    return dir ? shell.openPath(dir) : '未找到专家包目录';
+  }
   if (payload.which === 'path' && payload.target) return shell.openPath(payload.target);
   if (payload.which === 'release') return shell.openPath(findLocalUpdates().releaseDir);
   const envFile = path.join(app.getPath('home'), '.mcodex', '.env');
@@ -1256,7 +1309,7 @@ ipcMain.handle(CH_IPC.studioPackApply, async (_event, payload: { dir?: string; c
   }
   if (nonEmpty) return { ok: false, error: '该目录不是合规专家包：缺 .codebuddy-plugin/plugin.json' };
   if (payload?.copy !== true) return { ok: false, code: 'empty', error: '目录为空' };
-  const source = readSettings().packDir;
+  const source = packDirResolved();
   if (!source || !fs.existsSync(source)) return { ok: false, error: '当前专家包目录不可用，无法复制' };
   const src = path.resolve(source).toLowerCase();
   const dst = target.toLowerCase();
@@ -1772,9 +1825,9 @@ ipcMain.handle(CH_IPC.settingsStats, () => {
   const stats = collectStorageStats();
   const pack = currentPack();
   let knowledgeFiles = 0;
-  const settings = readSettings();
-  if (settings.packDir && fs.existsSync(settings.packDir)) {
-    const ref = path.join(settings.packDir, 'references');
+  const resolvedDir = packDirResolved();
+  if (resolvedDir) {
+    const ref = path.join(resolvedDir, 'references');
     try {
       knowledgeFiles = fs.readdirSync(ref).filter((f) => f.endsWith('.md')).length;
     } catch {
@@ -2310,7 +2363,10 @@ function readScriptDescription(file: string): string {
 }
 
 ipcMain.handle(CH_IPC.skillsList, () => {
-  const { packDir } = readSettings();
+  const packDir = packDirResolved();
+  if (!packDir) {
+    return { dir: '', scripts: [] as { name: string; desc: string; size: number; internal: boolean }[] };
+  }
   const dir = path.join(packDir, 'scripts');
   let names: string[] = [];
   try {
@@ -2351,7 +2407,11 @@ interface SkillRunRequest {
 
 ipcMain.handle(CH_IPC.skillsRun, (event, payload: SkillRunRequest) => {
   return new Promise<{ ok: boolean; code: number | null; output: string }>((resolve) => {
-    const { packDir } = readSettings();
+    const packDir = packDirResolved();
+    if (!packDir) {
+      resolve({ ok: false, code: null, output: '未找到专家包目录，无法运行脚本' });
+      return;
+    }
     const scriptsDir = path.resolve(path.join(packDir, 'scripts'));
     const name = path.basename(payload.script || '');
     const full = path.join(scriptsDir, name);

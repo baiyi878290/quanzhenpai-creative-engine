@@ -22,6 +22,9 @@ export interface FlowToolDeps {
   killSwitch?: DesktopKillSwitch;
 }
 
+/** 步骤之间的稳定等待：真实 UI 的反应时间，省掉它会在快捷键连发时丢键 */
+const STEP_SETTLE_MS = 140;
+
 export function createFlowTools(control: DesktopControl, registry: AdapterRegistry, deps: FlowToolDeps): AgentTool[] {
   const tool: AgentTool = {
     schema: {
@@ -89,15 +92,38 @@ export function createFlowTools(control: DesktopControl, registry: AdapterRegist
 
       const hwnd = Number(args.hwnd ?? 0);
       const target = await resolveTarget(control, hwnd);
-      // probe：标题不匹配说明当前窗口不是这个应用，直接拒绝而不是盲跑
+      // probe：标题/进程不匹配说明当前窗口不是这个应用，直接拒绝而不是盲跑
       const probeTitle = adapter.probe?.titleIncludes;
       if (probeTitle && !String(target.title ?? '').includes(probeTitle)) {
         return `失败：当前窗口「${target.title || '未知'}」不像 ${adapter.name}（要求标题包含「${probeTitle}」），已拒绝执行`;
       }
+      const probeProcess = adapter.probe?.process ?? [];
+      if (probeProcess.length) {
+        const actual = String(target.process ?? '').toLowerCase().replace(/\.exe$/i, '');
+        const wanted = probeProcess.map((item) => item.toLowerCase().replace(/\.exe$/i, ''));
+        if (!wanted.includes(actual)) {
+          return `失败：当前窗口「${target.title || '未知'}」不属于 ${adapter.name}（要求进程 ${wanted.join('/')}，实际 ${actual || '未知'}），已拒绝执行`;
+        }
+      }
       const windowArgs = hwnd > 0 ? { hwnd } : {};
       const log: string[] = [`适配器 ${adapterId}.${actionName}：共 ${steps.length} 步`];
       for (let index = 0; index < steps.length; index += 1) {
-        const step = steps[index];
+        let step = steps[index];
+        // 按语义找元素：适配器只声明 role/name，elementId 在运行时解析（树每次渲染都会变）
+        if (step.find && !step.elementId) {
+          const located = await control.run('uia.find', {
+            ...windowArgs,
+            depth: 8,
+            ...(step.find.role ? { type: step.find.role } : {}),
+            ...(step.find.name ? { name: step.find.name } : {}),
+            ...(step.find.automationId ? { automationId: step.find.automationId } : {}),
+          });
+          if (!located.ok) {
+            log.push(`第 ${index + 1}/${steps.length} 步 ${step.type} 找不到控件（role=${step.find.role ?? '*'} name=${step.find.name ?? '*'} auto=${step.find.automationId ?? '*'}）：${located.error || '未知原因'}（已停止）`);
+            return log.join('\n');
+          }
+          step = { ...step, elementId: String(located.id) };
+        }
         const decision = deps.policy.evaluate(step.type, { ...target, keys: step.keys });
         if (!decision.allowed) {
           deps.audit?.record({
@@ -108,6 +134,10 @@ export function createFlowTools(control: DesktopControl, registry: AdapterRegist
           return log.join('\n');
         }
         const started = Date.now();
+        // expect.changed 的快照必须在动作之前拍，动作之后拍就比不出差异了
+        const before = step.expect?.changed
+          ? await control.run('uia.observe', { ...windowArgs, depth: 6, diff: false })
+          : null;
         const result = await executeOne(control, step as unknown as Record<string, any>, windowArgs);
         deps.killSwitch?.noteResult(result.ok);
         deps.audit?.record({
@@ -118,6 +148,25 @@ export function createFlowTools(control: DesktopControl, registry: AdapterRegist
         if (!result.ok) {
           log.push(`第 ${index + 1}/${steps.length} 步 ${step.type} 失败：${result.error || '未知原因'}（已停止）`);
           return log.join('\n');
+        }
+        // UI 需要时间响应上一步：连续发 ctrl+l → ctrl+a → 输入时，地址栏还没进编辑态就会丢键
+        await new Promise((resolve) => setTimeout(resolve, STEP_SETTLE_MS));
+        // 适配器声明的 expect 必须真正参与判定，否则「步骤都 ok 但界面没反应」会被当成成功
+        if (step.expect?.changed) {
+          await new Promise((resolve) => setTimeout(resolve, 240));
+          const after = await control.run('uia.observe', { ...windowArgs, depth: 6, diff: true });
+          const diff = (after.diff || {}) as { added?: string[]; removed?: string[]; changed?: string[] };
+          const changed = (diff.added?.length ?? 0) + (diff.removed?.length ?? 0) + (diff.changed?.length ?? 0);
+          if (!before?.ok) {
+            log.push(`第 ${index + 1}/${steps.length} 步 ${step.type} ok（动作前窗口不可观察，跳过变化校验）`);
+            continue;
+          }
+          if (!after.ok || changed === 0) {
+            log.push(`第 ${index + 1}/${steps.length} 步 ${step.type} 后界面无变化（已停止）`);
+            return log.join('\n');
+          }
+          log.push(`第 ${index + 1}/${steps.length} 步 ${step.type} ok，已验证界面变化（${changed} 项）`);
+          continue;
         }
         log.push(`第 ${index + 1}/${steps.length} 步 ${step.type} ok`);
       }

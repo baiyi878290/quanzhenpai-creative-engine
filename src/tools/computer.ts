@@ -349,7 +349,7 @@ export async function executeOne(
     case 'type':
       return control.runLocked('input.type', { ...windowArgs, ...elementId, text: String(action.text ?? '') });
     case 'key':
-      return control.runLocked('input.hotkey', { keys: String(action.keys ?? '') });
+      return control.runLocked('input.hotkey', { ...windowArgs, keys: String(action.keys ?? '') });
     case 'scroll':
       return control.runLocked('input.scroll', { ...windowArgs, ...elementId, ...coords, delta: Number(action.delta ?? 120) });
     case 'drag':
@@ -375,7 +375,7 @@ export async function executeOne(
 }
 
 /** 校验：动作后重新观察，看目标元素或整棵树的指纹是否变化 */
-async function verifyChanged(
+export async function verifyChanged(
   control: DesktopControl,
   windowArgs: Record<string, unknown>,
   action: Record<string, any>,

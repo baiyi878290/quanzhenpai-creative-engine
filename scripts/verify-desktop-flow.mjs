@@ -30,8 +30,21 @@ const notepad = registry.get('notepad');
 check('记事本适配器声明了写入动作', Boolean(notepad?.actions.write_text), Object.keys(notepad?.actions ?? {}).join(','));
 check('按进程名可反查适配器', registry.matchTarget('Notepad.exe', '无标题 - 记事本')?.id === 'notepad',
   String(registry.matchTarget('Notepad', '')?.id));
-check('按标题可反查适配器', registry.matchTarget('java', 'C:\\Downloads - 文件资源管理器')?.id === 'explorer',
-  String(registry.matchTarget('java', 'C:\\Downloads - 文件资源管理器')?.id));
+check('按进程名反查资源管理器（它的标题是文件夹名，不能靠标题匹配）',
+  registry.matchTarget('explorer.exe', 'C:\\Downloads')?.id === 'explorer',
+  String(registry.matchTarget('explorer.exe', 'C:\\Downloads')?.id));
+check('资源管理器适配器用进程探测', (registry.get('explorer')?.probe?.process ?? []).includes('explorer'),
+  JSON.stringify(registry.get('explorer')?.probe ?? {}));
+check('记事本适配器用进程探测（标题随系统语言变化）',
+  (registry.get('notepad')?.probe?.process ?? []).includes('notepad'), JSON.stringify(registry.get('notepad')?.probe ?? {}));
+check('写入动作首步按 role 定位文档区', Boolean(registry.get('notepad')?.actions.write_text.steps[0]?.find?.role),
+  JSON.stringify(registry.get('notepad')?.actions.write_text.steps[0] ?? {}));
+check('新建文件夹前先聚焦列表视图（否则 ctrl+shift+n 被地址栏吃掉）',
+  registry.get('explorer')?.actions.new_folder.steps[0]?.find?.automationId === 'listview',
+  JSON.stringify(registry.get('explorer')?.actions.new_folder.steps[0] ?? {}));
+check('地址栏跳转先全选再输入（避免路径拼接）',
+  (registry.get('explorer')?.actions.open_path.steps ?? []).some((step) => step.keys === 'ctrl+a'),
+  JSON.stringify((registry.get('explorer')?.actions.open_path.steps ?? []).map((step) => step.keys ?? step.type)));
 
 // describe 展开：占位符必须被替换，且不允许把 {{text}} 原样留下
 const control = new DesktopControl(path.join(root, 'scripts', 'desktop', 'desktop-control.ps1'), {
@@ -60,7 +73,8 @@ try {
   const info = await control.run('sys.info');
   const foregroundTitle = String(info.foreground?.title ?? '');
   const refused = await flow.run({ op: 'run', adapter: 'notepad', action: 'write_text', params: { text: 'SHOULD-NOT-TYPE' } }, {});
-  check('probe 不匹配时拒绝执行', foregroundTitle.includes('记事本') ? String(refused).startsWith('适配器') : String(refused).includes('不像 记事本'),
+  check('probe 不匹配时拒绝执行',
+    foregroundTitle.includes('记事本') || foregroundTitle.includes('Notepad') ? String(refused).startsWith('适配器') : String(refused).includes('已拒绝执行'),
     `${foregroundTitle.slice(0, 24)} → ${String(refused).split('\n').join(' | ').slice(0, 90)}`);
 
   // 适配器文件必须是合法 JSON（打包前就能发现坏文件）

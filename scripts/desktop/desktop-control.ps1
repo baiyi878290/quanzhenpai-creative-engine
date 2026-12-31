@@ -313,12 +313,15 @@ try {
 
     'input.type' {
       if ([string]::IsNullOrEmpty($Text)) { throw '输入文本为空' }
+      # 带 Hwnd 时先切前台：否则文本会打进当前前台应用里
+      if ($Hwnd -ne 0) { [void][QFrame.Native]::ForceForeground([IntPtr]$Hwnd) }
       [QFrame.Native]::TypeText($Text)
       Write-Result @{ ok = $true; length = $Text.Length }
     }
 
     'input.hotkey' {
       if ([string]::IsNullOrWhiteSpace($Keys)) { throw '缺少组合键' }
+      if ($Hwnd -ne 0) { [void][QFrame.Native]::ForceForeground([IntPtr]$Hwnd) }
       $map = @{ 'ctrl' = 0x11; 'control' = 0x11; 'shift' = 0x10; 'alt' = 0x12; 'win' = 0x5B; 'enter' = 0x0D; 'tab' = 0x09; 'esc' = 0x1B; 'space' = 0x20; 'up' = 0x26; 'down' = 0x28; 'left' = 0x25; 'right' = 0x27 }
       $parts = $Keys.ToLower().Split('+') | Where-Object { $_ -ne '' }
       $vkList = @()

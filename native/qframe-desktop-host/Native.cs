@@ -115,6 +115,10 @@ internal static class Native
     [DllImport("user32.dll")]
     public static extern bool SetForegroundWindow(IntPtr h);
 
+    // 未文档化但长期可用的前台切换接口：AttachThreadInput 仍失败时兜底
+    [DllImport("user32.dll")]
+    public static extern void SwitchToThisWindow(IntPtr h, bool altTab);
+
     [DllImport("user32.dll")]
     public static extern bool BringWindowToTop(IntPtr h);
 

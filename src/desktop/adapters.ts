@@ -16,7 +16,7 @@ export interface AdapterStep {
   type: string;
   elementId?: string;
   /** 按语义找元素：优先 role+name，找不到时由调用方决定是否降级为坐标 */
-  find?: { role?: string; name?: string };
+  find?: { role?: string; name?: string; automationId?: string };
   x?: number;
   y?: number;
   text?: string;
@@ -40,7 +40,12 @@ export interface Adapter {
   name: string;
   /** 进程名匹配（大小写不敏感，可省 .exe） */
   match: { process?: string[]; titleIncludes?: string };
-  probe?: { titleIncludes?: string; minNodes?: number };
+  /**
+   * 执行前的归属探测：声明的条件必须同时满足，否则 flow 拒绝执行。
+   * 标题探测只适合标题里带固定词的软件（记事本）；资源管理器的标题是「当前文件夹名」，
+   * 用标题探测等于永远不匹配，这类软件应声明 process。
+   */
+  probe?: { titleIncludes?: string; process?: string[]; minNodes?: number };
   actions: Record<string, AdapterAction>;
 }
 

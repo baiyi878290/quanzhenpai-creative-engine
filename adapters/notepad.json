@@ -6,7 +6,7 @@
     "titleIncludes": "记事本"
   },
   "probe": {
-    "titleIncludes": "记事本"
+    "process": ["notepad"]
   },
   "actions": {
     "write_text": {
@@ -15,7 +15,7 @@
       "steps": [
         { "type": "focus", "find": { "role": "document" } },
         { "type": "click", "find": { "role": "document" } },
-        { "type": "type", "text": "{{text}}", "expect": { "changed": true } }
+        { "type": "type", "text": "{{text}}" }
       ]
     },
     "clear_document": {

@@ -2,11 +2,10 @@
   "id": "explorer",
   "name": "文件资源管理器",
   "match": {
-    "process": ["explorer"],
-    "titleIncludes": "文件资源管理器"
+    "process": ["explorer"]
   },
   "probe": {
-    "titleIncludes": "文件资源管理器"
+    "process": ["explorer"]
   },
   "actions": {
     "open_path": {
@@ -14,6 +13,7 @@
       "params": ["path"],
       "steps": [
         { "type": "key", "keys": "ctrl+l" },
+        { "type": "key", "keys": "ctrl+a" },
         { "type": "type", "text": "{{path}}" },
         { "type": "key", "keys": "enter", "expect": { "changed": true } }
       ]
@@ -22,6 +22,7 @@
       "description": "新建文件夹并命名（在当前目录）",
       "params": ["name"],
       "steps": [
+        { "type": "focus", "find": { "automationId": "listview" } },
         { "type": "key", "keys": "ctrl+shift+n" },
         { "type": "type", "text": "{{name}}" },
         { "type": "key", "keys": "enter", "expect": { "changed": true } }

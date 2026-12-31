@@ -185,6 +185,9 @@ internal static class Actions
             // 只解析语义目标，不移动光标也不点击：门禁与排查用它验证定位是否正确
             return new JsonObject { ["ok"] = true, ["x"] = x, ["y"] = y, ["dryRun"] = true };
         }
+        // 语义点击前先把目标窗口顶到前台：坐标是绝对屏幕坐标，被别的窗口盖住就会点错人
+        var owner = Int(args, "hwnd", 0);
+        if (owner != 0) BringToForeground(new IntPtr(owner));
         Native.SetCursorPos(x, y);
         for (var i = 0; i < count; i++)
         {
@@ -221,6 +224,8 @@ internal static class Actions
         if (args["elementId"] is not null)
         {
             (x, y) = Uia.CenterOf(args, Int(args, "hwnd", 0));
+            var owner = Int(args, "hwnd", 0);
+            if (owner != 0) BringToForeground(new IntPtr(owner));
         }
         else
         {
@@ -236,6 +241,9 @@ internal static class Actions
     private static JsonObject TypeText(JsonObject args)
     {
         var text = Str(args, "text") ?? throw new ActionException("BAD_ARGS", "缺少 text");
+        // 带了 hwnd 就先把目标窗口顶到前台：否则文本会打进当前前台应用里
+        var hwnd = Int(args, "hwnd", 0);
+        if (hwnd != 0) BringToForeground(new IntPtr(hwnd));
         if (args["elementId"] is not null)
         {
             // 先聚焦目标控件，再注入文本，避免打到上一个前台窗口
@@ -258,6 +266,9 @@ internal static class Actions
     private static JsonObject Hotkey(JsonObject args)
     {
         var spec = Str(args, "keys") ?? throw new ActionException("BAD_ARGS", "缺少 keys");
+        // 组合键发给前台窗口：带 hwnd 时先切过去，避免把 ctrl+l 这类键发到别的应用
+        var hwnd = Int(args, "hwnd", 0);
+        if (hwnd != 0) BringToForeground(new IntPtr(hwnd));
         var (modifiers, key) = ParseHotkey(spec);
         var downs = new List<Native.INPUT>();
         foreach (var vk in modifiers) downs.Add(Native.Key(vk, false));
@@ -313,20 +324,47 @@ internal static class Actions
     private static JsonObject WindowFocus(JsonObject args)
     {
         var hWnd = ResolveWindow(args);
+        BringToForeground(hWnd);
+        return new JsonObject
+        {
+            ["ok"] = true,
+            ["hwnd"] = hWnd.ToInt64(),
+            ["title"] = Native.TitleOf(hWnd),
+            // 前台锁会让 SetForegroundWindow 静默失败，调用方必须按这个字段判断是否真的切过去了
+            ["foreground"] = Native.GetForegroundWindow() == hWnd,
+        };
+    }
+
+    /** 真正把窗口顶到前台：逐级升级手段并核验，避免「返回 ok 但根本没切过去」 */
+    private static bool BringToForeground(IntPtr hWnd)
+    {
+        if (Native.GetForegroundWindow() == hWnd) return true;
         if (Native.IsIconic(hWnd)) Native.ShowWindow(hWnd, Native.SW_RESTORE);
         Native.BringWindowToTop(hWnd);
-        if (!Native.SetForegroundWindow(hWnd))
-        {
-            // 前台锁定：把当前线程输入挂到前台线程上再重试一次
-            var foreground = Native.GetForegroundWindow();
-            var fgThread = Native.GetWindowThreadProcessId(foreground, out _);
-            var self = Native.GetCurrentThreadId();
-            Native.AttachThreadInput(self, fgThread, true);
-            Native.SetForegroundWindow(hWnd);
-            Native.AttachThreadInput(self, fgThread, false);
-        }
+        Native.SetForegroundWindow(hWnd);
+        if (Native.GetForegroundWindow() == hWnd) return true;
+
+        // 经典做法：把本线程输入分别挂到前台线程与目标线程上，再抢一次
+        var foreground = Native.GetForegroundWindow();
+        var fgThread = Native.GetWindowThreadProcessId(foreground, out _);
+        var targetThread = Native.GetWindowThreadProcessId(hWnd, out _);
+        var self = Native.GetCurrentThreadId();
+        Native.AttachThreadInput(self, fgThread, true);
+        Native.AttachThreadInput(self, targetThread, true);
+        Native.BringWindowToTop(hWnd);
+        Native.SetForegroundWindow(hWnd);
         Native.SetFocus(hWnd);
-        return new JsonObject { ["ok"] = true, ["hwnd"] = hWnd.ToInt64(), ["title"] = Native.TitleOf(hWnd) };
+        Native.AttachThreadInput(self, targetThread, false);
+        Native.AttachThreadInput(self, fgThread, false);
+        if (Native.GetForegroundWindow() == hWnd) return true;
+
+        Native.SwitchToThisWindow(hWnd, true);
+        if (Native.GetForegroundWindow() == hWnd) return true;
+
+        // 最后手段：Windows 只让「刚收到输入」的进程抢前台，用一次无害的 ALT 轻敲解锁
+        Native.SendInputs(Native.Key(0x12, false), Native.Key(0x12, true));
+        Native.SetForegroundWindow(hWnd);
+        return Native.GetForegroundWindow() == hWnd;
     }
 
     private static JsonObject WindowClose(JsonObject args)

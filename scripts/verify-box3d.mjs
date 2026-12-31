@@ -1024,6 +1024,8 @@ async function main() {
         nodeId: card ? card.dataset.id : '',
         type: card ? card.querySelector('.hd .ty').textContent.trim() : '',
         svg: Boolean(box.querySelector('.cv-box3d-art svg')),
+        headIcon: Boolean(box.querySelector('.cv-box3d-head svg')),
+        headText: (() => { const el = box.querySelector('.cv-box3d-head .cv-box3d-name'); return el ? el.textContent.trim() : ''; })(),
         openText: open ? open.textContent.trim() : '',
         tryTitle: title ? title.textContent.trim() : '',
         tries,
@@ -1042,6 +1044,9 @@ async function main() {
         && nodeCard.ports === 2 && nodeCard.portsIn === 1 && nodeCard.portsOut === 1),
       JSON.stringify({ svg: nodeCard.svg, open: nodeCard.openText, title: nodeCard.tryTitle, tries: nodeCard.tries.length, ports: `${nodeCard.portsIn}in/${nodeCard.portsOut}out` }));
 
+    check('3D-BOX 节点卡片带节点名标题行（展开图标 + 3D-BOX）',
+      Boolean(nodeCard.headIcon && nodeCard.headText === '3D-BOX'),
+      JSON.stringify({ icon: nodeCard.headIcon, text: nodeCard.headText }));
     const SUGGESTIONS = ['预演一段城市街头的警匪追车戏', '环绕香水瓶运镜，预演产品广告', '用多个镜头预演古装庭院对峙戏'];
     check('3D-BOX 节点三条建议词逐字一致',
       JSON.stringify(nodeCard.tries) === JSON.stringify(SUGGESTIONS), nodeCard.tries.join(' / '));

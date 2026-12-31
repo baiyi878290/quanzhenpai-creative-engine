@@ -1409,7 +1409,10 @@
   .cv-3d-box-del:hover{border-color:#c0554f;color:#e06a63}
   .cv-3d-box-empty{padding:14px 10px;color:var(--muted);font-size:12.5px;line-height:1.6}
   /* 3D-BOX 节点卡片：居中立方体图标 + 打开入口 + 提示词输入 */
-  .cv-box3d{display:flex;flex-direction:column;gap:6px;padding:10px 12px 12px}
+  .cv-box3d{position:relative;display:flex;flex-direction:column;gap:6px;padding:10px 12px 12px}
+  .cv-box3d-head{position:absolute;left:2px;top:-24px;display:flex;align-items:center;gap:5px;font-size:12px;line-height:1;color:var(--muted);user-select:none;cursor:default}
+  .cv-box3d-head svg{opacity:.8}
+  .cv-box3d-head .cv-box3d-name{max-width:180px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
   .cv-box3d-art{display:flex;align-items:center;justify-content:center;height:84px;border-radius:12px;background:var(--main);color:var(--text)}
   .cv-node .cv-box3d-open{margin-left:0;width:100%;height:28px;line-height:26px;text-align:center}
   .cv-box3d-prompt{min-height:44px}

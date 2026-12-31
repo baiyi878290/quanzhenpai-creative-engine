@@ -770,6 +770,17 @@
   function box3dNodeBody(node) {
     const body = document.createElement('div');
     body.className = 'cv-box3d';
+    // 卡片左上角的节点名（与 LibTV 一致：斜向展开图标 + 标题，浮在卡片上边缘之外）
+    const head = document.createElement('div');
+    head.className = 'cv-box3d-head';
+    head.innerHTML = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" '
+      + 'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+      + '<path d="M6 2H2v4M10 14h4v-4M14 6V2h-4M2 10v4h4"/>'
+      + '</svg>';
+    const name = document.createElement('span');
+    name.className = 'cv-box3d-name';
+    name.textContent = node.title || '3D-BOX';
+    head.appendChild(name);
     const art = document.createElement('div');
     art.className = 'cv-box3d-art';
     art.innerHTML = box3dIconSvg();
@@ -798,7 +809,7 @@
       cv.textTimer = setTimeout(pushHistory, 1200);
     });
     prompt.addEventListener('mousedown', (event) => event.stopPropagation());
-    body.append(art, open, tryTitle);
+    body.append(head, art, open, tryTitle);
     BOX3D_TRIES.forEach((text) => {
       const btn = document.createElement('button');
       btn.type = 'button';

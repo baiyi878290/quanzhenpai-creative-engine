@@ -15,6 +15,8 @@
  * 8. 模型库与云建模：model.list/add/remove、模型包 GLB 结构自洽与抽样加载、
  *    gen3d 未配置拒绝与 mock 全链路、高斯泼溅背景位两种格式；
  * 9. 3D-BOX 节点与多盒管理：卡片元素与三条建议词、建议词写入 prompt、
+ *    创作条控件（上传 / 画布参考 / 展开 / 模型 / 画幅 / 时长 / 生成）、画幅切换后封面按 9:16 裁切、
+ *    生成按描述真跑一段本地预演运镜并写进 threeDBoxScene、
  *    空集合自动建盒并写回 boxId、组集合下拉 / 创建 / 全部列表 / 删除 / 切换落盘、
  *    删除被引用盒与 boxId 失效时的统一提示；全程无渲染脚本异常。
  *
@@ -1030,6 +1032,19 @@ async function main() {
         tryTitle: title ? title.textContent.trim() : '',
         tries,
         textarea: Boolean(box.querySelector('textarea.cv-box3d-prompt')),
+        compose: Boolean(box.querySelector('.cv-box3d-compose')),
+        chips: [...box.querySelectorAll('.cv-box3d-compose .cv-box3d-chip')].map((el) => el.textContent.trim()),
+        placeholder: (() => { const ta = box.querySelector('textarea.cv-box3d-prompt'); return ta ? ta.placeholder : ''; })(),
+        model: (() => {
+          const sel = box.querySelector('select.cv-box3d-model');
+          return sel ? [...sel.options].filter((opt) => !opt.disabled).map((opt) => opt.textContent.trim()) : [];
+        })(),
+        cloudDisabled: (() => {
+          const sel = box.querySelector('select.cv-box3d-model');
+          const opt = sel ? [...sel.options].find((item) => item.value === 'cloud') : null;
+          return Boolean(opt && opt.disabled);
+        })(),
+        runText: (() => { const el = box.querySelector('.cv-box3d-run'); return el ? el.textContent.trim() : ''; })(),
         ports: ports.length,
         portsIn: ports.filter((name) => /(^|\\s)in(\\s|$)/.test(name)).length,
         portsOut: ports.filter((name) => /(^|\\s)out(\\s|$)/.test(name)).length,
@@ -1050,6 +1065,50 @@ async function main() {
     const SUGGESTIONS = ['预演一段城市街头的警匪追车戏', '环绕香水瓶运镜，预演产品广告', '用多个镜头预演古装庭院对峙戏'];
     check('3D-BOX 节点三条建议词逐字一致',
       JSON.stringify(nodeCard.tries) === JSON.stringify(SUGGESTIONS), nodeCard.tries.join(' / '));
+
+    // 创作条：参照画布 3D-BOX 卡片的整条控件（上传 / 画布参考 / 展开 / 描述 / 模型 / 画幅 / 时长 / 生成）
+    check('3D-BOX 卡片创作条控件齐全',
+      Boolean(nodeCard.compose
+        && nodeCard.chips.includes('＋ 上传')
+        && nodeCard.chips.some((text) => text.startsWith('▧ 画布参考'))
+        && nodeCard.chips.includes('⤢')
+        && nodeCard.placeholder === '自由描述想要的场景或影片内容...'
+        && nodeCard.model.length === 1
+        && nodeCard.cloudDisabled
+        && nodeCard.chips.includes('▭ 16:9')
+        && nodeCard.chips.includes('自动时长 ⌄')
+        && nodeCard.runText === '⚡ 生成'),
+      JSON.stringify({ chips: nodeCard.chips, placeholder: nodeCard.placeholder, model: nodeCard.model, run: nodeCard.runText }));
+
+    const composeToggle = await cdp.evaluate(`(() => {
+      const box = document.querySelector('.cv-node .cv-box3d');
+      const chip = (text) => [...box.querySelectorAll('.cv-box3d-chip')].find((el) => el.textContent.trim() === text);
+      const ratio = chip('▭ 16:9');
+      if (ratio) ratio.click();
+      const duration = chip('自动时长 ⌄');
+      if (duration) duration.click();
+      const expand = chip('⤢');
+      if (expand) expand.click();
+      return {
+        chips: [...box.querySelectorAll('.cv-box3d-chip')].map((el) => el.textContent.trim()),
+        expanded: box.querySelector('.cv-box3d-compose').classList.contains('expanded'),
+      };
+    })()`);
+    check('画幅 / 时长可切换，展开按钮真的撑开输入框',
+      Boolean(composeToggle.chips.includes('▭ 9:16') && composeToggle.chips.includes('3 秒 ⌄') && composeToggle.expanded),
+      JSON.stringify(composeToggle));
+
+    const emptyRun = await cdp.evaluate(`(() => {
+      const btn = document.querySelector('.cv-node .cv-box3d .cv-box3d-run');
+      if (btn) btn.click();
+      return {
+        toast: document.getElementById('toast').textContent.trim(),
+        open: document.getElementById('cv3DView').classList.contains('show'),
+      };
+    })()`);
+    check('描述为空时点生成只提示，不打开视口',
+      Boolean(emptyRun.toast === '先描述要预演的场景或影片内容' && emptyRun.open === false),
+      JSON.stringify(emptyRun));
 
     const SUGGEST = SUGGESTIONS[1];
     const suggestion = await cdp.evaluate(`(() => {
@@ -1125,19 +1184,63 @@ async function main() {
     const cover = await cdp.evaluate(`(async () => {
       const shot = document.getElementById('cv3DShot');
       if (shot) shot.click();
+      const measure = async (src) => {
+        const img = new Image();
+        img.src = src;
+        try { await img.decode(); } catch { return { w: 0, h: 0 }; }
+        return { w: img.width, h: img.height };
+      };
       for (let i = 0; i < 40; i += 1) {
         await new Promise((r) => setTimeout(r, 150));
         const data = await api.canvasLoad(${JSON.stringify(project.id)});
         const nodes = (data && (data.data?.nodes || data.nodes)) || [];
         const found = nodes.find((item) => item.id === ${JSON.stringify(nodeCard.nodeId)});
         if (found && found.coverUrl) {
-          return { coverUrl: found.coverUrl, status: document.getElementById('cv3DStatus').textContent.trim() };
+          return {
+            coverUrl: found.coverUrl,
+            status: document.getElementById('cv3DStatus').textContent.trim(),
+            size: await measure(found.coverUrl),
+          };
         }
       }
-      return { coverUrl: '', status: document.getElementById('cv3DStatus').textContent.trim() };
+      return { coverUrl: '', status: document.getElementById('cv3DStatus').textContent.trim(), size: { w: 0, h: 0 } };
     })()`);
     check('导出视口后节点 coverUrl 写入封面',
-      Boolean(cover.coverUrl), JSON.stringify(cover).slice(0, 160));
+      Boolean(cover.coverUrl), JSON.stringify({ url: cover.coverUrl }).slice(0, 160));
+    // 画幅不是装饰字段：9:16 导出的封面必须是 720×1280
+    check('封面按画幅 9:16 裁切为 720×1280',
+      Boolean(cover.size && cover.size.w === 720 && cover.size.h === 1280),
+      JSON.stringify(cover.size));
+
+    // 有描述时点「生成」：走本地预演（真跑一段环绕运镜），不伪造云端产物
+    const previewRun = await cdp.evaluate(`(async () => {
+      const btn = document.querySelector('.cv-node .cv-box3d .cv-box3d-run');
+      if (btn) btn.click();
+      const status = () => document.getElementById('cv3DStatus').textContent.trim();
+      for (let i = 0; i < 80; i += 1) {
+        await new Promise((r) => setTimeout(r, 200));
+        const text = status();
+        if (text.startsWith('预演完成') || text.startsWith('预演未完成')) break;
+      }
+      return { status: status(), frames: window.QFrame3D.debug().frames };
+    })()`);
+    check('有描述时点生成会真跑一段本地预演运镜',
+      Boolean(previewRun.status.startsWith('预演完成') && previewRun.frames > 0),
+      JSON.stringify(previewRun));
+
+    await sleep(2400);
+    const sceneRound = await cdp.evaluate(`(async () => {
+      const data = await api.canvasLoad(${JSON.stringify(project.id)});
+      const nodes = (data && (data.data?.nodes || data.nodes)) || [];
+      return nodes.find((item) => item.id === ${JSON.stringify(nodeCard.nodeId)}) || null;
+    })()`);
+    check('画幅 / 时长 / 模型随预演写进 threeDBoxScene 快照',
+      Boolean(sceneRound && sceneRound.threeDBoxScene
+        && sceneRound.threeDBoxScene.ratio === '9:16'
+        && sceneRound.threeDBoxScene.duration === 3
+        && sceneRound.threeDBoxScene.model === 'local'
+        && sceneRound.threeDBoxScene.prompt === SUGGEST),
+      JSON.stringify(sceneRound?.threeDBoxScene || null).slice(0, 200));
 
     const chrome = await cdp.evaluate(`(() => {
       const byId = (id) => document.getElementById(id);

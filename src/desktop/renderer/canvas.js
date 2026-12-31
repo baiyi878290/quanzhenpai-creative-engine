@@ -757,6 +757,44 @@
     '用多个镜头预演古装庭院对峙戏',
   ];
 
+  /* 创作条参数：画幅决定导出尺寸，时长决定「生成」时预演运镜的长度 */
+  const BOX3D_RATIOS = [
+    { key: '16:9', size: [1280, 720] },
+    { key: '9:16', size: [720, 1280] },
+    { key: '1:1', size: [1024, 1024] },
+  ];
+  const BOX3D_DURATIONS = [
+    { value: -1, label: '自动时长', ms: 2400 },
+    { value: 3, label: '3 秒', ms: 3000 },
+    { value: 5, label: '5 秒', ms: 5000 },
+  ];
+  const BOX3D_MODELS = [{ value: 'local', label: '本地 3D-BOX 预演' }];
+
+  function box3dRatioOf(node) {
+    const key = String((node && node.ratio) || '16:9');
+    return BOX3D_RATIOS.find((item) => item.key === key) || BOX3D_RATIOS[0];
+  }
+
+  function box3dDurationOf(node) {
+    const value = Number(node && node.duration);
+    return BOX3D_DURATIONS.find((item) => item.value === (Number.isFinite(value) ? value : -1)) || BOX3D_DURATIONS[0];
+  }
+
+  /** 创作条上的一枚胶囊按钮；按下不落到节点拖拽与框选 */
+  function box3dChip(label, title) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cv-box3d-chip';
+    btn.textContent = label;
+    btn.title = title;
+    btn.setAttribute('aria-label', title);
+    btn.addEventListener('mousedown', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    return btn;
+  }
+
   /** 内联 SVG：立方体 + 底座，深色描边，不引外部图片 */
   function box3dIconSvg() {
     return '<svg viewBox="0 0 56 56" width="48" height="48" fill="none" stroke="currentColor" '
@@ -783,7 +821,14 @@
     head.appendChild(name);
     const art = document.createElement('div');
     art.className = 'cv-box3d-art';
-    art.innerHTML = box3dIconSvg();
+    // 封面：上传的参考图或最近一次「截图到节点」的画面；没有就回落立方体图标
+    const paintCover = () => {
+      const cover = String(node.coverUrl || '');
+      art.style.backgroundImage = cover ? `url("${cover.replace(/"/g, '%22')}")` : '';
+      art.classList.toggle('has-cover', Boolean(cover));
+      art.innerHTML = cover ? '' : box3dIconSvg();
+    };
+    paintCover();
     const open = document.createElement('button');
     open.type = 'button';
     open.className = 'cv-mini primary cv-box3d-open';
@@ -800,7 +845,8 @@
     const prompt = document.createElement('textarea');
     prompt.className = 'cv-ta cv-box3d-prompt';
     prompt.rows = 2;
-    prompt.placeholder = '描述要在 3D-BOX 里预演的镜头…';
+    prompt.placeholder = '自由描述想要的场景或影片内容...';
+    prompt.setAttribute('aria-label', '描述 3D-BOX 场景');
     prompt.value = node.prompt || '';
     prompt.addEventListener('input', () => {
       node.prompt = prompt.value;
@@ -831,7 +877,172 @@
       };
       body.appendChild(btn);
     });
-    body.appendChild(prompt);
+
+    /* ── 创作条：上传 / 画布参考 / 展开 / 描述 / 模型 / 画幅 / 时长 / 生成 ── */
+    const compose = document.createElement('div');
+    compose.className = 'cv-box3d-compose';
+
+    const barTop = document.createElement('div');
+    barTop.className = 'cv-box3d-bar';
+
+    const upload = box3dChip('＋ 上传', '上传图片作为 3D-BOX 参考图，并更新卡片封面');
+    upload.onclick = async (event) => {
+      event.stopPropagation();
+      const id = projectId();
+      if (!id) return toast('先打开或新建一个项目');
+      try {
+        const files = await api.canvasImport(id);
+        const file = (files || []).find((item) => item.kind === 'image');
+        if (!file) return toast('没有选中图片文件');
+        node.coverUrl = file.path;
+        paintCover();
+        pushHistory();
+        scheduleSave();
+        toast('已上传参考图，卡片封面已更新');
+      } catch (err) {
+        toast('上传失败：' + (err && err.message ? err.message : String(err)));
+      }
+      return undefined;
+    };
+
+    // 画布参考：从画布已有图片节点里挑，最多 3 张，写回 refIds
+    const refWrap = document.createElement('div');
+    refWrap.className = 'cv-img-pop-wrap cv-box3d-wrap';
+    const refBtn = box3dChip('▧ 画布参考', '选择画布图片节点作为预演参考图（最多 3 张）');
+    const refPop = document.createElement('div');
+    refPop.className = 'cv-pop cv-img-pop cv-img-tool-pop cv-box3d-ref-pop';
+    const refIds = () => (Array.isArray(node.refIds) ? node.refIds.filter(Boolean) : []);
+    const paintRef = () => {
+      const count = refIds().length;
+      refBtn.textContent = count ? `▧ 画布参考 ${count}/3` : '▧ 画布参考';
+    };
+    const paintRefMenu = () => {
+      refPop.replaceChildren();
+      const images = cv.nodes.filter((item) => item.type === 'image' && item.src && item.id !== node.id);
+      if (!images.length) {
+        const empty = document.createElement('div');
+        empty.className = 'cv-pop-row';
+        empty.textContent = '画布中还没有可用图片节点';
+        refPop.appendChild(empty);
+        return;
+      }
+      images.forEach((item) => {
+        const on = refIds().includes(item.id);
+        const choice = document.createElement('button');
+        choice.type = 'button';
+        choice.className = 'cv-img-choice' + (on ? ' on' : '');
+        choice.textContent = (on ? '✓ ' : '') + (item.title || '图片节点');
+        choice.title = item.src;
+        choice.onclick = (event) => {
+          event.stopPropagation();
+          const next = refIds().filter((ref) => ref !== item.id);
+          if (!on) {
+            if (next.length >= 3) return toast('画布参考最多选择 3 张');
+            next.push(item.id);
+          }
+          node.refIds = next;
+          paintRef();
+          paintRefMenu();
+          pushHistory();
+          scheduleSave();
+          return undefined;
+        };
+        refPop.appendChild(choice);
+      });
+    };
+    paintRef();
+    refBtn.onclick = (event) => {
+      event.stopPropagation();
+      paintRefMenu();
+      toggleImageNodePopover(refPop);
+    };
+    refWrap.append(refBtn, refPop);
+
+    const expand = box3dChip('⤢', '展开输入框');
+    expand.classList.add('cv-box3d-expand');
+    expand.onclick = (event) => {
+      event.stopPropagation();
+      const on = compose.classList.toggle('expanded');
+      expand.classList.toggle('on', on);
+      expand.title = on ? '收起输入框' : '展开输入框';
+      // 卡片高度变了，重算节点尺寸与连线
+      requestAnimationFrame(() => {
+        const el = document.querySelector(`.cv-node[data-id="${node.id}"]`);
+        if (el) cv.sizes[node.id] = { w: el.offsetWidth, h: el.offsetHeight };
+        drawEdges();
+        positionEditorCards();
+      });
+    };
+    barTop.append(upload, refWrap, expand);
+
+    const barBottom = document.createElement('div');
+    barBottom.className = 'cv-box3d-bar cv-box3d-bar-bottom';
+
+    const model = document.createElement('select');
+    model.className = 'cv-box3d-select cv-box3d-model';
+    model.title = '3D-BOX 由本地 QFrame3D 实时渲染；云端 3D 生成模型未接入';
+    BOX3D_MODELS.forEach((item) => {
+      const option = document.createElement('option');
+      option.value = item.value;
+      option.textContent = item.label;
+      model.appendChild(option);
+    });
+    const cloudModel = document.createElement('option');
+    cloudModel.value = 'cloud';
+    cloudModel.textContent = '云端 3D 生成（未接入）';
+    cloudModel.disabled = true;
+    model.appendChild(cloudModel);
+    model.value = BOX3D_MODELS.some((item) => item.value === node.model) ? node.model : 'local';
+    model.addEventListener('mousedown', (event) => event.stopPropagation());
+    model.onchange = () => {
+      node.model = model.value;
+      pushHistory();
+      scheduleSave();
+    };
+
+    const ratio = box3dChip(`▭ ${box3dRatioOf(node).key}`,
+      `画幅比例：决定「截图到节点 / 保存截图」的输出尺寸（当前 ${box3dRatioOf(node).size.join('×')}）`);
+    ratio.onclick = (event) => {
+      event.stopPropagation();
+      const index = BOX3D_RATIOS.indexOf(box3dRatioOf(node));
+      const next = BOX3D_RATIOS[(index + 1) % BOX3D_RATIOS.length];
+      node.ratio = next.key;
+      ratio.textContent = `▭ ${next.key}`;
+      ratio.title = `画幅比例：决定「截图到节点 / 保存截图」的输出尺寸（当前 ${next.size.join('×')}）`;
+      pushHistory();
+      scheduleSave();
+      toast(`画幅改为 ${next.key}`);
+    };
+
+    const duration = box3dChip(`${box3dDurationOf(node).label} ⌄`, '预演时长：决定「生成」时环绕运镜的长度');
+    duration.onclick = (event) => {
+      event.stopPropagation();
+      const index = BOX3D_DURATIONS.indexOf(box3dDurationOf(node));
+      const next = BOX3D_DURATIONS[(index + 1) % BOX3D_DURATIONS.length];
+      node.duration = next.value;
+      duration.textContent = `${next.label} ⌄`;
+      pushHistory();
+      scheduleSave();
+      toast(next.value === -1 ? '时长改为自动' : `时长改为 ${next.value} 秒`);
+    };
+
+    const run = document.createElement('button');
+    run.type = 'button';
+    run.className = 'cv-box3d-run';
+    run.textContent = '⚡ 生成';
+    run.title = '按当前描述、画幅与时长生成 3D-BOX 预演（本地 QFrame3D 渲染 + 环绕运镜）';
+    run.addEventListener('mousedown', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    run.onclick = (event) => {
+      event.stopPropagation();
+      void box3dPreview(node);
+    };
+
+    barBottom.append(model, ratio, duration, run);
+    compose.append(barTop, prompt, barBottom);
+    body.appendChild(compose);
     return body;
   }
 
@@ -847,6 +1058,8 @@
     if (node.type === 'image') el.classList.add('cv-image-node');
     if (node.type === 'text') el.classList.add('cv-text-node');
     if (node.type === 'video') el.classList.add('cv-video-node');
+    // 3D-BOX 卡片自带标题行，隐藏通用节点头避免「3D-BOX」重复三遍
+    if (node.type === 'box3d') el.classList.add('cv-box3d-node');
     if (node.type === 'image' || node.type === 'video') applyNodeCamera(el, node);
     if (node.locked) el.classList.add('locked');
 
@@ -7645,7 +7858,7 @@
       addNode({ id: uuid(), type: 'director', title: '导演台', camera: { pan: 0, tilt: 0, zoom: 100 }, x: spot.x, y: spot.y, w: 300 });
     } else if (kind === 'box3d') {
       const spot = freeSpot(280, 300);
-      const node = addNode({ id: uuid(), type: 'box3d', title: '3D-BOX', boxId: '', prompt: '', coverUrl: '', threeDBoxScene: null, x: spot.x, y: spot.y, w: 280 });
+      const node = addNode({ id: uuid(), type: 'box3d', title: '3D-BOX', boxId: '', prompt: '', coverUrl: '', threeDBoxScene: null, ratio: '16:9', duration: -1, model: 'local', refIds: [], x: spot.x, y: spot.y, w: 380 });
       if (node) selectOnly(node.id);
     } else if (kind === 'subject') {
       const spot = freeSpot(260, 220);
@@ -15649,20 +15862,89 @@
     void box3dSyncBoxes().then(() => box3dPaintBoxChrome());
   }
 
+  /**
+   * 按画幅把视口截图中心裁到目标尺寸（cover 裁切，不拉伸）。
+   * 画幅不是装饰字段：16:9 / 9:16 / 1:1 直接决定落盘图片的像素尺寸。
+   */
+  async function box3dCropShot(dataUrl, ratioKey) {
+    const preset = BOX3D_RATIOS.find((item) => item.key === ratioKey);
+    if (!preset) return dataUrl;
+    const [targetW, targetH] = preset.size;
+    const img = new Image();
+    img.src = dataUrl;
+    await img.decode();
+    const scale = Math.max(targetW / img.width, targetH / img.height);
+    const w = img.width * scale;
+    const h = img.height * scale;
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, (targetW - w) / 2, (targetH - h) / 2, w, h);
+    return canvas.toDataURL('image/png');
+  }
+
+  /**
+   * 生成 3D-BOX 预演：打开视口，按描述与时长跑一段环绕运镜。
+   * 本地没有云端三维生成模型，这里不假装产出模型文件，只做真实的本地渲染预演。
+   */
+  async function box3dPreview(node) {
+    const text = String(node.prompt || '').trim();
+    if (!text) {
+      toast('先描述要预演的场景或影片内容');
+      const ta = document.querySelector(`.cv-node[data-id="${node.id}"] .cv-box3d-prompt`);
+      if (ta) ta.focus();
+      return;
+    }
+    await open3DForNode(node);
+    if (!box3d || !window.QFrame3D) return;
+    if (!$('cv3DView').classList.contains('show')) return;
+    const duration = box3dDurationOf(node);
+    const half = Math.round(duration.ms / 2);
+    const view = window.QFrame3D.debug();
+    const base = { yaw: view.yaw, pitch: view.pitch, dist: view.dist };
+    const keyframes = [
+      { ...base, duration: 0 },
+      { ...base, yaw: base.yaw + 180, duration: half },
+      { ...base, yaw: base.yaw + 360, duration: half },
+    ];
+    const scene = node.threeDBoxScene || {};
+    node.threeDBoxScene = {
+      ...scene,
+      ratio: box3dRatioOf(node).key,
+      duration: duration.value,
+      model: node.model || 'local',
+      prompt: text,
+      updatedAt: Date.now(),
+    };
+    scheduleSave();
+    const status = $('cv3DStatus');
+    if (status) status.textContent = `预演中：${text.slice(0, 24)}${text.length > 24 ? '…' : ''}`;
+    const res = await window.QFrame3D.dispatch('sequence.play', { keyframes });
+    const ok = Boolean(res && res.ok);
+    if (status) {
+      status.textContent = ok
+        ? `预演完成：${box3dRatioOf(node).key} · ${duration.label}`
+        : `预演未完成：${(res && res.error) || '渲染层未返回结果'}`;
+    }
+    if (!ok) toast(`预演未完成：${(res && res.error) || '渲染层未返回结果'}`);
+  }
+
   /** 3D 视口截图：渲染层出 PNG，可落成图片节点或存进项目素材 */
   async function box3dCapture(mode) {
     if (!box3d || !window.QFrame3D) return toast('先打开 3D-BOX 再导出视口');
     const shot = window.QFrame3D.capture();
     if (!shot || !shot.ok) return toast('视口截图失败：' + ((shot && shot.error) || '未取到像素'));
-    const dataUrl = shot.dataUrl;
+    let dataUrl = shot.dataUrl;
     if (!dataUrl || dataUrl.length < 64) return toast('视口截图失败：没有取到像素');
+    // 导出即更新来源节点封面（LibTV 的 coverUrl 语义：节点卡片用最近一次导出的画面）
+    const coverNode = box3dSource.id
+      ? cv.nodes.find((node) => node.id === box3dSource.id && node.type === 'box3d')
+      : null;
     $('cv3DStatus').textContent = '正在保存视口截图…';
     try {
+      if (coverNode) dataUrl = await box3dCropShot(dataUrl, box3dRatioOf(coverNode).key);
       const src = await savePngAsset(dataUrl, 'box3d');
-      // 导出即更新来源节点封面（LibTV 的 coverUrl 语义：节点卡片用最近一次导出的画面）
-      const coverNode = box3dSource.id
-        ? cv.nodes.find((node) => node.id === box3dSource.id && node.type === 'box3d')
-        : null;
       if (coverNode) {
         coverNode.coverUrl = src;
         scheduleSave();

@@ -1416,6 +1416,21 @@
   .cv-box3d-art{display:flex;align-items:center;justify-content:center;height:84px;border-radius:12px;background:var(--main);color:var(--text)}
   .cv-node .cv-box3d-open{margin-left:0;width:100%;height:28px;line-height:26px;text-align:center}
   .cv-box3d-prompt{min-height:44px}
+  /* 3D-BOX 创作条：上传 / 画布参考 / 展开 + 描述 + 模型 / 画幅 / 时长 / 生成 */
+  .cv-box3d-art.has-cover{background-size:cover;background-position:center;background-repeat:no-repeat;border:1px solid var(--cv-border)}
+  .cv-box3d-compose{display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid var(--cv-border);border-radius:10px;background:var(--main)}
+  .cv-node.cv-box3d-node>.hd{display:none}
+  .cv-box3d-bar{display:flex;align-items:center;flex-wrap:wrap;gap:5px}
+  .cv-box3d-chip{display:inline-flex;align-items:center;justify-content:center;height:24px;padding:0 7px;border:1px solid var(--cv-border);border-radius:7px;background:var(--card);color:var(--cv-text);font-size:11px;line-height:1;white-space:nowrap;cursor:pointer}
+  .cv-box3d-chip:hover{background:var(--ctl-hover);border-color:var(--cv-border-strong)}
+  .cv-box3d-chip.on{border-color:var(--cv-accent);color:var(--cv-accent-ink)}
+  .cv-box3d-wrap{flex:0 0 auto}
+  .cv-box3d-expand{margin-left:auto;width:24px;padding:0;color:var(--cv-text-dim)}
+  .cv-box3d-ref-pop{top:28px;left:0;right:auto;min-width:180px;max-width:260px}
+  .cv-box3d-select{height:24px;max-width:124px;min-width:0;padding:0 3px;border:1px solid var(--cv-border);border-radius:7px;background:var(--gray-750);color:var(--cv-text);font-size:11px;outline:none;cursor:pointer}
+  .cv-box3d-run{margin-left:auto;height:26px;padding:0 10px;border:1px solid var(--gold-strong);border-radius:7px;background:var(--gold-strong);color:#1a1710;font-size:12px;line-height:1;cursor:pointer}
+  .cv-box3d-run:hover{background:#b89a55}
+  .cv-box3d-compose.expanded .cv-box3d-prompt{min-height:132px}
   /* 导播台机位名单 */
   .cv-cam-list{display:flex;flex-direction:column;gap:6px;max-height:280px;overflow:auto;margin-top:4px}
   .cv-cam-row{display:grid;grid-template-columns:18px 1fr 96px 62px 62px 62px auto;gap:6px;align-items:center;padding:5px 8px;border:1px solid var(--cv-border);border-radius:var(--cv-radius-sm);background:var(--cv-panel)}

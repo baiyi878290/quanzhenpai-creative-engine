@@ -1,22 +1,22 @@
 /**
- * 原生桌面控制出口
+ * 原生桌面控制门面
  *
- * 所有截图、鼠标、键盘、窗口、UIA、剪贴板动作都通过 scripts/desktop/desktop-control.ps1 执行，
- * 只依赖 Windows 自带 PowerShell 与 .NET，不引第三方依赖。
+ * 两条通道共用一套动作契约（见 backends/types.ts）：
+ *  - pipe：常驻宿主，动作往返毫秒级，P0 起为默认；
+ *  - powershell：原有实现，作为宿主不可用或某个动作尚未迁入宿主时的兜底。
  *
- * 写操作（点击/输入/拖拽/关窗/UIA 调用）必须走 runLocked：多个助手会话并发时排队执行，
- * Windows 只有一个系统光标，串行是保证不互相打断的前提。
+ * 写操作（点击/输入/拖拽/关窗/UIA 调用/写剪贴板）必须在通道内串行：
+ * Windows 只有一个系统光标，并发写会互相打断。
  */
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { PipeBackend } from './backends/pipe.js';
+import { PowerShellBackend } from './backends/powershell.js';
+import { ACTION_SPEC, isLockedAction, type DesktopBackend, type DesktopResult, type DesktopStats } from './backends/types.js';
 
-export interface DesktopResult {
-  ok: boolean;
-  error?: string;
-  [key: string]: unknown;
-}
+export type { DesktopResult, DesktopStats } from './backends/types.js';
+export { isLockedAction } from './backends/types.js';
 
 export type DesktopSelfTestKind = 'screen' | 'input' | 'keyboard' | 'window' | 'uia' | 'clipboard' | 'lock';
 
@@ -26,111 +26,86 @@ export interface DesktopSelfTestResult {
   detail: string;
 }
 
-interface DesktopStats {
-  calls: number;
-  queued: number;
-  active: number;
-  maxConcurrent: number;
-  lastMs: number;
+export interface DesktopControlOptions {
+  /** auto：宿主可用就优先宿主，失败回落 PowerShell */
+  mode?: 'auto' | 'pipe' | 'powershell';
+  /** 宿主可执行文件路径（resources/native/QFrame.DesktopHost.exe） */
+  hostPath?: string;
+  pipeName?: string;
 }
 
-/** 每个动作的参数名 → 脚本参数；写操作标记 locked */
-const ACTION_SPEC: Record<string, { args: string[]; locked: boolean; timeout: number }> = {
-  'sys.info': { args: [], locked: false, timeout: 15000 },
-  'screen.capture': { args: ['path', 'x', 'y', 'w', 'h'], locked: false, timeout: 25000 },
-  'input.move': { args: ['x', 'y'], locked: true, timeout: 15000 },
-  'input.click': { args: ['x', 'y', 'button', 'count'], locked: true, timeout: 20000 },
-  'input.drag': { args: ['fromX', 'fromY', 'toX', 'toY', 'button', 'duration'], locked: true, timeout: 30000 },
-  'input.scroll': { args: ['x', 'y', 'delta'], locked: true, timeout: 15000 },
-  'input.type': { args: ['text'], locked: true, timeout: 30000 },
-  'input.hotkey': { args: ['keys'], locked: true, timeout: 15000 },
-  'window.list': { args: [], locked: false, timeout: 15000 },
-  'window.focus': { args: ['hwnd', 'title'], locked: true, timeout: 20000 },
-  'window.close': { args: ['hwnd', 'title'], locked: true, timeout: 20000 },
-  'uia.tree': { args: ['hwnd', 'title', 'depth'], locked: false, timeout: 20000 },
-  'uia.find': { args: ['hwnd', 'title', 'name', 'automationId', 'type'], locked: false, timeout: 20000 },
-  'uia.invoke': { args: ['hwnd', 'title', 'name', 'automationId', 'type', 'op', 'value'], locked: true, timeout: 20000 },
-  'clipboard.read': { args: [], locked: false, timeout: 15000 },
-  'clipboard.write': { args: ['text'], locked: true, timeout: 15000 },
-};
-
-export function isLockedAction(action: string): boolean {
-  return ACTION_SPEC[action]?.locked === true;
-}
+/** 这些错误说明「当前通道做不了」，可以换另一条通道再试一次 */
+const FALLBACK_CODES = new Set(['UNSUPPORTED_IN_HOST', 'BACKEND_UNAVAILABLE', 'UNKNOWN_ACTION']);
 
 export class DesktopControl {
-  private chain: Promise<unknown> = Promise.resolve();
-  private active = 0;
-  private stat: DesktopStats = { calls: 0, queued: 0, active: 0, maxConcurrent: 0, lastMs: 0 };
+  private readonly powershell: PowerShellBackend;
+  private readonly pipe: PipeBackend | null;
+  private readonly mode: 'auto' | 'pipe' | 'powershell';
 
-  constructor(private readonly scriptPath: string) {}
+  constructor(scriptPath: string, options: DesktopControlOptions = {}) {
+    this.powershell = new PowerShellBackend(scriptPath);
+    this.pipe = options.hostPath ? new PipeBackend(options.hostPath, options.pipeName) : null;
+    this.mode = options.mode ?? 'auto';
+  }
 
   get available(): boolean {
-    try {
-      return fs.existsSync(this.scriptPath);
-    } catch {
-      return false;
-    }
+    return this.pick().available || this.other().available;
+  }
+
+  /** 当前首选通道名，设置页与门禁直接展示 */
+  get backendName(): string {
+    return this.pick().name;
+  }
+
+  run(action: string, args: Record<string, unknown> = {}): Promise<DesktopResult> {
+    if (isLockedAction(action)) return this.runLocked(action, args);
+    return this.dispatch(action, args, false);
+  }
+
+  runLocked(action: string, args: Record<string, unknown> = {}): Promise<DesktopResult> {
+    return this.dispatch(action, args, true);
   }
 
   stats(): DesktopStats {
-    return { ...this.stat, active: this.active };
+    const backend = this.pick();
+    return { ...backend.stats(), backend: backend.name };
   }
 
-  /** 只读动作：直接执行，不占串行队列 */
-  run(action: string, args: Record<string, unknown> = {}): Promise<DesktopResult> {
-    return this.execute(action, args);
+  resetConcurrency(): void {
+    this.pick().resetStats?.();
+    this.other().resetStats?.();
   }
 
-  /** 写动作：进全局串行队列，同一时刻只有一个在跑 */
-  runLocked(action: string, args: Record<string, unknown> = {}): Promise<DesktopResult> {
-    this.stat.queued += 1;
-    const task = this.chain.then(async () => {
-      this.stat.queued -= 1;
-      this.active += 1;
-      this.stat.maxConcurrent = Math.max(this.stat.maxConcurrent, this.active);
-      try {
-        return await this.execute(action, args);
-      } finally {
-        this.active -= 1;
-      }
-    });
-    // 队列本身不能因为一次失败断掉
-    this.chain = task.catch(() => undefined);
-    return task;
+  async capabilities(): Promise<Record<string, unknown>> {
+    const backend = this.pick();
+    const caps = await backend.capabilities();
+    return { ...caps, preferred: backend.name, fallback: this.other().name };
   }
 
-  private execute(action: string, args: Record<string, unknown>): Promise<DesktopResult> {
-    const spec = ACTION_SPEC[action];
-    if (!spec) return Promise.resolve({ ok: false, error: `未知动作：${action}` });
-    if (!this.available) return Promise.resolve({ ok: false, error: '桌面控制脚本缺失：scripts/desktop/desktop-control.ps1' });
+  dispose(): void {
+    this.pipe?.dispose();
+  }
 
-    const argv: string[] = ['-NoProfile', '-NonInteractive', '-Sta', '-ExecutionPolicy', 'Bypass', '-File', this.scriptPath, '-Action', action];
-    for (const key of spec.args) {
-      const value = args[key];
-      if (value === undefined || value === null || value === '') continue;
-      argv.push(`-${key.charAt(0).toUpperCase()}${key.slice(1)}`, String(value));
-    }
+  private pick(): DesktopBackend {
+    if (this.mode === 'powershell') return this.powershell;
+    if (this.mode === 'pipe') return this.pipe ?? this.powershell;
+    // auto：宿主文件在就先用宿主，连不上时 PipeBackend 自己会进入冷却并返回失败
+    return this.pipe?.available ? this.pipe : this.powershell;
+  }
 
-    const started = Date.now();
-    this.stat.calls += 1;
-    return new Promise<DesktopResult>((resolve) => {
-      execFile('powershell.exe', argv, { windowsHide: true, timeout: spec.timeout, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' }, (error, stdout, stderr) => {
-        this.stat.lastMs = Date.now() - started;
-        const text = String(stdout || '').trim();
-        if (text) {
-          try {
-            const parsed = JSON.parse(text.slice(text.indexOf('{'))) as DesktopResult;
-            resolve(parsed);
-            return;
-          } catch {
-            // 落到下面的兜底
-          }
-        }
-        const reason = error?.message || String(stderr || '').trim() || '桌面控制没有返回结果';
-        resolve({ ok: false, error: reason.slice(0, 800) });
-      });
-    });
+  private other(): DesktopBackend {
+    return this.pick() === this.pipe ? this.powershell : (this.pipe ?? this.powershell);
+  }
+
+  /** 主通道失败且原因属于「通道能力不足/不可用」时，自动用另一条通道重试一次 */
+  private async dispatch(action: string, args: Record<string, unknown>, locked: boolean): Promise<DesktopResult> {
+    const primary = this.pick();
+    const result = locked ? await primary.runLocked(action, args) : await primary.run(action, args);
+    if (result.ok) return result;
+    const fallback = this.other();
+    if (fallback === primary || !fallback.available) return result;
+    if (!FALLBACK_CODES.has(String(result.errorCode ?? ''))) return result;
+    return locked ? fallback.runLocked(action, args) : fallback.run(action, args);
   }
 
   /** 逐项自检：设置页按钮与门禁都走这里，保证两边判定一致 */
@@ -139,13 +114,13 @@ export class DesktopControl {
     const done = (ok: boolean, detail: string): DesktopSelfTestResult => ({ ok, ms: Date.now() - started, detail });
     try {
       if (kind === 'lock') {
-        this.stat.maxConcurrent = 0;
+        this.resetConcurrency();
         await Promise.all(
           Array.from({ length: 5 }, () =>
             this.runLocked('sys.info').then(() => new Promise((resolve) => setTimeout(resolve, 40))),
           ),
         );
-        const max = this.stat.maxConcurrent;
+        const max = this.stats().maxConcurrent;
         return done(max === 1, max === 1 ? '并发 5 个写操作，实际最大并发 1' : `并发失控：最大并发 ${max}`);
       }
       if (kind === 'screen') {
@@ -184,7 +159,7 @@ export class DesktopControl {
         }
         return done(false, `剪贴板被改写，读到「${last.slice(0, 32) || '空'}」`);
       }
-      // uia：用当前前台窗口取一层树，确认 UIA 通路可用
+      // uia：用当前前台窗口取一层树，确认 UIA 通路可用（P0 由 PowerShell 通道提供）
       const list = await this.run('window.list');
       const windows = (Array.isArray(list.windows) ? list.windows : []) as { hwnd?: number; title?: string }[];
       const target = windows.find((item) => item.title) || windows[0];
@@ -197,3 +172,6 @@ export class DesktopControl {
     }
   }
 }
+
+/** 供门禁与测试直接构造动作表执行计划用 */
+export const DESKTOP_ACTIONS = Object.keys(ACTION_SPEC);

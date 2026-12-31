@@ -588,8 +588,30 @@ const commandPolicy = new CommandPolicy(path.join(dataDir(), 'command-policy'));
 /** 常驻 MCP 会话：服务配置与 stderr 轨迹落盘到 dataDir()/mcp */
 const mcpManager = new McpSessionManager(path.join(dataDir(), 'mcp'));
 
+/**
+ * 资源定位：开发态资源在仓库内，安装包里经 extraResources 放到 resourcesPath。
+ * 两条都试，避免打包后路径写死导致桌面能力整体失效。
+ */
+function resolveAsset(candidates: string[]): string {
+  const roots = app.isPackaged ? [process.resourcesPath, app.getAppPath()] : [app.getAppPath(), process.resourcesPath];
+  for (const root of roots) {
+    for (const rel of candidates) {
+      const full = path.join(root, rel);
+      if (fs.existsSync(full)) return full;
+    }
+  }
+  return path.join(app.getAppPath(), candidates[candidates.length - 1]);
+}
+
 /** 原生桌面能力：脚本随仓库/安装包分发，缺失时自检会直接报出来 */
-const desktopControl = new DesktopControl(path.join(app.getAppPath(), 'scripts', 'desktop', 'desktop-control.ps1'));
+const desktopControl = new DesktopControl(
+  resolveAsset(['desktop-scripts/desktop-control.ps1', 'scripts/desktop/desktop-control.ps1']),
+  {
+    // 默认自动：宿主存在就优先常驻宿主，缺失或连不上时回落 PowerShell 通道
+    mode: (process.env.MCODEX_DESKTOP_BACKEND as 'auto' | 'pipe' | 'powershell' | undefined) ?? 'auto',
+    hostPath: resolveAsset(['native/QFrame.DesktopHost.exe', 'resources/native/QFrame.DesktopHost.exe']),
+  },
+);
 
 function nativeEnabled(): boolean {
   return readSettings().nativeEnabled === true && desktopControl.available;
@@ -608,6 +630,7 @@ function desktopCapabilities(): Record<string, unknown> {
   return {
     enabled,
     available,
+    backend: desktopControl.backendName,
     lastMs: desktopControl.stats().lastMs,
     items: [
       { kind: 'screen', name: '截屏', detail: '全屏或指定区域截图', ready },

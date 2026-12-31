@@ -15,6 +15,7 @@
     "build:exe": "node scripts/build.mjs --exe",
     "app": "node scripts/build-desktop.mjs && electron .",
     "build:app": "node scripts/build-desktop.mjs",
+    "build:native": "powershell -NoProfile -ExecutionPolicy Bypass -File native/qframe-desktop-host/build.ps1",
     "dist:app": "node scripts/build-desktop.mjs --package",
     "verify:video": "node scripts/verify-video-node.mjs",
     "verify:canvas": "node scripts/verify-canvas-parity.mjs",
@@ -28,6 +29,7 @@
     "verify:deep": "node scripts/verify-deep-edges.mjs",
     "verify:stage": "node scripts/verify-stage-home.mjs",
     "verify:tokens": "tsx scripts/verify-token-usage.mjs",
+    "verify:desktop": "tsx scripts/verify-desktop-host.mjs",
     "verify:capabilities": "node scripts/verify-capability-alignment.mjs && node scripts/verify-video-region.mjs && node scripts/verify-m3.mjs && node scripts/verify-music-canvas.mjs && node scripts/verify-matte-ai.mjs && node scripts/verify-upscale-ai.mjs && node scripts/verify-pose.mjs",
     "verify:video-region": "node scripts/verify-video-region.mjs",
     "verify:box3d": "node scripts/verify-box3d.mjs",
@@ -58,6 +60,17 @@
       "node_modules/onnxruntime-node/**/*"
     ],
     "extraResources": [
+      {
+        "from": "resources/native",
+        "to": "native",
+        "filter": [
+          "QFrame.DesktopHost.exe"
+        ]
+      },
+      {
+        "from": "scripts/desktop",
+        "to": "desktop-scripts"
+      },
       {
         "from": "scripts/media",
         "to": "media"

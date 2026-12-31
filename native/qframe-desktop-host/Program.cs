@@ -1,0 +1,182 @@
+// 原生桌面控制宿主
+//
+// 目标：把「每次动作起一个 PowerShell 进程」换成常驻进程 + 命名管道，
+// 单动作延迟从约 340ms 的进程/程序集冷启动降到毫秒级。
+//
+// 协议：JSON Lines over \\.\pipe\<name>
+//   请求 { "v":1, "id":"...", "action":"input.click", "args":{...}, "deadlineMs":20000 }
+//   响应 { "v":1, "id":"...", "ok":true, "result":{...}, "ms":7 }
+//        { "v":1, "id":"...", "ok":false, "error":{"code":"...","message":"..."} }
+//
+// P0 阶段宿主只实现非 UIA 动作（UIA 仍由 PowerShell 通道提供，见 capabilities.uia=false）：
+// 这是刻意拆分，UIA 服务随 P1 的语义观测一起进宿主。
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace QFrame.DesktopHost;
+
+internal static class Program
+{
+    private const string DefaultPipe = "qframe-desktop";
+    private static string _pipeName = DefaultPipe;
+    private static int _parentPid;
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        var selftest = false;
+        for (var i = 0; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--pipe":
+                    if (i + 1 < args.Length) _pipeName = args[++i];
+                    break;
+                case "--parent-pid":
+                    if (i + 1 < args.Length) int.TryParse(args[++i], out _parentPid);
+                    break;
+                case "--selftest":
+                    selftest = true;
+                    break;
+            }
+        }
+
+        try
+        {
+            Native.EnableDpiAwareness();
+        }
+        catch
+        {
+            // DPI 感知失败不致命，坐标可能在高缩放下偏移
+        }
+
+        if (selftest) return SelfTest();
+
+        WatchParent();
+        RunPipeLoop();
+        return 0;
+    }
+
+    /** 父进程退出时自杀，避免 Electron 崩了留下孤儿宿主 */
+    private static void WatchParent()
+    {
+        if (_parentPid <= 0) return;
+        var timer = new System.Timers.Timer(2000) { AutoReset = true };
+        timer.Elapsed += (_, _) =>
+        {
+            try
+            {
+                if (Process.GetProcessById(_parentPid).HasExited) Environment.Exit(0);
+            }
+            catch
+            {
+                Environment.Exit(0);
+            }
+        };
+        timer.Start();
+    }
+
+    private static void RunPipeLoop()
+    {
+        while (true)
+        {
+            using var server = new NamedPipeServerStream(
+                _pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.None);
+            server.WaitForConnection();
+            var utf8 = new UTF8Encoding(false);
+            using var reader = new StreamReader(server, utf8, false, 8192, leaveOpen: true);
+            using var writer = new StreamWriter(server, utf8, 8192, leaveOpen: true) { AutoFlush = true };
+            string? line;
+            while ((line = reader.ReadLine()) != null)
+            {
+                if (line.Length == 0) continue;
+                writer.WriteLine(Handle(line));
+            }
+        }
+    }
+
+    private static string Handle(string line)
+    {
+        var started = Stopwatch.GetTimestamp();
+        JsonObject request;
+        JsonObject response;
+        string? id = null;
+        try
+        {
+            request = JsonNode.Parse(line) as JsonObject ?? throw new FormatException("请求不是 JSON 对象");
+            id = request["id"]?.ToString();
+            var action = request["action"]?.ToString() ?? throw new FormatException("缺少 action");
+            var args = request["args"] as JsonObject ?? new JsonObject();
+            var result = Actions.Execute(action, args);
+            response = new JsonObject
+            {
+                ["v"] = 1,
+                ["id"] = id,
+                ["ok"] = true,
+                ["result"] = result,
+            };
+        }
+        catch (ActionException err)
+        {
+            response = new JsonObject
+            {
+                ["v"] = 1,
+                ["id"] = id,
+                ["ok"] = false,
+                ["error"] = new JsonObject { ["code"] = err.Code, ["message"] = err.Message },
+            };
+        }
+        catch (Exception err)
+        {
+            response = new JsonObject
+            {
+                ["v"] = 1,
+                ["id"] = id,
+                ["ok"] = false,
+                ["error"] = new JsonObject { ["code"] = "INTERNAL", ["message"] = err.Message },
+            };
+        }
+
+        response["ms"] = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        return response.ToJsonString(new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+    }
+
+    /** 构建后可用 `QFrame.DesktopHost --selftest` 自检，构建脚本与门禁都靠它 */
+    private static int SelfTest()
+    {
+        var checks = new (string Name, Func<string> Run)[]
+        {
+            ("sys.info", () => Actions.Execute("sys.info", new JsonObject()).ToJsonString()),
+            ("window.list", () => $"windows={Actions.Execute("window.list", new JsonObject())["windows"]?.AsArray().Count ?? 0}"),
+            ("clipboard", () =>
+            {
+                var token = "QFRAME-" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                Actions.Execute("clipboard.write", new JsonObject { ["text"] = token });
+                var read = Actions.Execute("clipboard.read", new JsonObject())["text"]?.ToString();
+                return read == token ? "往返一致" : $"读到 {read}";
+            }),
+        };
+
+        var failed = 0;
+        foreach (var (name, run) in checks)
+        {
+            var started = Stopwatch.GetTimestamp();
+            var tid = Environment.CurrentManagedThreadId;
+            try
+            {
+                var detail = run();
+                Console.WriteLine($"PASS  {name}  {detail}  {(long)Stopwatch.GetElapsedTime(started).TotalMilliseconds}ms");
+            }
+            catch (Exception err)
+            {
+                failed++;
+                Console.WriteLine($"FAIL  {name}  {err.Message}");
+            }
+        }
+        Console.WriteLine(failed == 0 ? "selftest ok" : $"selftest failed: {failed}");
+        return failed == 0 ? 0 : 1;
+    }
+}

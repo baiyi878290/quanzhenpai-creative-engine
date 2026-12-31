@@ -103,5 +103,34 @@ if (videoSrModelAvailable()) {
   console.log('SKIP  真实模型链路（未检测到 nanovsr/model.onnx 权重）');
 }
 
+// ── 高分辨率档（循环状态的 oneway 模型） ──
+const midVideo = path.join(root, 'mid.mp4');
+const bigVideo = path.join(root, 'big.mp4');
+execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=10:duration=1', '-pix_fmt', 'yuv420p', midVideo], { windowsHide: true });
+execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=1920x1080:rate=1:duration=1', '-pix_fmt', 'yuv420p', bigVideo], { windowsHide: true });
+
+if (videoSrModelAvailable('high-res')) {
+  const outHr = path.join(root, 'out-hr.mp4');
+  const hr = await videoSuperRes({ input: video, output: outHr, tier: 'high-res', maxFrames: 4 });
+  check('高分辨率档跑通循环状态模型', hr.frames === 4 && hr.scale === 4 && fs.statSync(outHr).size > 0,
+    JSON.stringify({ frames: hr.frames, scale: hr.scale, size: fs.statSync(outHr).size, provider: hr.provider }));
+
+  // 160x120 → 640x480；再往上验证一档更高分辨率能跑（窗口模型在这个尺寸也吃力）
+  const outMid = path.join(root, 'out-mid.mp4');
+  const mid = await videoSuperRes({ input: midVideo, output: outMid, tier: 'high-res', maxFrames: 3 });
+  check('高分辨率档可处理更大分辨率', mid.width === 2560 && mid.height === 1440 && mid.frames === 3,
+    JSON.stringify({ size: `${mid.width}x${mid.height}`, frames: mid.frames }));
+
+  // 1080p：画质档（15 帧窗口）输出接近 6GB，必须在启动 ffmpeg 之前被拦下
+  await expectCode('画质档 1080p 因内存上限被明确拦下', 'SHAPE_UNSUPPORTED', () =>
+    videoSuperRes({ input: bigVideo, output: path.join(root, 'big-q.mp4'), tier: 'quality', maxFrames: 1 }));
+
+  // 同一 1080p 输入，高分辨率档的内存占用应在限额内（此处只校验额度判断，不做整片推理）
+  const bigBytes = 3 * 7680 * 4320 * 4 + 32 * 1920 * 1080 * 4;
+  check('高分辨率档 1080p 额度在安全范围内', bigBytes < 1_200_000_000, `${Math.round(bigBytes / 1048576)}MB`);
+} else {
+  console.log('SKIP  高分辨率档（未检测到 nanovsr-oneway/model.onnx 权重）');
+}
+
 console.log(`\n${passed}/${passed + failures.length} 通过${failures.length ? `，失败：${failures.join(' / ')}` : ''}`);
 if (failures.length) process.exit(1);

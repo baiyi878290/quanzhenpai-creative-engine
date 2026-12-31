@@ -82,6 +82,8 @@ export interface VideoSuperResOptions {
   scale?: 2 | 4;
   /** 显式指定模型文件；不传则按约定目录查找 */
   modelPath?: string;
+  /** 模型档位：quality（窗口模型，画质优先）/ high-res（循环状态，分辨率优先）；默认 quality */
+  tier?: VideoSrTier;
   /** 只处理前 N 帧（调试/预览用），不传表示整片 */
   maxFrames?: number;
   /** 分块边长（像素），0 或省略表示整帧推理 */
@@ -104,8 +106,16 @@ export interface VideoSuperResResult {
   elapsedMs: number;
 }
 
-/** 模型约定的放置位置：与 upscaler.ts 保持同一套目录，避免用户要记两处 */
-const MODEL_DIR_NAME = 'nanovsr';
+/**
+ * 模型档位：
+ *  - quality：15 帧窗口模型（画质优先；1080p 会超出内存上限被拦）
+ *  - high-res：循环状态单向模型（分辨率优先，内存低一个量级，可跑 1080p）
+ */
+export type VideoSrTier = 'quality' | 'high-res';
+const MODEL_DIR_BY_TIER: Record<VideoSrTier, string> = {
+  quality: 'nanovsr',
+  'high-res': 'nanovsr-oneway',
+};
 const MODEL_FILE = 'model.onnx';
 /** 小于这个字节数的 .onnx 一定是残缺文件，交给 ORT 报错的收益不如提前拦下 */
 const MIN_MODEL_BYTES = 1024;
@@ -139,12 +149,12 @@ function modelRoots(): string[] {
 }
 
 /** 候选模型路径，按优先级排列；暴露出来是为了在错误信息里直接告诉用户该放哪 */
-export function videoSrModelCandidates(): string[] {
-  return modelRoots().map((root) => path.join(root, MODEL_DIR_NAME, MODEL_FILE));
+export function videoSrModelCandidates(tier: VideoSrTier = 'quality'): string[] {
+  return modelRoots().map((root) => path.join(root, MODEL_DIR_BY_TIER[tier], MODEL_FILE));
 }
 
-export function videoSrModelAvailable(): boolean {
-  return videoSrModelCandidates().some((candidate) => {
+export function videoSrModelAvailable(tier: VideoSrTier = 'quality'): boolean {
+  return videoSrModelCandidates(tier).some((candidate) => {
     try {
       return fs.statSync(candidate).size >= MIN_MODEL_BYTES;
     } catch {
@@ -268,6 +278,11 @@ interface SessionIo {
   window: number;
   /** rank 4：3 = 单帧，6 = 当前帧 + 相邻帧拼接；rank 5 固定 3 */
   channels: number;
+  /** >0 表示模型带循环状态（NanoVSR oneway：state [1,C,H,W] 帧间传递），必须逐帧串行推理 */
+  stateChannels: number;
+  /** 循环状态的输入/输出名，stateChannels 为 0 时不存在 */
+  stateInputName?: string;
+  stateOutputName?: string;
   /** 输入是否为动态尺寸（-1 / 符号 dim），动态时直接喂当前帧尺寸 */
   dynamic: boolean;
   inputName: string;
@@ -277,36 +292,71 @@ interface SessionIo {
 /** 单次推理的输入字节上限：超过这个量就大概率 OOM，宁可提前报错也不要让进程被杀 */
 const MAX_INPUT_BYTES = 1_200_000_000;
 
-/** 一次推理的 float32 张量大小：窗口模型按「窗口 × 3 通道」，单帧模型按自身通道数 */
+/** 一次推理的 float32 张量大小：窗口模型按「窗口 × 3 通道」，循环状态模型额外算上 state */
 function batchBytes(io: SessionIo, width: number, height: number): number {
   const frames = io.rank === 5 ? io.window : 1;
-  return frames * 3 * width * height * 4;
+  const image = frames * 3 * width * height * 4;
+  const state = io.stateChannels > 0 ? io.stateChannels * width * height * 4 : 0;
+  return image + state;
 }
 
 function describeIo(session: OrtSession): SessionIo {
   const names = session.inputNames;
-  if (names.length !== 1) {
-    // 多输入模型（例如把循环状态 hidden 单独喂进来）需要专用适配器，不能靠猜
-    throw new VideoSrError('SHAPE_UNSUPPORTED', '该模型有多个输入，需要专用适配器才能跑视频超分', {
-      inputs: names,
-    });
-  }
   // onnxruntime-node 的元数据字段名是 shape，且符号维度是字符串（"batch" / "height"）；
   // 不同版本也有叫 dimensions 的，两种都兼容，解析不出的维度一律当作动态。
   const meta = (session as unknown as {
     inputMetadata?: Array<{ shape?: Array<number | string>; dimensions?: Array<number | string> }>;
   }).inputMetadata;
-  const raw = Array.isArray(meta?.[0]?.shape)
-    ? meta![0]!.shape!
-    : Array.isArray(meta?.[0]?.dimensions)
-      ? meta![0]!.dimensions!
-      : [];
-  const dims = raw.map((value) => {
-    const parsed = typeof value === 'number' ? value : Number(value);
-    return Number.isFinite(parsed) ? parsed : 0;
-  });
+  const shapeOf = (index: number): number[] => {
+    const raw = Array.isArray(meta?.[index]?.shape)
+      ? meta![index]!.shape!
+      : Array.isArray(meta?.[index]?.dimensions)
+        ? meta![index]!.dimensions!
+        : [];
+    return raw.map((value) => {
+      const parsed = typeof value === 'number' ? value : Number(value);
+      return Number.isFinite(parsed) ? parsed : 0;
+    });
+  };
+
+  if (names.length === 2) {
+    // 循环状态模型（NanoVSR oneway）：lr [1,3,H,W] + state [1,C,H,W] → sr + new_state
+    const lr = shapeOf(0);
+    const state = shapeOf(1);
+    const stateChannels = Math.abs(state[1] ?? 0);
+    if (lr.length !== 4 || Math.abs(lr[1] ?? 0) !== 3) {
+      throw new VideoSrError('SHAPE_UNSUPPORTED', `循环状态模型的图像输入应为 [1,3,H,W]，实际是 [${lr.join(',')}]`, {
+        dimensions: lr,
+      });
+    }
+    if (state.length !== 4 || stateChannels < 1 || stateChannels > 256) {
+      throw new VideoSrError('SHAPE_UNSUPPORTED', `循环状态通道数 ${stateChannels || '未知'} 不受支持（要求 1~256）`, {
+        dimensions: state,
+      });
+    }
+    return {
+      rank: 4,
+      window: 1,
+      channels: 3,
+      stateChannels,
+      stateInputName: names[1]!,
+      stateOutputName: session.outputNames[1] ?? '',
+      dynamic: lr.some((value) => value === 0),
+      inputName: names[0]!,
+      outputName: session.outputNames[0]!,
+    };
+  }
+
+  if (names.length !== 1) {
+    // 其它多输入形态（多尺度、光流分支等）需要专用适配器，不能靠猜
+    throw new VideoSrError('SHAPE_UNSUPPORTED', '该模型有多个输入且不是「图像 + 循环状态」形态，需要专用适配器', {
+      inputs: names,
+    });
+  }
+
+  const dims = shapeOf(0);
   const dynamic = dims.some((value) => value === 0);
-  const base = { dynamic, inputName: names[0]!, outputName: session.outputNames[0]! };
+  const base = { dynamic, inputName: names[0]!, outputName: session.outputNames[0]!, stateChannels: 0 };
 
   if (dims.length === 4) {
     const channels = Math.abs(dims[1] ?? 0);
@@ -433,14 +483,57 @@ async function inferOnce(
     });
   }
   const { data, width: outW, height: outH } = readOutput(produced);
-  const rgb = Buffer.allocUnsafe(outW * outH * 3);
-  const total = outW * outH;
-  for (let index = 0; index < total; index += 1) {
-    rgb[index * 3] = Math.max(0, Math.min(255, Math.round((data[index] ?? 0) * 255)));
-    rgb[index * 3 + 1] = Math.max(0, Math.min(255, Math.round((data[total + index] ?? 0) * 255)));
-    rgb[index * 3 + 2] = Math.max(0, Math.min(255, Math.round((data[total * 2 + index] ?? 0) * 255)));
+  return { rgb: planesToRgb(data, 0, outW * outH), width: outW, height: outH };
+}
+
+/** 把 [3,H,W] 的 float32 平面转成 RGB24 */
+function planesToRgb(source: Float32Array, offset: number, plane: number): Buffer {
+  const rgb = Buffer.allocUnsafe(plane * 3);
+  for (let pixel = 0; pixel < plane; pixel += 1) {
+    rgb[pixel * 3] = Math.max(0, Math.min(255, Math.round((source[offset + pixel] ?? 0) * 255)));
+    rgb[pixel * 3 + 1] = Math.max(0, Math.min(255, Math.round((source[offset + plane + pixel] ?? 0) * 255)));
+    rgb[pixel * 3 + 2] = Math.max(0, Math.min(255, Math.round((source[offset + plane * 2 + pixel] ?? 0) * 255)));
   }
-  return { rgb, width: outW, height: outH };
+  return rgb;
+}
+
+/**
+ * 循环状态模型（NanoVSR oneway）逐帧推理：lr + state → sr + new_state。
+ * state 必须按帧序串行传递，不能并行，否则时序信息就断了。
+ */
+async function inferRecurrent(
+  session: OrtSession,
+  io: SessionIo,
+  mod: OrtModule,
+  frame: Buffer,
+  width: number,
+  height: number,
+  signal?: AbortSignal,
+  state?: Float32Array,
+): Promise<{ rgb: Buffer; width: number; height: number; state: Float32Array }> {
+  const pixels = width * height;
+  const expected = io.stateChannels * pixels;
+  const image = new Float32Array(3 * pixels);
+  writeChannels(image, 0, frame, pixels);
+  // 首帧用全 0 状态；尺寸不符（理论上不会发生）时重建，避免把错误长度的状态喂进模型
+  const memory = state && state.length === expected ? state : new Float32Array(expected);
+  throwIfAborted(signal);
+  const outputs = await session.run({
+    [io.inputName]: new mod.Tensor('float32', image, [1, 3, height, width]),
+    [io.stateInputName!]: new mod.Tensor('float32', memory, [1, io.stateChannels, height, width]),
+  });
+  const produced = outputs[io.outputName];
+  if (!produced) {
+    throw new VideoSrError('SHAPE_UNSUPPORTED', `模型没有返回预期输出 ${io.outputName}`, { outputs: Object.keys(outputs) });
+  }
+  const { data, width: outW, height: outH } = readOutput(produced);
+  const next = io.stateOutputName ? outputs[io.stateOutputName]?.data : undefined;
+  return {
+    rgb: planesToRgb(data, 0, outW * outH),
+    width: outW,
+    height: outH,
+    state: next instanceof Float32Array ? next : memory,
+  };
 }
 
 /** 窗口式（5D）与单帧式（4D）统一的批量推理入口：返回与输入等量的输出帧 */
@@ -452,7 +545,8 @@ async function inferBatch(
   width: number,
   height: number,
   signal?: AbortSignal,
-): Promise<{ frames: Buffer[]; width: number; height: number }> {
+  state?: Float32Array,
+): Promise<{ frames: Buffer[]; width: number; height: number; state?: Float32Array }> {
   const pixels = width * height;
   const channels = io.rank === 5 ? io.window * 3 : io.channels;
   const bytes = channels * pixels * 4;
@@ -467,6 +561,10 @@ async function inferBatch(
   if (io.rank === 4) {
     const only = frames[0];
     if (!only) throw new VideoSrError('INVALID_ARGUMENT', '内部错误：4 维模型没有收到帧');
+    if (io.stateChannels > 0) {
+      const produced = await inferRecurrent(session, io, mod, only, width, height, signal, state);
+      return { frames: [produced.rgb], width: produced.width, height: produced.height, state: produced.state };
+    }
     const produced = await inferOnce(session, io, mod, only, only, width, height, signal);
     return { frames: [produced.rgb], width: produced.width, height: produced.height };
   }
@@ -593,14 +691,14 @@ function writeAsync(stream: NodeJS.WritableStream, chunk: Buffer): Promise<void>
   });
 }
 
-function resolveModelPath(explicit?: string): string {
+function resolveModelPath(explicit: string | undefined, tier: VideoSrTier): string {
   if (explicit) {
     if (!fs.existsSync(explicit)) {
-      throw new VideoSrError('MODEL_MISSING', `指定的模型不存在：${explicit}`, { candidates: videoSrModelCandidates() });
+      throw new VideoSrError('MODEL_MISSING', `指定的模型不存在：${explicit}`, { candidates: videoSrModelCandidates(tier) });
     }
     return explicit;
   }
-  for (const candidate of videoSrModelCandidates()) {
+  for (const candidate of videoSrModelCandidates(tier)) {
     try {
       if (fs.statSync(candidate).size >= MIN_MODEL_BYTES) return candidate;
     } catch {
@@ -609,8 +707,8 @@ function resolveModelPath(explicit?: string): string {
   }
   throw new VideoSrError(
     'MODEL_MISSING',
-    `缺少视频超分权重：请把 ${MODEL_DIR_NAME}/${MODEL_FILE} 放到 ${modelRoots()[1] || modelRoots()[0] || '(未配置模型目录)'}`,
-    { candidates: videoSrModelCandidates() },
+    `缺少视频超分权重（${tier} 档）：请把 ${MODEL_DIR_BY_TIER[tier]}/${MODEL_FILE} 放到 ${modelRoots()[1] || modelRoots()[0] || '(未配置模型目录)'}`,
+    { candidates: videoSrModelCandidates(tier) },
   );
 }
 
@@ -634,7 +732,7 @@ export async function videoSuperRes(options: VideoSuperResOptions): Promise<Vide
     throw error;
   });
   throwIfAborted(options.signal);
-  const modelPath = resolveModelPath(options.modelPath);
+  const modelPath = resolveModelPath(options.modelPath, options.tier ?? 'quality');
   const { session, provider, io } = await getSession(modelPath, options.signal);
   const mod = ort();
 
@@ -648,7 +746,9 @@ export async function videoSuperRes(options: VideoSuperResOptions): Promise<Vide
   const outH = info.height * scale;
   // 窗口模型的输出张量同样驻留内存：15 帧 1080p 的 4× 输出会接近 6GB，
   // 必须在启动 ffmpeg 之前拦住，否则进程会被系统直接杀掉（表现为"导出无故消失"）。
-  const outputBytes = batchBytes(io, outW, outH);
+  // 循环状态只存在于输入分辨率，输出侧的 state 不占 4× 空间，这里精确计算避免误伤高分辨率档
+  const outputBytes = (io.rank === 5 ? io.window : 1) * 3 * outW * outH * 4
+    + (io.stateChannels > 0 ? io.stateChannels * info.width * info.height * 4 : 0);
   if (outputBytes > MAX_INPUT_BYTES) {
     throw new VideoSrError(
       'SHAPE_UNSUPPORTED',
@@ -706,6 +806,8 @@ export async function videoSuperRes(options: VideoSuperResOptions): Promise<Vide
   let previous = Buffer.alloc(0);
   let pending: Buffer[] = [];
   let frames = 0;
+  /** 循环状态模型的帧间状态，首帧为全 0 */
+  let recurrent: Float32Array | undefined;
 
   const report = (): void => {
     if (!options.onProgress || frames % 2 !== 0) return;
@@ -735,7 +837,9 @@ export async function videoSuperRes(options: VideoSuperResOptions): Promise<Vide
       await pushFrames([one.rgb], one.width, one.height);
       return;
     }
-    const produced = await inferBatch(session, io, mod, batch, info.width, info.height, options.signal);
+    const produced = await inferBatch(session, io, mod, batch, info.width, info.height, options.signal, recurrent);
+    // 循环状态必须回填，否则下一帧就退回「首帧全 0 状态」，时序一致性直接丢失
+    recurrent = produced.state ?? recurrent;
     await pushFrames(produced.frames, produced.width, produced.height);
   };
 
@@ -767,7 +871,8 @@ export async function videoSuperRes(options: VideoSuperResOptions): Promise<Vide
         const one = await inferTiled(session, io, mod, padded[0]!, previous, info.width, info.height, tile, overlap, scale, options.signal);
         await pushFrames([one.rgb], one.width, one.height);
       } else {
-        const produced = await inferBatch(session, io, mod, padded, info.width, info.height, options.signal);
+        const produced = await inferBatch(session, io, mod, padded, info.width, info.height, options.signal, recurrent);
+        recurrent = produced.state ?? recurrent;
         await pushFrames(produced.frames.slice(0, valid), produced.width, produced.height);
       }
       pending = [];

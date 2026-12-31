@@ -262,14 +262,25 @@ function probe(input: string, signal?: AbortSignal): Promise<ProbeInfo> {
 }
 
 interface SessionIo {
-  /** 模型期望的输入通道数：3 = 单帧，6 = 当前帧 + 相邻帧拼在一起 */
+  /** 4 = 单帧 [1,C,H,W]；5 = 时序窗口 [1,T,C,H,W] */
+  rank: 4 | 5;
+  /** rank 5 时一次需要凑齐的帧数；rank 4 恒为 1 */
+  window: number;
+  /** rank 4：3 = 单帧，6 = 当前帧 + 相邻帧拼接；rank 5 固定 3 */
   channels: number;
-  /** 输入是否为动态尺寸（-1），动态时直接喂当前帧尺寸 */
+  /** 输入是否为动态尺寸（-1 / 符号 dim），动态时直接喂当前帧尺寸 */
   dynamic: boolean;
-  fixedWidth: number;
-  fixedHeight: number;
   inputName: string;
   outputName: string;
+}
+
+/** 单次推理的输入字节上限：超过这个量就大概率 OOM，宁可提前报错也不要让进程被杀 */
+const MAX_INPUT_BYTES = 1_200_000_000;
+
+/** 一次推理的 float32 张量大小：窗口模型按「窗口 × 3 通道」，单帧模型按自身通道数 */
+function batchBytes(io: SessionIo, width: number, height: number): number {
+  const frames = io.rank === 5 ? io.window : 1;
+  return frames * 3 * width * height * 4;
 }
 
 function describeIo(session: OrtSession): SessionIo {
@@ -280,24 +291,51 @@ function describeIo(session: OrtSession): SessionIo {
       inputs: names,
     });
   }
-  const meta = (session as unknown as { inputMetadata?: Array<{ dimensions?: number[]; type?: string }> }).inputMetadata;
-  const dims = Array.isArray(meta?.[0]?.dimensions) ? meta![0]!.dimensions!.map(Number) : [];
-  const channels = Math.abs(dims[1] ?? 0);
-  if (channels !== 3 && channels !== 6) {
-    throw new VideoSrError('SHAPE_UNSUPPORTED', `只支持 3 或 6 通道的帧输入，当前模型是 ${channels || '未知'} 通道`, {
-      dimensions: dims,
-    });
+  // onnxruntime-node 的元数据字段名是 shape，且符号维度是字符串（"batch" / "height"）；
+  // 不同版本也有叫 dimensions 的，两种都兼容，解析不出的维度一律当作动态。
+  const meta = (session as unknown as {
+    inputMetadata?: Array<{ shape?: Array<number | string>; dimensions?: Array<number | string> }>;
+  }).inputMetadata;
+  const raw = Array.isArray(meta?.[0]?.shape)
+    ? meta![0]!.shape!
+    : Array.isArray(meta?.[0]?.dimensions)
+      ? meta![0]!.dimensions!
+      : [];
+  const dims = raw.map((value) => {
+    const parsed = typeof value === 'number' ? value : Number(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  });
+  const dynamic = dims.some((value) => value === 0);
+  const base = { dynamic, inputName: names[0]!, outputName: session.outputNames[0]! };
+
+  if (dims.length === 4) {
+    const channels = Math.abs(dims[1] ?? 0);
+    if (channels !== 3 && channels !== 6) {
+      throw new VideoSrError('SHAPE_UNSUPPORTED', `只支持 3 或 6 通道的帧输入，当前模型是 ${channels || '未知'} 通道`, {
+        dimensions: dims,
+      });
+    }
+    return { ...base, rank: 4, window: 1, channels };
   }
-  const rawH = Math.abs(dims[2] ?? 0);
-  const rawW = Math.abs(dims[3] ?? 0);
-  return {
-    channels,
-    dynamic: rawH === 0 || rawW === 0 || (dims[2] ?? 0) < 0 || (dims[3] ?? 0) < 0,
-    fixedHeight: rawH,
-    fixedWidth: rawW,
-    inputName: names[0]!,
-    outputName: session.outputNames[0]!,
-  };
+
+  if (dims.length === 5) {
+    // 时序窗口模型（例如 NanoVSR：[1,15,3,H,W]，一次出 15 帧）
+    const window = Math.abs(dims[1] ?? 0);
+    const channels = Math.abs(dims[2] ?? 0);
+    if (channels !== 3) {
+      throw new VideoSrError('SHAPE_UNSUPPORTED', `时序模型只支持 3 通道输入，当前是 ${channels || '未知'} 通道`, {
+        dimensions: dims,
+      });
+    }
+    if (!Number.isInteger(window) || window < 2 || window > 120) {
+      throw new VideoSrError('SHAPE_UNSUPPORTED', `时序窗口 ${window || '未知'} 帧不受支持（要求 2~120 且为固定值）`, {
+        dimensions: dims,
+      });
+    }
+    return { ...base, rank: 5, window, channels: 3 };
+  }
+
+  throw new VideoSrError('SHAPE_UNSUPPORTED', `只支持 4 或 5 维输入，当前模型是 ${dims.length} 维`, { dimensions: dims });
 }
 
 async function getSession(
@@ -403,6 +441,92 @@ async function inferOnce(
     rgb[index * 3 + 2] = Math.max(0, Math.min(255, Math.round((data[total * 2 + index] ?? 0) * 255)));
   }
   return { rgb, width: outW, height: outH };
+}
+
+/** 窗口式（5D）与单帧式（4D）统一的批量推理入口：返回与输入等量的输出帧 */
+async function inferBatch(
+  session: OrtSession,
+  io: SessionIo,
+  mod: OrtModule,
+  frames: Buffer[],
+  width: number,
+  height: number,
+  signal?: AbortSignal,
+): Promise<{ frames: Buffer[]; width: number; height: number }> {
+  const pixels = width * height;
+  const channels = io.rank === 5 ? io.window * 3 : io.channels;
+  const bytes = channels * pixels * 4;
+  if (bytes > MAX_INPUT_BYTES) {
+    // 提前失败，不让 Node 因为一次分配上 GB 的内存被系统直接杀掉
+    throw new VideoSrError(
+      'SHAPE_UNSUPPORTED',
+      `模型输入需要 ${Math.round(bytes / 1048576)}MB，超过安全上限 ${Math.round(MAX_INPUT_BYTES / 1048576)}MB，请降低分辨率`,
+      { width, height, channels },
+    );
+  }
+  if (io.rank === 4) {
+    const only = frames[0];
+    if (!only) throw new VideoSrError('INVALID_ARGUMENT', '内部错误：4 维模型没有收到帧');
+    const produced = await inferOnce(session, io, mod, only, only, width, height, signal);
+    return { frames: [produced.rgb], width: produced.width, height: produced.height };
+  }
+
+  const data = new Float32Array(channels * pixels);
+  for (let index = 0; index < io.window; index += 1) {
+    // 补齐帧来自调用方，这里只负责按窗口顺序摆放
+    writeChannels(data, index * 3, frames[index] ?? frames[frames.length - 1]!, pixels);
+  }
+  throwIfAborted(signal);
+  const outputs = await session.run({
+    [io.inputName]: new mod.Tensor('float32', data, [1, io.window, 3, height, width]),
+  });
+  const produced = outputs[io.outputName];
+  if (!produced) {
+    throw new VideoSrError('SHAPE_UNSUPPORTED', `模型没有返回预期输出 ${io.outputName}`, {
+      outputs: Object.keys(outputs),
+    });
+  }
+  const dims = produced.dims.map(Number);
+  if (dims.length !== 5 || dims[1] !== io.window || dims[2] !== 3) {
+    throw new VideoSrError('SHAPE_UNSUPPORTED', `时序模型输出应为 [1,${io.window},3,H,W]，实际是 [${dims.join(',')}]`, { dims });
+  }
+  const outH = dims[3] ?? 0;
+  const outW = dims[4] ?? 0;
+  if (!outH || !outW) {
+    throw new VideoSrError('SHAPE_UNSUPPORTED', `时序模型输出尺寸无效：[${dims.join(',')}]`, { dims });
+  }
+  const plane = outW * outH;
+  const source = produced.data as Float32Array;
+  const out: Buffer[] = [];
+  for (let index = 0; index < io.window; index += 1) {
+    const base = index * 3 * plane;
+    const rgb = Buffer.allocUnsafe(plane * 3);
+    for (let pixel = 0; pixel < plane; pixel += 1) {
+      rgb[pixel * 3] = Math.max(0, Math.min(255, Math.round((source[base + pixel] ?? 0) * 255)));
+      rgb[pixel * 3 + 1] = Math.max(0, Math.min(255, Math.round((source[base + plane + pixel] ?? 0) * 255)));
+      rgb[pixel * 3 + 2] = Math.max(0, Math.min(255, Math.round((source[base + plane * 2 + pixel] ?? 0) * 255)));
+    }
+    out.push(rgb);
+  }
+  return { frames: out, width: outW, height: outH };
+}
+
+/** 用极小尺寸跑一次，得到模型真实放大倍数；不传 scale 时以它为准 */
+async function detectScale(
+  session: OrtSession,
+  io: SessionIo,
+  mod: OrtModule,
+  signal?: AbortSignal,
+): Promise<number> {
+  const size = 64;
+  const dummy = Buffer.alloc(size * size * 3, 128);
+  const batch = Array.from({ length: io.window }, () => dummy);
+  const produced = await inferBatch(session, io, mod, batch, size, size, signal);
+  const ratio = produced.width / size;
+  if (!Number.isInteger(ratio) || ratio < 1 || ratio > 8) {
+    throw new VideoSrError('SHAPE_UNSUPPORTED', `模型输出倍率 ${ratio} 不受支持（1~8 的整数）`, { ratio });
+  }
+  return ratio;
 }
 
 /** 分块推理：只在整帧放不下时使用，拼接时直接覆盖（重叠区取后写入的块） */
@@ -514,9 +638,25 @@ export async function videoSuperRes(options: VideoSuperResOptions): Promise<Vide
   const { session, provider, io } = await getSession(modelPath, options.signal);
   const mod = ort();
 
-  const scale = options.scale ?? 4;
+  if (tile > 0 && io.rank === 5) {
+    // 时序窗口模型一旦分块，窗口内的帧就凑不齐，时序信息会断，宁可不支持也不要跑出错结果
+    throw new VideoSrError('SHAPE_UNSUPPORTED', '时序窗口模型不支持分块推理，请用整帧模式（tile=0）');
+  }
+  // 不传 scale 时按模型真实输出比例推断，避免把 2× 模型当 4× 用导致尺寸不一致或花屏
+  const scale = options.scale ?? await detectScale(session, io, mod, options.signal);
   const outW = info.width * scale;
   const outH = info.height * scale;
+  // 窗口模型的输出张量同样驻留内存：15 帧 1080p 的 4× 输出会接近 6GB，
+  // 必须在启动 ffmpeg 之前拦住，否则进程会被系统直接杀掉（表现为"导出无故消失"）。
+  const outputBytes = batchBytes(io, outW, outH);
+  if (outputBytes > MAX_INPUT_BYTES) {
+    throw new VideoSrError(
+      'SHAPE_UNSUPPORTED',
+      `模型输出需要约 ${Math.round(outputBytes / 1048576)}MB（${info.width}x${info.height} → ${outW}x${outH}，${io.rank === 5 ? `${io.window} 帧窗口` : '单帧'}），` +
+        `超过安全上限 ${Math.round(MAX_INPUT_BYTES / 1048576)}MB。请降低分辨率，或改用单向/单帧模型`,
+      { width: info.width, height: info.height, outW, outH, window: io.window },
+    );
+  }
   const totalFrames = Math.max(1, Math.round(info.duration * info.fps));
   const limitFrames = options.maxFrames ? Math.min(options.maxFrames, totalFrames) : totalFrames;
   fs.mkdirSync(path.dirname(output), { recursive: true });
@@ -561,9 +701,43 @@ export async function videoSuperRes(options: VideoSuperResOptions): Promise<Vide
   options.signal?.addEventListener('abort', onAbort, { once: true });
 
   const frameBytes = info.width * info.height * 3;
+  const batchSize = io.rank === 5 ? io.window : 1;
   let buffer = Buffer.alloc(0);
   let previous = Buffer.alloc(0);
+  let pending: Buffer[] = [];
   let frames = 0;
+
+  const report = (): void => {
+    if (!options.onProgress || frames % 2 !== 0) return;
+    options.onProgress({ done: frames, total: limitFrames, percent: Math.min(99, Math.round((frames / limitFrames) * 100)) });
+  };
+
+  /** 写帧前统一校验尺寸：encoder 的 -s 是启动时固定的，尺寸不符会直接花屏 */
+  const pushFrames = async (list: Buffer[], width: number, height: number): Promise<void> => {
+    if (width !== outW || height !== outH) {
+      throw new VideoSrError(
+        'SHAPE_UNSUPPORTED',
+        `模型输出 ${width}x${height} 与期望的 ${outW}x${outH} 不一致，请检查 scale`,
+        { expected: [outW, outH], actual: [width, height] },
+      );
+    }
+    for (const rgb of list) {
+      if (frames >= limitFrames) return;
+      await writeAsync(encoder.stdin, rgb);
+      frames += 1;
+      report();
+    }
+  };
+
+  const runBatch = async (batch: Buffer[]): Promise<void> => {
+    if (tile > 0) {
+      const one = await inferTiled(session, io, mod, batch[0]!, previous, info.width, info.height, tile, overlap, scale, options.signal);
+      await pushFrames([one.rgb], one.width, one.height);
+      return;
+    }
+    const produced = await inferBatch(session, io, mod, batch, info.width, info.height, options.signal);
+    await pushFrames(produced.frames, produced.width, produced.height);
+  };
 
   try {
     for await (const chunk of decoder.stdout as AsyncIterable<Buffer>) {
@@ -572,30 +746,31 @@ export async function videoSuperRes(options: VideoSuperResOptions): Promise<Vide
       while (buffer.length >= frameBytes) {
         const frame = Buffer.from(buffer.subarray(0, frameBytes));
         buffer = buffer.subarray(frameBytes);
-        const produced = tile > 0
-          ? await inferTiled(session, io, mod, frame, previous, info.width, info.height, tile, overlap, scale, options.signal)
-          : await inferOnce(session, io, mod, frame, previous, info.width, info.height, options.signal);
-        if (produced.width !== outW || produced.height !== outH) {
-          // 模型实际倍数与声明不符时立即失败，避免 encoder 收到尺寸不一致的帧后产出花屏
-          throw new VideoSrError(
-            'SHAPE_UNSUPPORTED',
-            `模型输出 ${produced.width}x${produced.height} 与期望的 ${outW}x${outH} 不一致，请检查 scale`,
-            { expected: [outW, outH], actual: [produced.width, produced.height] },
-          );
+        pending.push(frame);
+        if (pending.length >= batchSize) {
+          await runBatch(pending);
+          pending = [];
         }
-        await writeAsync(encoder.stdin, produced.rgb);
         previous = frame;
-        frames += 1;
-        if (options.onProgress && frames % 2 === 0) {
-          options.onProgress({
-            done: frames,
-            total: limitFrames,
-            percent: Math.min(99, Math.round((frames / limitFrames) * 100)),
-          });
-        }
         if (frames >= limitFrames) break;
       }
       if (frames >= limitFrames) break;
+    }
+
+    // 片尾不足一个窗口时用最后一帧补齐输入，但只写出真实存在的帧数，避免时长被拉长
+    if (pending.length > 0 && frames < limitFrames) {
+      const valid = pending.length;
+      const padded = [...pending];
+      const tail = pending[pending.length - 1]!;
+      while (padded.length < batchSize) padded.push(tail);
+      if (tile > 0) {
+        const one = await inferTiled(session, io, mod, padded[0]!, previous, info.width, info.height, tile, overlap, scale, options.signal);
+        await pushFrames([one.rgb], one.width, one.height);
+      } else {
+        const produced = await inferBatch(session, io, mod, padded, info.width, info.height, options.signal);
+        await pushFrames(produced.frames.slice(0, valid), produced.width, produced.height);
+      }
+      pending = [];
     }
 
     if (frames === 0) {

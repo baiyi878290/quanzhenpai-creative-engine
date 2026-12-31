@@ -80,9 +80,25 @@ await expectCode('已取消的信号立即中止', 'CANCELLED', () =>
 
 // ── 真实链路（仅当环境里已放权重时才跑，避免把"没装模型"当失败） ──
 if (videoSrModelAvailable()) {
-  const result = await videoSuperRes({ input: video, output: out, scale: 2, maxFrames: 4 });
+  // 不传 scale：由模型真实输出比例推断（NanoVSR 644k 是 4×，窗口 15 帧）
+  const result = await videoSuperRes({ input: video, output: out, maxFrames: 4 });
   check('真实模型跑通前 4 帧', result.frames === 4 && fs.statSync(out).size > 0,
     JSON.stringify({ frames: result.frames, size: fs.statSync(out).size, provider: result.provider }));
+  check('倍率由模型自动推断为 4', result.scale === 4 && result.width === 640 && result.height === 480,
+    JSON.stringify({ scale: result.scale, size: `${result.width}x${result.height}` }));
+
+  // 输出必须是可解码视频，且时长与写入帧数一致（补齐的窗口帧不能被写出去）
+  const probed = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-count_frames',
+    '-show_entries', 'stream=nb_read_frames,width,height:format=duration', '-of', 'json', out], { windowsHide: true }).toString();
+  const detail = JSON.parse(probed);
+  const stream = detail.streams?.[0] ?? {};
+  const duration = Number(detail.format?.duration) || 0;
+  check('产出视频帧数与写入帧数一致', Number(stream.nb_read_frames) === 4,
+    JSON.stringify({ frames: stream.nb_read_frames }));
+  check('产出视频尺寸与推断倍率一致', Number(stream.width) === 640 && Number(stream.height) === 480,
+    JSON.stringify({ size: `${stream.width}x${stream.height}` }));
+  // 4 帧 @10fps = 0.4s，允许容器时长有几十毫秒误差
+  check('产出视频时长未被补齐帧拉长', duration > 0.2 && duration < 0.7, `duration=${duration}`);
 } else {
   console.log('SKIP  真实模型链路（未检测到 nanovsr/model.onnx 权重）');
 }

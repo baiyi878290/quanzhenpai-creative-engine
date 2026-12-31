@@ -153,6 +153,9 @@ contextBridge.exposeInMainWorld('studio', {
   ttsVoicesRefresh: () => ipcRenderer.invoke(CH_IPC.ttsVoicesRefresh),
   ttsSpeak: (req: { projectId?: string; text: string; voice?: string; rate?: string; volume?: string }) =>
     ipcRenderer.invoke(CH_IPC.ttsSpeak, req),
+  /** 云端音乐 / 音效生成（音乐槽位）；未配置时主进程返回明确错误，由调用方回落到 ComfyUI */
+  audioGenerate: (req: { projectId?: string; prompt: string; seconds?: number; kind?: 'music' | 'sfx' }) =>
+    ipcRenderer.invoke(CH_IPC.audioGenerate, req),
   asrRun: (req: { projectId?: string; file: string; model?: string; language?: string }) =>
     ipcRenderer.invoke(CH_IPC.asrRun, req),
   /** 舞台首页语音输入：传录音数据（base64 webm），返回转写文本 */
@@ -350,8 +353,11 @@ contextBridge.exposeInMainWorld('studio', {
       ipcRenderer.invoke(CH_IPC.mcodexMcpCall, { serverId, tool, args }),
     openDir: () => ipcRenderer.invoke(CH_IPC.mcodexMcpOpenDir),
     /** 一次性连通性诊断：传 id 复现已保存配置，传 command/args 试跑未保存的配置 */
-    test: (payload: { id?: string; command?: string; args?: string; token?: string }) =>
+    test: (payload: { id?: string; command?: string; args?: string; token?: string; env?: Record<string, string> }) =>
       ipcRenderer.invoke(CH_IPC.mcodexMcpTest, payload),
+    /** 导入小云雀 MCP 便携包：不传 zipPath 时由主进程弹选择框 */
+    importBundle: (payload: { zipPath?: string } = {}) =>
+      ipcRenderer.invoke(CH_IPC.mcodexMcpImportBundle, payload),
     catalog: () => ipcRenderer.invoke(CH_IPC.mcodexMcpCatalog),
     onChange: (cb: (states: unknown) => void) => {
       const fn = (_event: unknown, payload: unknown) => cb(payload);

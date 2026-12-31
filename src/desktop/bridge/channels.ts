@@ -144,6 +144,8 @@ export const CH_MCP = {
   openDir: 'mcodex:mcp:open-dir',
   /** 一次性连通性诊断：不落配置，返回握手结果与 stderr 尾部 */
   test: 'mcodex:mcp:test',
+  /** 导入小云雀 MCP 便携包：解压到数据目录并写入配置 */
+  importBundle: 'mcodex:mcp:import-bundle',
 } as const;
 
 /** 小云雀 CLI：状态校验 / 安装 / 执行 */
@@ -300,6 +302,7 @@ export const CH_IPC = {
   mcodexMcpCatalog: 'mcodex:mcp:catalog',
   mcodexMcpChanged: 'mcodex:mcp:changed',
   mcodexMcpTest: 'mcodex:mcp:test',
+  mcodexMcpImportBundle: 'mcodex:mcp:import-bundle',
   mcodexCliStatus: 'mcodex:cli:status',
   mcodexCliInstall: 'mcodex:cli:install',
   mcodexCliRun: 'mcodex:cli:run',
@@ -374,6 +377,8 @@ export const CH_IPC = {
   studioRun: 'studio:run',
   studioSettingsSave: 'studio:settings:save',
   ttsSpeak: 'tts:speak',
+  /** 云端音乐 / 音效生成（音乐槽位），产物落盘后交回画布与音频页 */
+  audioGenerate: 'audio:generate',
   ttsVoices: 'tts:voices',
   ttsVoicesRefresh: 'tts:voices:refresh',
   videoAi: 'video:ai',

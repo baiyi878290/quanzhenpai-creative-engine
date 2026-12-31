@@ -27,6 +27,7 @@ import {
   type ApiEndpointConfig,
 } from './apiConfig.js';
 import { runVideoProvider, type VideoProviderId } from './videoProviders.js';
+import { generateAudio } from './audioProviders.js';
 import { uploadHappywanVideo, uploadTosVideo } from './mediaUpload.js';
 import { ActionBus, type ActionHost, type Shot, type VideoExportRequest } from './actions.js';
 import { HermesRuntime } from './hermes.js';
@@ -34,6 +35,8 @@ import { SkillLibrary } from './skills.js';
 import { CommandPolicy, type ApprovalScope } from './commandPolicy.js';
 import { McpSessionManager } from './mcpSession.js';
 import { cliStatus, initCliInstaller, installCli, runCli } from './cliInstaller.js';
+import { mcpToolTitle } from './mcpToolLabels.js';
+import { importXyqMcpBundle } from './xyqMcpImport.js';
 import { FileGrants, type AccessMode, type GrantMode } from './fileGrants.js';
 import { CaptureService } from './capture.js';
 import { DownloadQueue } from './downloads.js';
@@ -2972,6 +2975,29 @@ ipcMain.handle(
       };
     }
     return { ok: false, error: res.output.slice(-500) || '配音失败' };
+  },
+);
+
+/* ── 云端音乐 / 音效生成：读音乐槽位配置，产物落盘到项目 audio 目录 ── */
+ipcMain.handle(
+  'audio:generate',
+  async (
+    _event,
+    payload: { projectId?: string; prompt: string; seconds?: number; kind?: 'music' | 'sfx' },
+  ) => {
+    const config: ApiEndpointConfig | undefined = readSettings().apiConfigs?.music;
+    const outDir = payload.projectId
+      ? path.join(store().dir(payload.projectId), 'audio')
+      : path.join(dataDir(), 'audio');
+    const result = await generateAudio(config, payload, { outDir, fetchImpl: desktopFetch as typeof fetch });
+    if (result.ok && payload.projectId) {
+      try {
+        store().touch(payload.projectId);
+      } catch {
+        /* 项目已被删除时忽略，产物仍已落盘 */
+      }
+    }
+    return result;
   },
 );
 
@@ -6070,7 +6096,7 @@ function mcpAgentTools(): AgentTool[] {
       type: 'function',
       function: {
         name: `mcp_${serverId}_${tool.name}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60),
-        description: `[MCP ${serverName}] ${tool.description || tool.name}`,
+        description: `[MCP ${serverName}] ${mcpToolTitle(tool.name, tool.description || '')}`,
         parameters: (tool.inputSchema as Record<string, unknown>) ?? { type: 'object', properties: {} },
       },
     },
@@ -6086,12 +6112,45 @@ register(CH_MCP.list, () => mcpManager.listStates());
 
 register(
   CH_MCP.test,
-  (_event, payload: { id?: string; command?: string; args?: string; token?: string }) => {
+  (_event, payload: { id?: string; command?: string; args?: string; token?: string; env?: Record<string, string> }) => {
     // 按 id 时用已保存的原始配置复现；直接给 command 时用于「保存前先试一下」
     if (payload && payload.id) return mcpManager.testSaved(payload.id);
-    return mcpManager.testConnection({ command: String(payload?.command || ''), args: payload?.args, token: payload?.token });
+    return mcpManager.testConnection({
+      command: String(payload?.command || ''),
+      args: payload?.args,
+      token: payload?.token,
+      env: payload?.env,
+    });
   },
 );
+
+register(CH_MCP.importBundle, async (event, payload: { zipPath?: string }) => {
+  let zipPath = String(payload?.zipPath || '').trim();
+  if (!zipPath) {
+    // 让主进程弹选择框：渲染进程拿不到真实文件路径，走 webUtils 反而更绕
+    const picked = await dialog.showOpenDialog({
+      title: '选择小云雀 MCP 便携包',
+      properties: ['openFile'],
+      filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }],
+    });
+    if (picked.canceled || !picked.filePaths.length) return { ok: false, error: '已取消选择' };
+    zipPath = picked.filePaths[0];
+  }
+  const sender = event.sender;
+  const result = importXyqMcpBundle(zipPath, path.join(dataDir(), 'mcp-vendor'), (line) => {
+    if (!sender.isDestroyed()) sender.send(CH_CLI.changed, { kind: 'log', line });
+  });
+  if (!result.ok) return result;
+  const saved = mcpManager.upsert({
+    name: '小云雀 MCP',
+    command: String(result.command),
+    args: String(result.args),
+    env: result.env,
+    enabled: true,
+  });
+  await mcpManager.start(saved.id);
+  return { ok: true, id: saved.id, dir: result.dir };
+});
 
 register(CH_CLI.status, () => cliStatus());
 

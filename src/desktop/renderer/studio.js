@@ -3739,7 +3739,7 @@ $('sApiReset').onclick = async () => {
   toast('该功能接口已恢复默认');
 };
 /* ── 模型接入：服务商模板与卡片 ── */
-const modelPresets = { llm: [], image: [], video: [], tts: [], asr: [] };
+const modelPresets = { llm: [], image: [], video: [], tts: [], asr: [], music: [] };
 let modelPresetsLoaded = false;
 let modelPresetsError = '';
 
@@ -3748,6 +3748,7 @@ const MODEL_CARD_FIELDS = {
   image: { kind: 'image', preset: 'sImagePreset', datalist: 'dlImageModels', model: 'sImageModel', key: 'sImageKey', keyLink: 'sImageKeyLink', status: 'sImageStatus', save: 'sImageSaveTest' },
   video: { kind: 'video', preset: 'sVideoPreset', datalist: 'dlVideoModels', model: 'sVideoModel', key: 'sVideoKey', keyLink: '', status: 'sVideoStatus', save: 'sVideoSaveTest' },
   tts: { kind: 'tts', preset: 'sTtsPreset', datalist: '', model: 'sTtsModel', key: 'sTtsKey', keyLink: '', status: 'sTtsStatus', save: 'sTtsSave' },
+  music: { kind: 'music', preset: 'sMusicPreset', datalist: '', model: 'sMusicModel', key: 'sMusicKey', keyLink: '', status: 'sMusicStatus', save: 'sMusicSave' },
 };
 
 function errText(err) {
@@ -3888,6 +3889,10 @@ function onPresetChanged(name) {
   }
   if (name === 'tts' && preset) {
     $('sTtsBase').value = preset.baseUrl || '';
+  }
+  if (name === 'music') {
+    $('sMusicBase').value = preset ? (preset.baseUrl || '') : '';
+    $('sMusicPath').value = preset ? (preset.path || '') : '';
   }
   if (name === 'image') {
     const row = $('sImageBaseRow');
@@ -4120,10 +4125,22 @@ async function initModelCards() {
   $('sTtsKey').value = '';
   $('sTtsKey').placeholder = tts.apiKey ? '已保存（留空则不修改）' : 'sk-...';
 
+  const music = apiConfigMap.music || {};
+  const musicPreset = pickPreset('music', music.baseUrl || '');
+  fillPresetSelect('sMusicPreset', 'music', musicPreset);
+  $('sMusicModel').value = music.model || '';
+  $('sMusicBase').value = music.baseUrl || '';
+  $('sMusicPath').value = music.path || '/audio/generations';
+  $('sMusicKey').value = '';
+  $('sMusicKey').placeholder = music.apiKey ? '已保存（留空则不修改）' : 'sk-...';
+
   setStatus('sChatStatus', null, '');
   setStatus('sImageStatus', null, '');
   setStatus('sVideoStatus', null, '');
   setStatus('sTtsStatus', null, '');
+  setStatus('sMusicStatus', null, music.baseUrl
+    ? '已配置云端音乐：' + (music.model || '未填模型')
+    : '未配置：画布与音频页用本机 ComfyUI 音乐工作流');
   noteModelHint('sChatStatus', chatPreset, llmModel);
   noteModelHint('sImageStatus', imagePreset, info.imageModel);
   noteModelHint('sVideoStatus', videoPreset, video.model);
@@ -4201,8 +4218,12 @@ async function saveSlotCard(name) {
   // 视频按服务商落在不同槽位（方舟 / 可灵 / HappyWan），其余功能仍按 kind 存
   const slot = (preset && preset.slot) || ids.kind;
   const saved = apiConfigMap[slot] || {};
-  const baseUrl = preset ? (preset.baseUrl || '') : (name === 'tts' ? $('sTtsBase').value.trim() : String(saved.baseUrl || ''));
-  const path = preset ? (preset.path || '') : String(saved.path || '');
+  const baseUrl = preset
+    ? (preset.baseUrl || '')
+    : (name === 'tts' ? $('sTtsBase').value.trim() : (name === 'music' ? $('sMusicBase').value.trim() : String(saved.baseUrl || '')));
+  const path = name === 'music' && !preset
+    ? ($('sMusicPath').value.trim() || String(saved.path || ''))
+    : (preset ? (preset.path || '') : String(saved.path || ''));
   const model = $(ids.model).value.trim();
   const key = $(ids.key).value.trim() || String(saved.apiKey || '');
   if (!baseUrl) return setStatus(ids.status, false, '✗ 请先选择服务商模板，或填写接口地址');
@@ -4218,7 +4239,9 @@ async function saveSlotCard(name) {
     await refreshAfterModelSave();
     setStatus(ids.status, true, '✓ 已保存；' + (name === 'video'
       ? `当前服务商写入「${apiConfigMap[slot].label || slot}」槽位，画布视频节点可按模型直连`
-      : '当前版本仍使用本地 Edge-TTS，接入后生效'));
+      : (name === 'music'
+        ? '已写入音乐槽位：画布「文字生音乐」与音频页「配乐」将优先走云端'
+        : '当前版本仍使用本地 Edge-TTS，接入后生效')));
   } catch (err) {
     setStatus(ids.status, false, '✗ ' + errText(err));
   } finally {
@@ -4226,7 +4249,7 @@ async function saveSlotCard(name) {
   }
 }
 
-[['chat', 'sChatPreset'], ['image', 'sImagePreset'], ['video', 'sVideoPreset'], ['tts', 'sTtsPreset']].forEach((pair) => {
+[['chat', 'sChatPreset'], ['image', 'sImagePreset'], ['video', 'sVideoPreset'], ['tts', 'sTtsPreset'], ['music', 'sMusicPreset']].forEach((pair) => {
   const select = $(pair[1]);
   if (select) select.onchange = () => onPresetChanged(pair[0]);
 });
@@ -4235,6 +4258,7 @@ $('sImageKeyLink').onclick = () => openKeyLink('sImageKeyLink');
 $('sChatSaveTest').onclick = saveChatCard;
 $('sImageSaveTest').onclick = saveImageCard;
 $('sVideoSaveTest').onclick = () => saveSlotCard('video');
+$('sMusicSave').onclick = () => saveSlotCard('music');
 
 /* 桌面操控权限：分级策略、白名单、急停热键都写进 settings.json，保存后即时生效 */
 function desktopPolicyApi() {
@@ -5111,7 +5135,12 @@ function renderMusicBind() {
   }
   make.disabled = true;
   if (binding.kind === 'provider') {
-    $('muBind').textContent = `已绑定接入槽位（${binding.ref}）：云端配乐接口待接入，可用 ComfyUI 工作流`;
+    if (binding.ref === 'music') {
+      $('muBind').textContent = '已绑定云端音乐槽位：生成直接走云端接口';
+      make.disabled = false;
+    } else {
+      $('muBind').textContent = `已绑定接入槽位（${binding.ref}）：该槽位不是音乐槽位，请改绑到「音乐 / 音效生成」`;
+    }
   } else {
     $('muBind').textContent = '已绑定自定义备注：' + (binding.note || '—') + '（暂无调用入口）';
   }
@@ -5124,11 +5153,44 @@ async function runMusicMake() {
   if (!presetId) return toast('先选择音乐预设');
   const binding = presetBindings()[presetId];
   if (!binding) return;
-  if (binding.kind !== 'comfy') return;
   const style = $('muStyle').value;
-  const duration = $('muDuration').value;
+  const durationText = $('muDuration').value;
   const lyrics = $('muLyrics').checked;
-  const prompt = `${style} · ${duration} 秒${lyrics ? ' · 带歌词' : ''}`;
+  if (binding.kind === 'provider') {
+    if (binding.ref !== 'music') {
+      $('muStatus').textContent = `该绑定槽位不是音乐槽位（${binding.ref}）：请改绑到「音乐 / 音效生成」`;
+      return;
+    }
+    $('muMake').disabled = true;
+    $('muStatus').textContent = '已提交云端音乐接口，等待产出…';
+    try {
+      const res = await api.audioGenerate({
+        projectId,
+        prompt: `${style}${lyrics ? ' · 带歌词' : ''}`,
+        seconds: Number(durationText) || undefined,
+        kind: 'music',
+      });
+      if (res && res.ok) {
+        musicState.outputPath = res.raw || res.path || '';
+        musicState.outputName = res.name || res.path || '';
+        $('muStatus').textContent = `已生成：${musicState.outputName}（云端${res.model ? ' ' + res.model : ''}）`;
+        if (musicState.outputPath) {
+          $('muUse').style.display = '';
+          $('muUse').disabled = false;
+        }
+      } else {
+        $('muStatus').textContent = '生成失败：' + ((res && res.error) || '未知错误');
+      }
+    } catch (err) {
+      $('muStatus').textContent = '生成失败：' + errText(err);
+    } finally {
+      $('muMake').disabled = false;
+      renderMusicBind();
+    }
+    return;
+  }
+  if (binding.kind !== 'comfy') return;
+  const prompt = `${style} · ${durationText} 秒${lyrics ? ' · 带歌词' : ''}`;
   let text = musicState.workflowName === binding.ref ? musicState.workflowText : '';
   if (!text) {
     const picked = await api.pickComfyWorkflow();
@@ -5476,6 +5538,31 @@ function mcpBind() {
   });
 
   $('mcpOpenDir').addEventListener('click', () => api.mcp.openDir());
+
+  // 导入小云雀便携包：主进程负责弹选择框、解压、写配置并拉起，这里只管按钮状态
+  const importBundleBtn = $('mcpImportBundle');
+  if (importBundleBtn) {
+    importBundleBtn.addEventListener('click', async () => {
+      if (importBundleBtn.disabled) return;
+      const origin = importBundleBtn.textContent;
+      importBundleBtn.disabled = true;
+      importBundleBtn.textContent = '导入中…';
+      try {
+        const res = await api.mcp.importBundle({});
+        if (res && res.ok) {
+          toast('小云雀 MCP 已导入并启动');
+          await renderMcp();
+        } else {
+          toast((res && res.error) || '导入失败');
+        }
+      } catch (err) {
+        toast('导入失败：' + ((err && err.message) || err));
+      } finally {
+        importBundleBtn.disabled = false;
+        importBundleBtn.textContent = origin;
+      }
+    });
+  }
 
   api.mcp.onChange(() => {
     const page = $('page-mcp');

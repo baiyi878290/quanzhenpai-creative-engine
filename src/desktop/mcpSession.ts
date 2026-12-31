@@ -21,6 +21,11 @@ export interface McpServerConfig {
   enabled: boolean;
   /** 以 MCODE_MCP_TOKEN 注入子进程环境，供需要鉴权的服务读取 */
   token: string;
+  /**
+   * 额外的环境变量。不少官方 MCP 包靠 env 关掉启动时的联网自检
+   * （例如 PIPPIT_CLI_DISABLE_UPDATE_CHECK=1），不支持会让首启白等很久。
+   */
+  env?: Record<string, string>;
 }
 
 export interface McpToolInfo {
@@ -172,6 +177,7 @@ export class McpSessionManager {
       args: input.args ?? existing?.args ?? '',
       enabled: input.enabled ?? existing?.enabled ?? true,
       token: input.token ?? existing?.token ?? '',
+      env: input.env ?? existing?.env ?? {},
     };
     if (existing) Object.assign(existing, config);
     else this.configs.push(config);
@@ -324,7 +330,7 @@ export class McpSessionManager {
    * 一次性连通性诊断：不写配置、不进常驻会话，spawn → initialize → tools/list → 立刻关闭。
    * 失败时把 stderr 尾部带回去，避免用户只看到一句 ENOENT 却无从下手。
    */
-  async testConnection(input: { command: string; args?: string; token?: string }): Promise<{
+  async testConnection(input: { command: string; args?: string; token?: string; env?: Record<string, string> }): Promise<{
     ok: boolean;
     error?: string;
     tools?: string[];
@@ -338,10 +344,14 @@ export class McpSessionManager {
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
       ...(spec.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
-      env: input.token ? { ...process.env, MCODE_MCP_TOKEN: input.token } : process.env,
+      env: {
+        ...process.env,
+        ...(input.env || {}),
+        ...(input.token ? { MCODE_MCP_TOKEN: input.token } : {}),
+      },
     });
     const session: Session = {
-      config: { id: `probe-${Date.now().toString(36)}`, name: 'probe', command, args, enabled: false, token: input.token || '' },
+      config: { id: `probe-${Date.now().toString(36)}`, name: 'probe', command, args, enabled: false, token: input.token || '', env: input.env || {} },
       child,
       status: 'starting',
       error: '',
@@ -441,7 +451,11 @@ export class McpSessionManager {
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
       ...(spec.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
-      env: token ? { ...process.env, MCODE_MCP_TOKEN: token } : process.env,
+      env: {
+        ...process.env,
+        ...(session.config.env || {}),
+        ...(token ? { MCODE_MCP_TOKEN: token } : {}),
+      },
     });
 
     child.stdout?.on('data', (chunk: Buffer) => this.onStdout(session, chunk));

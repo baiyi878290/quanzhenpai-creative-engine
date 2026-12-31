@@ -2880,6 +2880,7 @@
         <div class="page-title">常驻 MCP</div>
         <div class="page-desc">服务进程常驻本机，启动即缓存工具清单；就绪的工具会直接注入 Agent 工具表</div>
         <div class="cmd-head-ops">
+          <button class="btn" id="mcpImportBundle" title="选择 xiaoyunque-mcp 便携包 zip，自动解压到数据目录并启动">导入小云雀 MCP</button>
           <button class="btn" id="mcpOpenDir">打开配置目录</button>
         </div>
       </div>
@@ -5049,7 +5050,23 @@
                   </div>
                 </div>
               </details>
-              <div class="settings-desc">配乐模型：Mureka V8 / V9.5、ACE Music v1 / 1.1（见音频页「配乐」区）</div>
+              <div class="settings-desc">配乐模型：Mureka V8 / V9.5、ACE Music v1 / 1.1（见音频页「配乐」区）；云端接口在下方「音乐 / 音效生成」里配</div>
+            </div>
+
+            <div class="settings-card padded" data-models-group="gen">
+              <div class="settings-card-head"><div class="settings-card-title">音乐 / 音效生成</div><span class="settings-badge">云端可选</span></div>
+              <div class="settings-desc">保存后画布「文字生音乐」与音频页「配乐」优先走云端；未配置时用本机 ComfyUI 音乐工作流。模型名按服务商文档填，本机不预置。</div>
+              <div class="settings-inline">
+                <label class="settings-field"><span>服务商</span><select class="settings-select" id="sMusicPreset"></select></label>
+                <label class="settings-field"><span>模型</span><input class="settings-input" id="sMusicModel" placeholder="按服务商文档填写模型名" autocomplete="off" /></label>
+              </div>
+              <label class="settings-field" style="margin-top:10px"><span>接口地址（Base URL）</span><input class="settings-input" id="sMusicBase" placeholder="https://api.openai.com/v1" autocomplete="off" /></label>
+              <label class="settings-field" style="margin-top:10px"><span>接口路径（Path）</span><input class="settings-input" id="sMusicPath" placeholder="/audio/generations" autocomplete="off" /></label>
+              <label class="settings-field" style="margin-top:10px"><span>API Key</span><input class="settings-input" id="sMusicKey" type="password" placeholder="sk-..." autocomplete="off" /></label>
+              <div class="settings-actions">
+                <button class="btn" id="sMusicSave">保存云端音乐</button>
+                <span class="test-msg" id="sMusicStatus"></span>
+              </div>
             </div>
 
             <div class="settings-card padded" data-models-group="chat">

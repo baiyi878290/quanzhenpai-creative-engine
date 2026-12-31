@@ -14,6 +14,7 @@
  * - 第 5 级返回空串，由调用方把 pack 置空，从工具表里摘掉专家团工具。
  */
 import type { Pack, PackInstinct } from '../../pack/loader.js';
+import { gateBlock, requiredGates } from './gates.js';
 
 export type RouteLevel = 1 | 2 | 3 | 4 | 5;
 
@@ -68,7 +69,10 @@ function roleBlock(pack: Pack, instinct: PackInstinct, level: 1 | 2): string {
     level === 1
       ? '需要完整职责与标准时用 load_role 精读；本轮产出必须符合上述输出规范。'
       : '确认要由该岗主笔时用 load_role 精读；不要越过它的边界去写别人的活。',
-  ].join('\n');
+    gateBlock(requiredGates(instinct.id)),
+  ]
+    .filter(Boolean)
+    .join('\n');
   return clip(body, level === 1 ? LIMIT.role : LIMIT.task);
 }
 

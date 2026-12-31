@@ -5,7 +5,7 @@ import { execCommand } from './shell.js';
 import type { AgentTool, ToolContext } from './types.js';
 
 const KNOWLEDGE_DIRS = ['references', 'checklists', 'agents'];
-const ALLOWED_SCRIPTS = new Set([
+export const ALLOWED_SCRIPTS = new Set([
   'qc_assert.py',
   'calc_cost.py',
   'check_consistency.py',

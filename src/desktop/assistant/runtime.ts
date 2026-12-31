@@ -14,6 +14,7 @@ import type { AgentTool, ToolContext } from '../../tools/types.js';
 import type { CommandPolicy } from '../commandPolicy.js';
 import { prefetchKnowledge } from './prefetch.js';
 import { routeRole } from './route.js';
+import { missingGates, requiredGates } from './gates.js';
 import type { ActionBus, ActionHost } from '../actions.js';
 import type { HermesRuntime } from '../hermes.js';
 import type { SkillLibrary } from '../skills.js';
@@ -826,13 +827,16 @@ export class AssistantRuntime {
         // 注入顺序：岗位本能在前（决定由谁干），知识预读在后（补充规范依据）
         const injected = [route.block, prefetch].filter(Boolean).join('\n\n');
         const task = `${req.text}\n\n${injected ? `${injected}\n\n` : ''}[本轮引用]\n真实引用清单位于 ${contextFile}。\n${JSON.stringify(req.attachments, null, 2)}`;
-        const result = await runAgent({
+        // P3 校验闭环：记录本轮实际跑过哪些专家包脚本，用于对照岗位的"必跑校验"
+        const ranScripts: string[] = [];
+        const requiredScripts = requiredGates(route.roleId);
+        const runOnce = (taskText: string) => runAgent({
           cfg,
           io,
           ctx,
           tools,
           role: effectivePack ? `${personaName} · ${effectivePack.displayName} 创作助理` : `${personaName} 创作助理`,
-          task,
+          task: taskText,
           history,
           repoMap: buildRepoMap(workspace),
           verify: null,
@@ -842,6 +846,10 @@ export class AssistantRuntime {
             if (event.type === 'delta') {
               delta(event.text);
             } else if (event.type === 'tool.started') {
+              if (event.name === 'run_pack_script') {
+                const script = String((event.args as Record<string, unknown> | undefined)?.script ?? '');
+                if (script) ranScripts.push(script);
+              }
               toolCount += 1;
               emit({ ...event, at: event.at || new Date().toISOString() });
             } else if (event.type === 'tool.finished') {
@@ -857,6 +865,22 @@ export class AssistantRuntime {
           },
           onUsage: noteUsage,
         });
+
+        let result = await runOnce(task);
+        // 命中岗位却没跑它要求的校验：补跑一轮（只补一次，避免无限重试烧钱）
+        const missing = missingGates(requiredScripts, ranScripts);
+        if (missing.length && !controller.signal.aborted) {
+          emit({
+            type: 'notice',
+            at: new Date().toISOString(),
+            level: 'warning',
+            text: `交付前缺跑校验：${missing.join('、')}，补跑一轮`,
+          });
+          result = await runOnce(
+            `${task}\n\n[补齐校验] 本轮还缺 ${missing.join('、')}：先调用 run_pack_script 执行，`
+            + '不通过就改到通过再交付，不许只解释原因。',
+          );
+        }
         if (!content && result.text) delta(result.text);
         finalStatus = result.cancelled || controller.signal.aborted ? 'cancelled' : result.ok ? 'done' : 'error';
       }

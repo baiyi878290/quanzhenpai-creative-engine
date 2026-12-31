@@ -13,6 +13,7 @@ import { toolsFor } from '../../tools/index.js';
 import type { AgentTool, ToolContext } from '../../tools/types.js';
 import type { CommandPolicy } from '../commandPolicy.js';
 import { prefetchKnowledge } from './prefetch.js';
+import { routeRole } from './route.js';
 import type { ActionBus, ActionHost } from '../actions.js';
 import type { HermesRuntime } from '../hermes.js';
 import type { SkillLibrary } from '../skills.js';
@@ -786,12 +787,17 @@ export class AssistantRuntime {
         const cfg = this.agentConfig(workspace, req.model, req.thinking);
 
         const pack = this.deps.pack();
+        // 五级触发：先判本轮该带多少专家内容；第 5 级（与创作无关）直接摘掉专家团工具，
+        // 避免每次闲聊都背着一整套剧组工具与提示词。
+        const prefetch = prefetchKnowledge(pack, req.text);
+        const route = routeRole(pack, req.text, Boolean(prefetch));
+        const effectivePack = route.level === 5 ? null : pack;
         const selectedPlugins = req.attachments.map((item) => item.pluginId).filter((id): id is string => Boolean(id));
         const extra = [
           ...this.deps.mcpTools(),
           ...integrationAgentTools(selectedPlugins, this.deps.pluginStatuses(), this.deps.runIntegration),
         ];
-        const tools = toolsFor(pack, { app: true, native: this.deps.nativeTools(), extra, skills: this.deps.skills() });
+        const tools = toolsFor(effectivePack, { app: true, native: this.deps.nativeTools(), extra, skills: this.deps.skills() });
         const io = {
           isTTY: false,
           print: (text: string) => {
@@ -807,7 +813,7 @@ export class AssistantRuntime {
           approval: new Approval(req.permission === 'manual' ? 'ask' : 'auto', (question) => this.deps.ask(question, base)),
           readOnly: false,
           maxOutput: cfg.maxOutput,
-          pack,
+          pack: effectivePack,
           commandGate: this.deps.commandPolicy,
           box3d: this.deps.box3d,
           signal: controller.signal,
@@ -817,14 +823,15 @@ export class AssistantRuntime {
           },
         };
         const history = this.prepareHistory(req.sessionId, assistant.runId);
-        const prefetch = prefetchKnowledge(pack, req.text);
-        const task = `${req.text}\n\n${prefetch ? `${prefetch}\n\n` : ''}[本轮引用]\n真实引用清单位于 ${contextFile}。\n${JSON.stringify(req.attachments, null, 2)}`;
+        // 注入顺序：岗位本能在前（决定由谁干），知识预读在后（补充规范依据）
+        const injected = [route.block, prefetch].filter(Boolean).join('\n\n');
+        const task = `${req.text}\n\n${injected ? `${injected}\n\n` : ''}[本轮引用]\n真实引用清单位于 ${contextFile}。\n${JSON.stringify(req.attachments, null, 2)}`;
         const result = await runAgent({
           cfg,
           io,
           ctx,
           tools,
-          role: pack ? `${personaName} · ${pack.displayName} 创作助理` : `${personaName} 创作助理`,
+          role: effectivePack ? `${personaName} · ${effectivePack.displayName} 创作助理` : `${personaName} 创作助理`,
           task,
           history,
           repoMap: buildRepoMap(workspace),

@@ -1,0 +1,151 @@
+/**
+ * 岗位路由：把一句人话判到「该由谁接、注入多少」（P2 五级触发）
+ *
+ * 分级（命中即停，不叠加）：
+ *   1 点名      文本里出现岗位 id / 花名 / 职务  → 注入该岗全量本能
+ *   2 任务类型  命中该岗触发词                   → 注入首产物 + 输出规范
+ *   3 关键词    命中知识库路由表                 → 由 prefetchKnowledge 负责注入
+ *   4 兜底      有创作语汇但无对口岗             → 只注入主理人 + P1 索引
+ *   5 无关      连创作语汇都没有                 → 零注入，且不带专家团工具
+ *
+ * 设计约束：
+ * - 本模块只做判定与文本拼装，不读盘以外的事、不调模型，判据可复算、可被门禁断言。
+ * - 注入量逐级递减并硬截断：岗位全量 1200 字 / 任务类型 900 字 / 兜底 800 字。
+ * - 第 5 级返回空串，由调用方把 pack 置空，从工具表里摘掉专家团工具。
+ */
+import type { Pack, PackInstinct } from '../../pack/loader.js';
+
+export type RouteLevel = 1 | 2 | 3 | 4 | 5;
+
+export interface RoleRoute {
+  level: RouteLevel;
+  /** 命中的岗位 id；null 表示本轮没有具体岗位 */
+  roleId: string | null;
+  /** 判定依据，写进可观测日志，便于复盘为什么选了这个岗 */
+  reason: string;
+  /** 直接拼进本轮 task 的文本；第 5 级为空串 */
+  block: string;
+}
+
+/** 创作语汇：出现任意一个就认为"这事与影视创作有关"，否则按无关处理 */
+const CREATIVE_WORDS = [
+  '剧本', '分镜', '镜头', '运镜', '景别', '机位', '灯光', '布光', '美术', '场景',
+  '台词', '表演', '演员', '选角', '化妆', '造型', '服装', '道具', '剪辑', '调色',
+  '配乐', '配音', '音效', '混音', '字幕', '特效', '后期', '成片', '短剧', '漫剧',
+  '剧集', '剧组', '角色', '人物小传', '拍摄', '抽卡', '提示词', '拉片', '质检',
+  '宣发', '片头', '片尾', '预告', '拍摄计划', '场记', '统筹',
+];
+
+/** 触发词里这些片段太泛，匹配上纯属噪声 */
+const WEAK_TOKENS = ['用户', '什么', '或', '要', '可', '等', '如', '见', '搭配', '跨'];
+
+const LIMIT = { role: 1200, task: 900, fallback: 800 } as const;
+
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}…（已截断）` : text;
+}
+
+/** 把触发表里的自由文本拆成可比对的关键词 */
+function triggerTokens(instinct: PackInstinct): string[] {
+  return instinct.trigger
+    .split(/[、，,；;／/|（）()「」“”"]+/)
+    .map((token) => token.trim())
+    .filter((token) => token.length >= 2 && token.length <= 12)
+    .filter((token) => !WEAK_TOKENS.some((weak) => token === weak));
+}
+
+/** 岗位全量注入：点名时用，含拒绝条件与边界 */
+function roleBlock(pack: Pack, instinct: PackInstinct, level: 1 | 2): string {
+  const head = level === 1 ? '[岗位注入 · 点名]' : '[岗位注入 · 任务类型命中]';
+  const body = [
+    `${head} ${instinct.id} · ${instinct.name}（${instinct.priority}）`,
+    `触发：${instinct.trigger}`,
+    `首产物：${instinct.first}`,
+    `输出规范：${instinct.norm}`,
+    `边界：${instinct.boundary}`,
+    `拒绝条件：${instinct.refuse}`,
+    `交接：${instinct.handoff}`,
+    level === 1
+      ? '需要完整职责与标准时用 load_role 精读；本轮产出必须符合上述输出规范。'
+      : '确认要由该岗主笔时用 load_role 精读；不要越过它的边界去写别人的活。',
+  ].join('\n');
+  return clip(body, level === 1 ? LIMIT.role : LIMIT.task);
+}
+
+/** 第 4 级兜底：不猜岗位，只给主理人与 P1 索引 */
+function fallbackBlock(pack: Pack): string {
+  const p1 = pack.instincts.filter((item) => item.priority === 'P1').slice(0, 6);
+  const index = p1.map((item) => `- ${item.id}：${item.first}`).join('\n');
+  return clip(
+    [
+      `[剧组装载] 《${pack.displayName}》v${pack.version}，共 ${pack.roles.length} 岗，本轮未匹配到具体岗位。`,
+      '先按主理人传译：把用户原话整理成六槽（目标/约束/角色/规范/源/越界），再决定要不要转交。',
+      index ? `可优先考虑的 P1 岗（用 list_instincts 或 list_roles 查全量）：\n${index}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    LIMIT.fallback,
+  );
+}
+
+/**
+ * @param pack          已挂载的专家包；为空直接返回第 5 级
+ * @param text          用户本轮原话
+ * @param knowledgeHit  知识库预读是否命中（由调用方用 prefetchKnowledge 判定后传入，
+ *                      避免本模块重复解析 knowledge-router.md）
+ */
+export function routeRole(pack: Pack | null, text: string, knowledgeHit = false): RoleRoute {
+  const input = (text || '').trim();
+  if (!pack || !input) {
+    return { level: 5, roleId: null, reason: '未挂载专家包或输入为空', block: '' };
+  }
+
+  // 第 1 级：点名。职务与花名优先于 id，取最长命中，避免"导演"吃掉"执行导演"
+  const named = pack.roles
+    .map((role) => {
+      const instinct = pack.instincts.find((item) => item.id === role.id);
+      const hits = [role.name, role.profession].filter((value) => value && input.includes(value));
+      return { role, instinct, hit: hits.sort((a, b) => b.length - a.length)[0] ?? '' };
+    })
+    .filter((item) => item.hit)
+    .sort((a, b) => b.hit.length - a.hit.length)[0];
+  if (named?.instinct) {
+    return {
+      level: 1,
+      roleId: named.role.id,
+      reason: `原话点名「${named.hit}」`,
+      block: roleBlock(pack, named.instinct, 1),
+    };
+  }
+
+  // 第 2 级：任务类型。按触发词命中数排序，取命中最多的一岗
+  const scored = pack.instincts
+    .map((instinct) => ({
+      instinct,
+      score: triggerTokens(instinct).filter((token) => input.includes(token)).length,
+    }))
+    .filter((item) => item.score > 0)
+    .sort((a, b) => b.score - a.score);
+  if (scored.length) {
+    const top = scored[0];
+    return {
+      level: 2,
+      roleId: top.instinct.id,
+      reason: `触发词命中 ${top.score} 条`,
+      block: roleBlock(pack, top.instinct, 2),
+    };
+  }
+
+  // 第 3 级：知识库关键词命中，内容由 prefetchKnowledge 注入，这里只标记层级
+  if (knowledgeHit) {
+    return { level: 3, roleId: null, reason: '命中知识库路由表', block: '' };
+  }
+
+  // 第 4 级：有创作语汇但没对口岗
+  if (CREATIVE_WORDS.some((word) => input.includes(word))) {
+    return { level: 4, roleId: null, reason: '有创作语汇、无对口岗', block: fallbackBlock(pack) };
+  }
+
+  // 第 5 级：与创作无关，零注入
+  return { level: 5, roleId: null, reason: '与影视创作无关', block: '' };
+}

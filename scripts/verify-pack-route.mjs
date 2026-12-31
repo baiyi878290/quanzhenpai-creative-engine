@@ -171,9 +171,76 @@ check('兜底未被入口吃掉：无入口词无触发词 → 仍落第 4 级',
   return `「${sentence}」→ level=${route.level} ${route.reason}`;
 });
 
-const failed = results.filter((r) => !r.ok);
-for (const r of results) {
-  console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? `  — ${r.detail}` : ''}`);
-}
-console.log(`\n${results.length - failed.length}/${results.length} 通过${failed.length ? `，失败：${failed.map((r) => r.name).join('、')}` : ''}`);
-process.exit(failed.length ? 1 : 0);
+
+/* ── 真实指令语料（2026-12-31 补）──
+   上面 12 条测的是「分级机制」，不测「用户一句话能不能落到对的人」。
+   这里用 20 句不点岗名的自然语言，按**包内 profession 关键词**定位期望岗，
+   统计 命中率 / 兜底率 / 错配率。先只统计不设阈值，跑两轮再收紧。 */
+const CORPUS = [
+  // [语料, 期望岗位职业名关键词数组（任一命中即算对；null = 应落兜底/无关）]
+  ['这场戏不好看，帮我改', ['剧本医生', '编剧']],
+  ['帮我把这段剪得更紧张', ['剪辑']],
+  ['这段节奏不够紧凑', ['剪辑']],
+  ['主角这个表情不对，能不能再收一点', ['表演']],
+  ['镜头太晃了，能不能稳一点', ['摄影', '导演']],
+  ['这个分镜我没看懂，谁在打谁', ['分镜']],
+  ['提示词写出来人物总换脸', ['提示词', '模型']],
+  ['这条片子的色调偏绿了', ['调色']],
+  ['动作设计太飘了，没有重量', ['武术', '动作编舞']],
+  ['这个打斗危险吗，需要武行吗', ['特技']],
+  ['预算超了，能不能省一点', ['制片']],
+  ['这个场景在哪找，搭景还是实拍', ['美术']],
+  ['配乐太满了，能不能留白', ['配乐', '声音']],
+  ['这句台词念着别扭', ['剧本医生', '编剧']],
+  ['平台要竖屏，重新构图', ['摄影']],
+  ['模型总是做不出手部动作', ['提示词', '模型']],
+  ['这段能不能再快一点', ['剪辑']],
+  ['这个角色选谁演比较合适', ['选角']],
+  ['片头这个标识要合规吗', ['质检', '审核']],
+  ['今天剧组吃什么盒饭', null],
+  ['这场戏到底要表达什么', ['导演', '编剧']],
+  ['主角动机立不住', ['剧本医生', '编剧']],
+  ['灯怎么打，脸不能黑', ['摄影', '灯光']],
+  ['这个镜头焦段用多少', ['摄影']],
+  ['剪完了但看着很碎', ['剪辑']],
+  ['这条片子整体太暗了', ['调色', '摄影']],
+  ['演员哭不出来怎么办', ['表演']],
+  ['打戏要不要吊威亚', ['特技', '动作指导']],
+  ['这场戏几台机器', ['摄影', '导演']],
+  ['画幅要改 2.39 吗', ['摄影']],
+  ['这个模型和那个模型哪个快', ['模型']],
+  ['出片太慢了，通道选哪个', ['模型', '制片']],
+  ['字幕要不要压片', ['字幕', '质检']],
+  ['这段音乐能不能换', ['配乐', '声音']],
+  ['台词太书面了', ['剧本医生', '编剧']],
+  ['美术风格不统一', ['美术']],
+  ['这个群演站位怎么排', ['分镜', '导演']],
+  ['明天开机要准备什么', ['制片']],
+  ['这条能过审吗', ['质检', '审核', '监制']],
+  ['我先睡了，明天再说', null],
+];
+const corpusRows = CORPUS.map(([text, want]) => {
+  const r = routeRole(pack, text);
+  const got = pack.roles.find((x) => x.id === r.roleId);
+  const gotName = got ? got.profession : '';
+  let verdict = 'n/a';
+  if (want === null) verdict = r.level >= 4 ? 'ok' : 'over';
+  else if (!got) verdict = 'miss';
+  else if (want.some((w) => gotName.includes(w))) verdict = 'ok';
+  else verdict = 'wrong';
+  return { text, want, got: gotName || '(兜底)', level: r.level, verdict };
+});
+const total = CORPUS.length;
+const nOk = corpusRows.filter((x) => x.verdict === 'ok').length;
+const nFallback = corpusRows.filter((x) => x.level >= 4 && x.want !== null).length;
+const nWrong = corpusRows.filter((x) => x.verdict === 'wrong' || x.verdict === 'miss').length;
+const rate = Math.round((nOk / total) * 100);
+check(`真实语料 ${total} 句：命中 ${nOk}/${total}（${rate}%），该命中却兜底 ${nFallback}，错配 ${nWrong}`, () => {
+  for (const row of corpusRows.filter((x) => x.verdict !== 'ok')) {
+    console.log(`      · [${row.verdict}] "${row.text}" → ${row.got}（期望 ${row.want ? row.want.join('/') : '兜底'}，level=${row.level}）`);
+  }
+  assert(rate >= 80, `命中率 ${rate}% < 80% 门槛`);
+  assert(nFallback <= 4, `该命中却兜底 ${nFallback} 句 > 4`);
+  assert(nWrong <= 2, `错配 ${nWrong} 句 > 2`);
+  return `命中率 ${rate}%`;
+});

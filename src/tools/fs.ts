@@ -83,7 +83,18 @@ export const readFileTool: AgentTool = {
     const slice = lines.slice(offset, offset + limit);
     const body = slice.map((line, i) => `${offset + i + 1}\t${line}`).join('\n');
     const more = offset + limit < lines.length ? `\n...(共 ${lines.length} 行，可用 offset=${offset + limit} 继续读)` : '';
-    return body + more;
+    const result = body + more;
+
+    // D9：同一次运行里重复读同一份未变化的文件，不再整段回灌（多步编排最容易在这里重复付费）
+    if (ctx.readCache) {
+      const key = `${abs}#${offset}:${limit}`;
+      const seen = ctx.readCache.get(key);
+      if (seen && seen.size === stat.size && seen.mtimeMs === stat.mtimeMs) {
+        return `【未变化】${display(ctx.root, abs)} 自上次读取后没有改动（${stat.size} 字节）；内容与上文一致，无需重复读取。`;
+      }
+      ctx.readCache.set(key, { size: stat.size, mtimeMs: stat.mtimeMs });
+    }
+    return result;
   },
 };
 

@@ -203,7 +203,12 @@ function indent(text: string): string {
 /** 单个 Agent 的 ReAct 循环：模型 → 工具 → 结果回填 → 直到不再调用工具 */
 export async function runAgent(o: AgentOptions): Promise<AgentResult> {
   const signal = o.signal ?? o.ctx.signal;
-  const toolContext: ToolContext = signal ? { ...o.ctx, signal } : o.ctx;
+  // 同一次运行内共享读取缓存：多步编排里重复读同一文件不再重复付费（D9）
+  const toolContext: ToolContext = {
+    ...o.ctx,
+    ...(signal ? { signal } : {}),
+    readCache: o.ctx.readCache ?? new Map(),
+  };
   const messages: ChatMessage[] = [
     { role: 'system', content: systemPrompt(o) },
     ...(o.history ?? []),

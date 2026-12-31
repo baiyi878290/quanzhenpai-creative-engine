@@ -801,13 +801,17 @@ import DOMPurify from 'dompurify';
     const measured = state.active ? Number(state.active.contextPercent) : NaN;
     const percent = Number.isFinite(measured) ? measured : estimate.percent;
     const usage = lastUsage(state.active);
+    // D5：把前缀缓存命中率一起显示出来，命中率异常时能一眼看出来
+    const cachedRate = usage && Number(usage.prompt) > 0 && Number(usage.cached) > 0
+      ? Math.round((Number(usage.cached) / Number(usage.prompt)) * 100)
+      : 0;
     const usageText = usage
-      ? `上次 ${Number(usage.total).toLocaleString()} tokens${usage.estimated ? '（估算）' : ''}`
+      ? `上次 ${Number(usage.total).toLocaleString()} tokens${usage.estimated ? '（估算）' : ''}${cachedRate ? ` · 缓存命中 ${cachedRate}%` : ''}`
       : `约 ${estimate.tokens} tokens`;
     $('assistantContext').textContent = `${projectName} · 上下文 ${percent}% · ${usageText}`;
     $('assistantContext').classList.toggle('warning', percent >= Math.round((Number(state.settings.compactThreshold) || 0.8) * 100));
     $('assistantContext').title = usage
-      ? `上下文用量优先取接口返回的真实 token；预算 ${Number(state.settings.contextBudget) || 120000} tokens，达到阈值后由运行时压缩旧消息`
+      ? `上下文用量优先取接口返回的真实 token；预算 ${Number(state.settings.contextBudget) || 120000} tokens，达到阈值后由运行时压缩旧消息。缓存命中率 = cached ÷ prompt`
       : `接口尚未返回 token 用量，暂按消息 UTF-8 字节数 ÷ 4 估算；预算 ${Number(state.settings.contextBudget) || 120000} tokens`;
   }
 

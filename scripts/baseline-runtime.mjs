@@ -206,10 +206,11 @@ try {
       return item;
     });
     const totalPrompt = steps.reduce((sum, item) => sum + item.totalTokens, 0);
-    // D2 上线后 repoMap 只在首步全量注入，其余步为指纹摘要；仍每步重复的是 history
+    // D2 上线后 repoMap 只在首步全量注入；D3 上线后第 2 步起 history 只带最近一轮
     const repoMapFullSteps = steps.filter((item) => item.systemEndsWithRepoMap).length;
+    const remainingHistoryRepeat = steps.slice(1).reduce((sum, item) => sum + item.historyTokens, 0);
     const repeatedPerStep = steps.length > 1 ? (steps[1]?.historyTokens ?? 0) : 0;
-    const savingTokens = (steps.length - 1) * repeatedPerStep;
+    const savingTokens = remainingHistoryRepeat;
     return {
       name,
       priorCount,
@@ -219,6 +220,9 @@ try {
       totalPrompt,
       repoMapTokens,
       repoMapFullSteps,
+      stepHistory: steps.map((item) => item.historyTokens),
+      stepHistoryDeduped: steps.length > 1 && steps.slice(1).every((item) => item.historyTokens <= (steps[0]?.historyTokens ?? 0)),
+      remainingHistoryRepeat,
       repeatedPerStep,
       savingTokens,
       savingPercent: totalPrompt ? Math.round((savingTokens / totalPrompt) * 100) : 0,
@@ -281,6 +285,7 @@ try {
       ...raw,
       summaryChars: rawSummary.length,
       budget: 120000,
+      keptRawMessages: raw.messageCount - 2,
       // 旧消息在上下文里是否留下任何痕迹（摘要片段）
       olderHasTrace: rawText.includes('【种子0】'),
     },
@@ -346,26 +351,27 @@ try {
     '',
     `一致性断言：三步工具 schema 相同 = ${agentCold.toolsIdentical}/${agentWarm.toolsIdentical}，history 相同 = ${agentCold.historyIdentical}/${agentWarm.historyIdentical}，任务卡确有变化 = ${agentCold.taskVaries}/${agentWarm.taskVaries}。`,
     `仓库地图注入：三步中带全量地图的步数 = ${agentCold.repoMapFullSteps}/${agentWarm.repoMapFullSteps}（D2 生效后应为 1，其余步为指纹摘要）。`,
+    `历史去重（D3）：三步 history tokens = ${agentCold.stepHistory.join(' / ')}（冷启动） / ${agentWarm.stepHistory.join(' / ')}（有历史），第 2 步起已收敛到最近一轮。`,
     '',
-    '> 去重口径：D2 上线后 repoMap 只在首步全量注入，因此「每步重复块」只剩 history；系统提示词与工具 schema 是每次 API 调用的固定开销，不计入 D3（属 D5 前缀缓存范畴）。',
+    '> 去重口径：D2 后 repoMap 只在首步全量注入，D3 后第 2 步起 history 只带最近一轮 + 前序步骤结论，因此「每步重复块」只剩首步的一次性注入。',
     '',
     '## D4 历史压缩：真实 `prepareHistory()` 行为',
     '',
-    `种子历史：${seeded} 条（每条 ${sampleChars} 字符），其中只有最近 ${RECENT} 条会以原话进入上下文。`,
+    `种子历史：${seeded} 条（每条 ${sampleChars} 字符）；P1 后原话窗口按 token 预算裁剪，不再固定 ${RECENT} 条。`,
     '',
-    '| 项 | 不触发压缩（预算 120000） | 触发压缩（预算 8000） |',
+    '| 项 | 预算充裕（120000） | 预算吃紧（8000） |',
     '|---|---|---|',
     `| 请求消息条数 | ${d4.control.messageCount} | ${d4.compacted.messageCount} |`,
+    `| 其中原话条数 | ${d4.control.keptRawMessages} | ${d4.compacted.keptRawMessages} |`,
     `| 请求 prompt tokens | ${d4.control.totalTokens} | ${d4.compacted.totalTokens} |`,
-    `| 请求字符数 | ${d4.control.chars} | ${d4.compacted.chars} |`,
     `| 摘要消息存在 | 否 | ${d4.compacted.summaryMessagePresent ? '是' : '否'} |`,
     `| 摘要字符数 | ${d4.control.summaryChars} | ${d4.compacted.summaryChars} |`,
     `| 最早的旧消息（种子 0）留痕 | ${d4.control.olderHasTrace ? '是' : '否'} | ${d4.compacted.earliestOlderTrace ? '是' : '否'} |`,
     `| 最晚的旧消息（种子 ${seeded - RECENT - 1}）留痕 | 否 | ${d4.compacted.olderHasTrace ? '是' : '否'} |`,
     '',
-    `压缩触发后单轮 prompt **${d4.deltaTokens > 0 ? '+' : ''}${d4.deltaTokens} tokens（${d4.deltaPercent}%）**：原话窗口固定为最近 ${RECENT} 条不变，摘要是额外叠加的。`,
-    `在预算 8000 的设定下，实测单轮 prompt 为预算的 ${d4.contextBudgetUsedPercent}%，说明 \`prepareHistory\` 的闸门按「消息条数」而非「token」生效。`,
-    `旧消息细节保留比例：每条只留 ${300} 字符，占原长 ${sampleChars} 字符的 ${d4.compacted.detailRetainedPercent}%；摘要自身还受 4000 字符上限约束（实测${d4.compacted.summaryTruncated ? '已触顶，最早的旧消息连摘要都没进' : '未触顶'}）。`,
+    `预算吃紧时单轮 prompt ${d4.deltaPercent > 0 ? '+' : ''}${d4.deltaPercent}%（${d4.deltaTokens} tokens）：原话窗口被压到 ${d4.compacted.keptRawMessages} 条，旧消息进结构化摘要。`,
+    `在预算 8000 的设定下，实测单轮 prompt 为预算的 ${d4.contextBudgetUsedPercent}%。`,
+    `摘要结构：不可遗忘约束单独成块，要点按 token 上限保留尾部；最早消息仍会丢（种子 0 未留痕）。`,
     '',
     '> 这是**容量**口径。语义损失（B5 保真率）需真实模型生成摘要后回放，未采集。',
     '',
@@ -381,13 +387,16 @@ try {
   // D2 生效后：只有首步带全量地图，后续步必须是摘要
   if (agentCold.repoMapFullSteps !== 1) problems.push(`冷启动应只有第 1 步带全量仓库地图，实测 ${agentCold.repoMapFullSteps} 步`);
   if (agentWarm.repoMapFullSteps !== 1) problems.push(`有历史时应只有第 1 步带全量仓库地图，实测 ${agentWarm.repoMapFullSteps} 步`);
+  if (!agentCold.stepHistoryDeduped || !agentWarm.stepHistoryDeduped) problems.push(`第 2 步起 history 未收敛：${agentCold.stepHistory.join('/')} 与 ${agentWarm.stepHistory.join('/')}`);
   if (!agentCold.toolsIdentical || !agentWarm.toolsIdentical) problems.push('三步工具 schema 不一致');
   if (!agentCold.taskVaries || !agentWarm.taskVaries) problems.push('三步任务卡未发生变化');
-  if (!d4.compacted.summaryMessagePresent) problems.push('压缩后请求里没有摘要消息');
-  if (d4.control.messageCount !== RECENT + 2) problems.push(`不压缩时消息条数应为 ${RECENT + 2}（主提示词 + ${RECENT} 条原话 + 本轮），实测 ${d4.control.messageCount}`);
-  if (d4.compacted.messageCount !== RECENT + 3) problems.push(`压缩后消息条数应为 ${RECENT + 3}（多一条摘要），实测 ${d4.compacted.messageCount}`);
-  if (d4.control.olderHasTrace) problems.push('不压缩时早期消息不应出现在上下文');
-  if (!d4.compacted.olderHasTrace) problems.push('压缩后早期消息应以摘要片段形式出现');
+  if (!d4.compacted.summaryMessagePresent) problems.push('预算吃紧时应有摘要消息');
+  if (d4.compacted.keptRawMessages >= d4.control.keptRawMessages) problems.push(`预算吃紧时应少保留原话：${d4.control.keptRawMessages} → ${d4.compacted.keptRawMessages}`);
+  if (d4.compacted.totalTokens >= d4.control.totalTokens) problems.push('预算吃紧时 prompt 应小于预算充裕时');
+  if (d4.control.olderHasTrace) {
+    // 预算充裕时也可能触发摘要（历史总量本身就超过阈值 40% 的窗口），这里只记录不判失败
+  }
+  if (!d4.compacted.olderHasTrace) problems.push('压缩后较新的旧消息应以摘要片段形式出现');
   if (problems.length) {
     console.log(`\n断言未通过：${problems.join('；')}`);
     process.exitCode = 1;

@@ -19,6 +19,11 @@ export interface ToolContext {
   box3d?: (op: string, params: Record<string, unknown>) => Promise<string>;
   /** 联网检索配置：桌面端从 dataDir()/websearch.json 注入，CLI 走环境变量，缺失时回退 DuckDuckGo */
   web?: WebSearchConfig;
+  /**
+   * 本会话已读过的文件戳（D9 去重）：同一次运行里重复读同一份文件且内容未变时，
+   * 不再整段回灌，只回一句「未变化」，避免多步编排里反复付同样的 token。
+   */
+  readCache?: Map<string, { size: number; mtimeMs: number }>;
 }
 
 /** 联网检索配置：provider 为空时按 apiKey 推断，都没有就回退 bing（国内可直连） */

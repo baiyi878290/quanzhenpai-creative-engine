@@ -400,8 +400,89 @@ try {
     `首轮 → 次轮 system ${systemOf(mapRequests[0]).length} → ${secondSystem.length} 字符`);
 
 
-  // ---------- 7. 优化前后对比（实测数据） ----------
-  await section('7. 优化前后每轮 token 对比（实测）');
+  // ---------- 8. P1：历史预算 / 结构化摘要 / 重复读取去重 / 归因 ----------
+  await section('8. P1 改造：历史预算、结构化摘要、重复读取去重、用量归因');
+
+  // D9：同一次运行里重复读同一份未变化的文件 → 第二次只回「未变化」
+  const dedupRequests = mockLlm([
+    () => toolCallStream('c-1', 'read_file', JSON.stringify({ path: 'src/index.ts' })),
+    () => toolCallStream('c-2', 'read_file', JSON.stringify({ path: 'src/index.ts' })),
+    () => textStream('读完了'),
+  ]);
+  await runAgent({
+    cfg: cfgOf(workRoot),
+    io,
+    ctx: { root: workRoot, approval: new Approval('auto'), readOnly: false, maxOutput: 20000 },
+    tools: toolsFor(null, { app: true }),
+    role: '去重测试',
+    task: '读两次 src/index.ts',
+    repoMap: '',
+    verify: null,
+  });
+  const dedupToolMessages = (dedupRequests[2]?.messages ?? []).filter((message) => message.role === 'tool').map((message) => String(message.content));
+  check('重复读取未变化文件时不再回灌全文', dedupToolMessages[1]?.startsWith('【未变化】'), dedupToolMessages[1]?.slice(0, 40));
+  check('首次读取仍返回真实内容', dedupToolMessages[0]?.includes('export const a = 1'));
+
+  // D4：历史按 token 预算裁剪，旧消息进结构化摘要，约束单独成块
+  const histRoot = path.join(tmpRoot, 'history');
+  const histStore = new AssistantStore(histRoot);
+  const histSession = histStore.create({ projectId: 'p1' });
+  histStore.saveSettings({ contextBudget: 4000, compactThreshold: 0.8, recentMessages: 12 });
+  histStore.appendMessage(histSession.id, { role: 'user', content: '注意：不要修改 package.json 里的版本号。' });
+  for (let index = 0; index < 11; index += 1) {
+    histStore.appendMessage(histSession.id, {
+      role: index % 2 === 0 ? 'assistant' : 'user',
+      content: `第 ${index} 段历史：${'这里是很长的历史讨论内容。'.repeat(120)}`,
+    });
+  }
+  const histRuntime = new AssistantRuntime({
+    store: histStore,
+    bus: { run: async () => ({ ok: true }) },
+    hermes: { parse: () => null },
+    projectsRoot: path.join(histRoot, 'projects'),
+    config: () => cfgOf(histRoot),
+    pack: () => null,
+    skills: () => ({ list: () => [], enabledText: () => '' }),
+    nativeTools: () => [],
+    mcpTools: () => [],
+    actionHost: () => ({}),
+    commandPolicy: { automation: () => false },
+    applyPermission: () => {},
+    integrations: () => [],
+    mcpServers: () => [],
+    pluginStatuses: () => [],
+    runIntegration: async () => ({ ok: true }),
+    ask: async () => 'y',
+    onRun: () => {},
+    onChanged: () => {},
+  });
+  const histRequests = mockLlm([() => textStreamWithUsage('好的', {
+    prompt_tokens: 3800, completion_tokens: 10, total_tokens: 3810, prompt_tokens_details: { cached_tokens: 2400 },
+  })]);
+  const histStarted = histRuntime.send({ sessionId: histSession.id, projectId: 'p1', text: '继续', model: 'auto' });
+  for (let index = 0; index < 100; index += 1) {
+    await sleep(30);
+    const found = histStore.get(histSession.id)?.messages.find((item) => item.id === histStarted.messageId);
+    if (found && found.status !== 'running') break;
+  }
+  const histSystem = String((histRequests[0]?.messages ?? [])[0]?.content ?? '');
+  const histMessages = histRequests[0]?.messages ?? [];
+  const histSummary = histStore.get(histSession.id)?.summary ?? '';
+  check('历史超出 token 预算时生成结构化摘要', histMessages.some((message) => String(message.content).startsWith('历史对话摘要：')), `${histMessages.length} 条消息`);
+  check('摘要里保留不可遗忘约束', histSummary.includes('【不可遗忘约束】') && histSummary.includes('不要修改 package.json'), histSummary.slice(0, 60));
+  check('原话窗口按 token 预算裁剪（不再固定 12 条）', histMessages.length <= 6, `${histMessages.length} 条`);
+  check('系统提示词不含被裁掉的旧消息全文', !histSystem.includes('这里是很长的历史讨论内容'.repeat(3)));
+
+  // D5/D8：metrics 记录缓存命中率与按工具归因
+  const histMetricsFile = path.join(histRoot, 'assistant', 'metrics.jsonl');
+  const histMetrics = fs.existsSync(histMetricsFile)
+    ? fs.readFileSync(histMetricsFile, 'utf8').trim().split('\n').map((line) => JSON.parse(line)).pop()
+    : {};
+  check('metrics 记录缓存命中率', histMetrics.tokensCachedRate === 0.632 || histMetrics.tokensCachedRate > 0.6, String(histMetrics.tokensCachedRate));
+  check('metrics 记录按工具归因字段', Array.isArray(histMetrics.toolTokensTop) && typeof histMetrics.toolTokensTotal === 'number');
+
+
+  await section('9. 优化前后每轮 token 对比（实测）');
   const bigOld = Math.ceil(8000 / 4);
   const bigNew = estimateTokenCount(toolContent);
   const rows = [

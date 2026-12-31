@@ -6,7 +6,7 @@ import { planTask } from '../../agent/orchestrator.js';
 import { detectVerifyCommand, runVerification } from '../../agent/verify.js';
 import { buildRepoMap, repoMapDigest, repoMapFingerprint } from '../../context/repoMap.js';
 import type { Config } from '../../config.js';
-import type { TokenUsage } from '../../llm.js';
+import type { ChatMessage, TokenUsage } from '../../llm.js';
 import type { Pack } from '../../pack/loader.js';
 import { Approval } from '../../safety.js';
 import { toolsFor } from '../../tools/index.js';
@@ -114,6 +114,8 @@ interface ActiveRun {
 
 const newId = (): string => crypto.randomUUID();
 const estimateTokens = (text: string): number => Math.ceil(Buffer.byteLength(text, 'utf8') / 4);
+/** 历史摘要统一以 system 消息注入，模型能明确区分「摘要是事实，不是本轮任务」 */
+const summaryMessage = (summary: string): ChatMessage => ({ role: 'system', content: `历史对话摘要：\n${summary}` });
 
 export class AssistantRuntime {
   private readonly active = new Map<string, ActiveRun>();
@@ -123,6 +125,8 @@ export class AssistantRuntime {
   private memoryStore: MemoryStore | null = null;
   /** 每个会话最近一次注入的仓库地图指纹：结构没变就不再重发整张地图 */
   private readonly repoMapSeen = new Map<string, string>();
+  /** 上下文承压标记：真实 prompt 逼近预算时，历史窗口与降级策略随之收紧（D8） */
+  private readonly pressure = new Map<string, boolean>();
 
   constructor(private deps: AssistantRuntimeDeps) {}
 
@@ -237,7 +241,12 @@ export class AssistantRuntime {
         cached: (usageTotal.cached ?? 0) + (next.cached ?? 0),
       };
       // 单回合的 prompt 就是这一次请求真实携带的上下文长度，用最大值代表会话水位
-      this.measuredPrompt.set(req.sessionId, Math.max(next.prompt, this.measuredPrompt.get(req.sessionId) ?? 0));
+      const level = Math.max(next.prompt, this.measuredPrompt.get(req.sessionId) ?? 0);
+      this.measuredPrompt.set(req.sessionId, level);
+      // D8 降级闸门：逼近预算就收紧历史窗口；回落到 60% 以下再放开
+      const budget = Math.max(1, this.deps.store.getSettings().contextBudget);
+      if (level > budget * 0.9) this.pressure.set(req.sessionId, true);
+      else if (level < budget * 0.6) this.pressure.set(req.sessionId, false);
     };
 
     const persist = (): void => {
@@ -354,6 +363,7 @@ export class AssistantRuntime {
           approval: new Approval('ask', (question) => this.deps.ask(question, base)),
           readOnly: true,
           maxOutput,
+          readCache: new Map(),
           pack,
           commandGate: this.deps.commandPolicy,
           box3d: this.deps.box3d,
@@ -649,6 +659,7 @@ export class AssistantRuntime {
           approval: new Approval(req.permission === 'manual' ? 'ask' : 'auto', (question) => this.deps.ask(question, base)),
           readOnly: false,
           maxOutput: cfg.maxOutput,
+          readCache: new Map(),
           pack,
           commandGate: this.deps.commandPolicy,
           box3d: this.deps.box3d,
@@ -716,6 +727,8 @@ export class AssistantRuntime {
         const startedAll = Date.now();
         let failed = false;
         let wroteFiles = false;
+        /** 前序步骤结论：后续步只带这些结论，不再回灌完整历史（D3） */
+        const priorConclusions: string[] = [];
         for (const step of steps) {
           if (controller.signal.aborted) {
             step.status = 'failed';
@@ -729,6 +742,10 @@ export class AssistantRuntime {
           syncState('executing');
           emitStep(step);
           const stepStarted = Date.now();
+          // 第 1 步需要完整会话上下文；后续步改由「前序结论 + 最近一轮对话」承接，省掉重复注入
+          const stepHistory = step.index === 1
+            ? this.prepareHistory(req.sessionId, assistant.runId)
+            : this.prepareHistory(req.sessionId, assistant.runId).slice(-2);
           const result = await runAgent({
             cfg: { ...cfg, maxTurns: Math.min(Number(cfg.maxTurns) || 40, 40) },
             io: agentIo,
@@ -738,6 +755,7 @@ export class AssistantRuntime {
             task: [
               `你是「${personaName}」的多步编排执行者，现在只做第 ${step.index}/${steps.length} 步。`,
               `整件事：${task}`,
+              priorConclusions.length ? `已完成的前序步骤（可直接引用，不要重做）：\n${priorConclusions.join('\n')}` : '',
               `本步目标：${step.title}`,
               `本步要求：${step.instruction}`,
               prefetchKnowledge(pack, `${step.title}\n${step.instruction}`),
@@ -745,7 +763,7 @@ export class AssistantRuntime {
             ]
               .filter(Boolean)
               .join('\n'),
-            history: this.prepareHistory(req.sessionId, assistant.runId),
+            history: stepHistory,
             repoMap: this.repoMapFor(req.sessionId, repoMap),
             verify: null,
             skills: this.deps.skills().enabledText(),
@@ -772,6 +790,7 @@ export class AssistantRuntime {
           step.status = result.cancelled || controller.signal.aborted ? 'failed' : result.ok ? 'done' : 'failed';
           step.summary = (result.text || '').trim().split('\n').filter(Boolean).slice(-1)[0]?.slice(0, 160) || (result.ok ? '已完成' : '未完成');
           emitStep(step);
+          if (step.status === 'done') priorConclusions.push(`${step.index}. ${step.title}：${step.summary}`);
           if (step.status === 'failed') {
             failed = true;
             syncState('error');
@@ -877,6 +896,7 @@ export class AssistantRuntime {
           approval: new Approval(req.permission === 'manual' ? 'ask' : 'auto', (question) => this.deps.ask(question, base)),
           readOnly: false,
           maxOutput: cfg.maxOutput,
+          readCache: new Map(),
           pack: effectivePack,
           commandGate: this.deps.commandPolicy,
           box3d: this.deps.box3d,
@@ -968,6 +988,7 @@ export class AssistantRuntime {
     } finally {
       if (persistTimer) clearTimeout(persistTimer);
       persist();
+      const attribution = this.toolAttribution(events);
       this.recordMetrics(req.sessionId, String(base.runId), {
         ttfbMs: firstTokenMs,
         totalMs: Date.now() - startedAt,
@@ -980,6 +1001,13 @@ export class AssistantRuntime {
         tokensTotal: usageTotal.total,
         tokensEstimated: Boolean(usageTotal.estimated),
         tokensCached: usageTotal.cached ?? 0,
+        // D5：缓存命中率随 metrics 一起落盘，便于判断前缀缓存是否真的生效
+        tokensCachedRate: usageTotal.prompt
+          ? Number(((usageTotal.cached ?? 0) / usageTotal.prompt).toFixed(3))
+          : 0,
+        // D8：按工具归因本轮工具输出体量，定位「哪个工具在吃 token」
+        toolTokensTotal: attribution.total,
+        toolTokensTop: attribution.top,
         status: finalStatus,
       });
       this.recordBudget(events);
@@ -1048,24 +1076,69 @@ export class AssistantRuntime {
     return 'revise';
   }
 
-  private prepareHistory(sessionId: string, runId?: string) {
+  /**
+   * 历史装配（P1 · D4/D8）：
+   * - 原话窗口按 **token 预算** 裁剪，不再按「最近 N 条」硬切（此前超出部分直接丢失且不留摘要）；
+   * - 被裁掉的旧消息生成 **结构化摘要**：不可遗忘约束单独成块，要点按 token 上限保留尾部；
+   * - 上下文承压时窗口减半，给当前任务腾出空间。
+   */
+  private prepareHistory(sessionId: string, runId?: string): ChatMessage[] {
     const session = this.deps.store.get(sessionId);
     if (!session) return [];
     const settings = this.deps.store.getSettings();
-    const eligible = session.messages.filter((message) => message.runId !== runId && message.status === 'done' && message.role !== 'system');
-    const fullText = eligible.map((message) => message.content).join('\n');
-    let summary = session.summary;
-    if (estimateTokens(fullText) > settings.contextBudget * settings.compactThreshold) {
-      const older = eligible.slice(0, Math.max(0, eligible.length - settings.recentMessages));
-      summary = [summary, ...older.map((message) => `${message.role === 'user' ? '用户' : '助手'}：${message.content.slice(0, 300)}`)]
-        .filter(Boolean).join('\n').slice(-4000);
-      this.deps.store.setSummary(sessionId, summary);
+    const eligible = session.messages.filter(
+      (message) => message.runId !== runId && message.status === 'done' && message.role !== 'system',
+    );
+    if (!eligible.length) return session.summary ? [summaryMessage(session.summary)] : [];
+
+    const pressured = this.pressure.get(sessionId) === true;
+    // 这里必须严格按预算算：加下限会让小预算的会话永远不压缩（历史总量直接顶满上下文）
+    const thresholdTokens = Math.max(1, settings.contextBudget * settings.compactThreshold);
+    // 历史只占阈值的一部分，剩下的留给系统提示词、工具 schema、仓库地图与当前任务
+    const historyBudget = Math.floor(thresholdTokens * (pressured ? 0.2 : 0.4));
+    const maxMessages = Math.max(4, settings.recentMessages * (pressured ? 1 : 2));
+
+    const recent: ChatMessage[] = [];
+    let used = 0;
+    for (let index = eligible.length - 1; index >= 0 && recent.length < maxMessages; index -= 1) {
+      const message = eligible[index];
+      const cost = estimateTokens(message.content);
+      // 至少保留最近一轮问答，避免预算特别小时把上下文清空
+      if (recent.length >= 2 && used + cost > historyBudget) break;
+      recent.unshift({ role: message.role as 'user' | 'assistant', content: message.content });
+      used += cost;
     }
-    const recent = eligible.slice(-settings.recentMessages).map((message) => ({
-      role: message.role as 'user' | 'assistant',
-      content: message.content,
-    }));
-    return summary ? [{ role: 'system' as const, content: `历史对话摘要：\n${summary}` }, ...recent] : recent;
+
+    const older = eligible.slice(0, eligible.length - recent.length);
+    const summary = older.length ? this.buildSummary(session.summary, older) : session.summary;
+    if (older.length) this.deps.store.setSummary(sessionId, summary);
+    return summary ? [summaryMessage(summary), ...recent] : recent;
+  }
+
+  /**
+   * 结构化摘要：约束与要点分开，约束不会被要点挤掉，且跨多次压缩累积保留。
+   * 上限按字符折算 token（1 token ≈ 4 字节），不再用无脑 slice(-4000)。
+   */
+  private buildSummary(previous: string, older: Array<{ role: string; content: string }>): string {
+    const CONSTRAINTS = /(不要|必须|禁止|务必|只能|别|不允许|不能用)/;
+    const constraints: string[] = [];
+    const points: string[] = [];
+    for (const message of older) {
+      const text = message.content.replace(/\s+/g, ' ').trim();
+      for (const sentence of text.split(/[。；!?\n]/)) {
+        if (CONSTRAINTS.test(sentence)) constraints.push(sentence.trim().slice(0, 120));
+      }
+      points.push(`${message.role === 'user' ? '用户' : '助手'}：${text.slice(0, 160)}`);
+    }
+    const uniqueConstraints = [...new Set(constraints)].filter(Boolean).slice(-12);
+    const pointBudgetChars = 2400; // ≈600 tokens
+    let pointText = points.join('\n');
+    if (pointText.length > pointBudgetChars) pointText = pointText.slice(-pointBudgetChars);
+    const parts = [
+      uniqueConstraints.length ? `【不可遗忘约束】\n${uniqueConstraints.join('\n')}` : '',
+      pointText ? `【历史要点】\n${pointText}` : '',
+    ].filter(Boolean);
+    return parts.join('\n\n') || previous.slice(-2400);
   }
 
   contextPercent(sessionId: string): number {
@@ -1078,6 +1151,25 @@ export class AssistantRuntime {
       ? measured
       : estimateTokens(session.messages.map((message) => message.content).join('\n')) + estimateTokens(session.summary);
     return Math.min(100, Math.round((used / Math.max(1, settings.contextBudget)) * 100));
+  }
+
+  /** D8：按工具归因本轮工具输出 token（工具名来自 tool.started 的 callId 映射） */
+  private toolAttribution(events: AssistantRunEvent[]): { total: number; top: Array<{ name: string; tokens: number }> } {
+    const nameByCall = new Map<string, string>();
+    const tokensByName = new Map<string, number>();
+    for (const event of events) {
+      if (event.type === 'tool.started') nameByCall.set(event.callId, event.name);
+      else if (event.type === 'tool.finished') {
+        const name = nameByCall.get(event.callId) ?? 'unknown';
+        tokensByName.set(name, (tokensByName.get(name) ?? 0) + estimateTokens(event.output));
+      }
+    }
+    const top = [...tokensByName.entries()]
+      .map(([name, tokens]) => ({ name, tokens }))
+      .sort((a, b) => b.tokens - a.tokens)
+      .slice(0, 5);
+    const total = [...tokensByName.values()].reduce((sum, value) => sum + value, 0);
+    return { total, top };
   }
 
   private recordMetrics(sessionId: string, runId: string, metrics: Record<string, unknown>): void {

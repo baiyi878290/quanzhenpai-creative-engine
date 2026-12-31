@@ -41,7 +41,33 @@ export interface Pack {
   instinctIndex: PackInstinctIndexRow[];
   /** 入口前置判定（PC-1）；文件缺失（旧版包）时为空数组（不抛错，由调用方判空） */
   entryPrecheck: PackEntryPrecheck[];
+  /** 引擎能力→岗位索引（EC-1）；文件缺失（旧版包）时为空数组（不抛错，由调用方判空） */
+  engineCapabilities: PackEngineCapability[];
   hasScripts: boolean;
+}
+
+/**
+ * 引擎能力索引：本包 references/engine-capability-index.md（EC-1）每行一条。
+ * 回答「用户说这件事，要动引擎的哪个工具、该谁动、动之前缺什么、失败退给谁」。
+ * 与 IM-1 分开：IM-1 只判「该谁接」，EC-1 才判「用引擎的哪个能力」。
+ */
+export interface PackEngineCapability {
+  /** 能力 id：EC-01 起 */
+  id: string;
+  /** 能力名（用户会怎么说这件事） */
+  name: string;
+  /** 触发词：出现这些词就走这条能力 */
+  triggers: string[];
+  /** 引擎工具名，多个以 / 分隔；必须是 src/tools 下真实存在的工具 */
+  tools: string[];
+  /** 主责岗位 id，与 agents/*.md 同名 */
+  roleId: string;
+  /** 协作岗位 id；`—` 记为空 */
+  partners: string[];
+  /** 调用前置条件（不满足不许调） */
+  precheck: string;
+  /** 失败时交给谁、做什么 */
+  fallback: string;
 }
 
 /** 入口分组：本包 references/entry-points.md 每行一条，先定入口再在入口内选岗 */
@@ -139,6 +165,7 @@ export function loadPack(dir: string): Pack | null {
     entryPoints: loadEntryPoints(root),
     instinctIndex: loadInstinctIndex(root),
     entryPrecheck: loadEntryPrecheck(root),
+    engineCapabilities: loadEngineCapabilities(root),
     hasScripts: fs.existsSync(path.join(root, 'scripts')),
   };
 }
@@ -300,6 +327,54 @@ export function loadEntryPrecheck(root: string): PackEntryPrecheck[] {
 /** 按岗位 id 取本能；没有该岗返回 undefined */
 export function instinctOf(pack: Pack, id: string): PackInstinct | undefined {
   return pack.instincts.find((item) => item.id === id);
+}
+
+/**
+ * 解析 references/engine-capability-index.md（EC-1）的八列能力表。
+ * 行格式：| `EC-01` | 能力名 | 触发词 | 工具1 / 工具2 | 主责岗位 | 协作岗位 | 调用前置 | 失败退回 |
+ * 口径与 loadInstincts 一致：列数不是 8 的行直接跳过——宁可少一条，也不要造出错位的假数据。
+ * 文件缺失返回空数组，不抛错（旧版包兼容）。
+ */
+export function loadEngineCapabilities(root: string): PackEngineCapability[] {
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(root, 'references', 'engine-capability-index.md'), 'utf8');
+  } catch {
+    return [];
+  }
+  const row = /^\|\s*`(EC-\d+)`\s*\|/;
+  const out: PackEngineCapability[] = [];
+  const splitList = (cell: string): string[] =>
+    cell
+      .split('/')
+      .map((s) =>
+        s
+          .replace(/`/g, '')
+          // EC-1 里工具后常带动作说明，如 `studio_action`（`project.list`）→ 只取工具名
+          .replace(/[（(][^）)]*[）)]/g, '')
+          .trim(),
+      )
+      .filter((s) => s && s !== '—' && /^[a-z][a-z0-9_]*$/.test(s));
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    const m = row.exec(trimmed);
+    if (!m) continue;
+    const cells = trimmed.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+    if (cells.length !== 8) continue;
+    const id = m[1];
+    if (out.some((item) => item.id === id)) continue; // 重号只认第一条
+    out.push({
+      id,
+      name: cells[1],
+      triggers: cells[2].split(/[、,，]/).map((s) => s.trim()).filter(Boolean),
+      tools: splitList(cells[3]),
+      roleId: cells[4].replace(/`/g, '').trim(),
+      partners: splitList(cells[5]),
+      precheck: cells[6],
+      fallback: cells[7],
+    });
+  }
+  return out;
 }
 
 export function roleFile(pack: Pack, id: string): string | null {

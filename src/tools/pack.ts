@@ -211,6 +211,45 @@ export const listInstinctsTool: AgentTool = {
   },
 };
 
+export const listEngineCapabilitiesTool: AgentTool = {
+  schema: {
+    type: 'function',
+    function: {
+      name: 'list_engine_capabilities',
+      description:
+        '列出引擎能力索引（能力名 / 对应工具 / 主责岗位 / 调用前置 / 失败退回）。用户说的是一件"引擎动作"（导出成片、批量生图、建时间线）而不是一个专业问题时，先查这里，确认该动哪个工具、缺什么条件不能动。',
+      parameters: {
+        type: 'object',
+        properties: {
+          keyword: { type: 'string', description: '可选：按能力名、触发词或工具名过滤，如「导出」「生图」「timeline」' },
+          role_id: { type: 'string', description: '可选：只看某岗位主责的能力，如 editing-director' },
+        },
+      },
+    },
+  },
+  async run(args, ctx) {
+    const pack = needPack(ctx);
+    const caps = pack.engineCapabilities ?? [];
+    if (!caps.length) {
+      return '该专家包没有引擎能力索引（references/engine-capability-index.md 缺失或格式不符），只能退回用 list_roles / list_instincts。';
+    }
+    const keyword = String(args.keyword ?? '').trim();
+    const roleId = String(args.role_id ?? '').trim();
+    const rows = caps.filter((item) => {
+      if (roleId && item.roleId !== roleId) return false;
+      if (!keyword) return true;
+      return [item.id, item.name, ...item.triggers, ...item.tools].some((value) => value.includes(keyword));
+    });
+    if (!rows.length) {
+      return `没有匹配的引擎能力（keyword=${keyword || '空'}，role=${roleId || '全部'}）。`;
+    }
+    const body = rows
+      .map((r) => `${r.id}\t${r.name}\t工具:${r.tools.join('/') || '—'}\t主责:${r.roleId || '—'}\t前置:${r.precheck}\t退回:${r.fallback}`)
+      .join('\n');
+    return `${pack.displayName} v${pack.version} 引擎能力 ${rows.length}/${caps.length} 条：\n${body}`;
+  },
+};
+
 export const runPackScriptTool: AgentTool = {
   schema: {
     type: 'function',

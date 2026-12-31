@@ -1223,6 +1223,418 @@
     return ups.map((up) => up.text || up.path || up.title || '').filter(Boolean).join(' ').trim();
   }
 
+  /* ── 出图 / 出视频的结构化参数面板 ──
+     只有 xyq-image 与 xyq-video 两个预设长控件：模型列表来自 `model --type image|video`
+     （图片的 --model 收 name，视频收 key，显示一律用 name），维度来自 `model describe` 的
+     parameter_config.dimensions；视频模型的清晰度 / 画幅 / 时长在 describe 里是模型级字段
+     （dimensions 里通常只有 seed），这里一并折算成维度，控件才能和原生出图 / 出视频节点对齐。
+     取值统一写回 node.params 并据此重建 node.args，命令 / 参数输入框仍可手改。 */
+  const CLI_PARAM_KIND = { 'xyq-image': 'image', 'xyq-video': 'video' };
+  // CLI 拉不到时的兜底项：面板照常可用，但不假装拿到了线上最新列表
+  const CLI_FALLBACK_MODELS = {
+    image: [
+      { value: 'Seedream 5.5', label: 'Seedream 5.5' },
+      { value: 'Seedream 5.0 Pro', label: 'Seedream 5.0 Pro' },
+      { value: 'Seedream 4.5', label: 'Seedream 4.5' },
+    ],
+    video: [
+      { value: 'Seedance_2.6', label: 'Seedance 2.6' },
+      { value: 'Seedance_2.6_flash', label: 'Seedance 2.6 Flash' },
+      { value: 'Seedance_2.5', label: 'Seedance 2.5' },
+    ],
+  };
+  // 画幅里几个非字面值的显示名（图片的 describe 自带 label，视频只给原始值）
+  const CLI_RATIO_LABEL = { adaptive: '自适应', auto: '原始比例' };
+  // renderAll 会反复重绘，模型列表与模型描述按进程缓存，避免每次重绘都起 CLI 子进程
+  const cliParamCache = { models: {}, schemas: {} };
+
+  function cliParamKind(node) {
+    return (node && CLI_PARAM_KIND[node.preset]) || '';
+  }
+
+  /** 值里含空格 / 非 ASCII / 引号时必须加引号，否则 CLI 会把它拆成多个参数 */
+  function cliQuote(value) {
+    const text = String(value === undefined || value === null ? '' : value);
+    if (!text) return '""';
+    if (/[\s"]/.test(text) || /[^\x20-\x7E]/.test(text)) return '"' + text.replace(/"/g, '\\"') + '"';
+    return text;
+  }
+
+  function cliErrorText(error) {
+    return String((error && error.message) || error || '未知错误').replace(/\s+/g, ' ').trim().slice(0, 160);
+  }
+
+  /** 从 CLI stdout 里截出第一个 JSON：帮助 / 告警行可能混在前面 */
+  function cliJsonOf(text) {
+    const raw = String(text || '');
+    const start = raw.indexOf('{');
+    if (start < 0) return null;
+    try {
+      return JSON.parse(raw.slice(start));
+    } catch {
+      return null;
+    }
+  }
+
+  /** 跑一条只读的小云雀 CLI 命令并解析 JSON 输出 */
+  async function cliJsonRun(args) {
+    if (!api || !api.cli) throw new Error('当前环境不支持外部命令调用');
+    const res = await api.cli.run({ command: '', args, cwd: '', timeoutMs: 60000 });
+    if (!res || !res.ok) {
+      const tail = String((res && (res.stderr || res.stdout)) || '').trim().split(/\r?\n/).slice(-2).join(' ');
+      throw new Error(tail || `退出码 ${(res && res.code) || ''}`);
+    }
+    const json = cliJsonOf(res.stdout);
+    if (!json) throw new Error('CLI 输出不是 JSON');
+    return json;
+  }
+
+  /** 模型列表：图片按 name 取值，视频按 key 取值（CLI 对 --model 的要求不同） */
+  async function cliModelsOf(kind) {
+    if (cliParamCache.models[kind]) return cliParamCache.models[kind];
+    const json = await cliJsonRun(`model --type ${kind}`);
+    const rows = Array.isArray(json.models) ? json.models : [];
+    const models = [];
+    rows.forEach((item) => {
+      const value = String((kind === 'video' ? item.key : item.name) || '');
+      if (!value) return;
+      models.push({ value, label: String(item.name || value) });
+    });
+    if (!models.length) throw new Error('CLI 未返回可用模型');
+    cliParamCache.models[kind] = models;
+    return models;
+  }
+
+  /** 把 describe 结果折算成面板维度：dimension.key 直接就是 CLI 的 flag 名 */
+  function cliSchemaOf(model, kind) {
+    const dims = [];
+    const config = (model && model.parameter_config) || {};
+    const combo = config.default_combination || {};
+    const push = (key, label, options, fallback) => {
+      if (!key || dims.some((dim) => dim.key === key)) return;
+      const list = [];
+      (options || []).forEach((option) => {
+        const value = String((option && option.value !== undefined && option.value !== null) ? option.value : '');
+        if (!value) return;
+        list.push({ value, label: String((option && option.label) || value) });
+      });
+      if (!list.length) return;
+      let value = String(fallback === undefined || fallback === null ? '' : fallback);
+      if (!list.some((option) => option.value === value)) value = list[0].value;
+      dims.push({ key: String(key), label: String(label || key), options: list, value });
+    };
+    (Array.isArray(config.dimensions) ? config.dimensions : []).forEach((dim) => {
+      // seed 这类在服务端是「随机 / 自定义」二选一，CLI 的 --seed 只收整数，直传必报错，留给手改参数
+      if (!dim || !dim.key || dim.key === 'seed') return;
+      const options = (Array.isArray(dim.option_list) ? dim.option_list : []).map((option) => ({
+        value: option ? option.value : '',
+        label: option ? option.label : '',
+      }));
+      push(dim.key, dim.label, options, dim.default_value);
+    });
+    // 视频模型的清晰度 / 画幅是模型级字段（dimensions 里通常只有 seed），折算成维度后才有控件
+    const resolution = model && model.resolution;
+    if (resolution && Array.isArray(resolution.options)) {
+      const options = resolution.options.map((value) => ({ value, label: String(value) }));
+      push('resolution', resolution.label || '清晰度', options, resolution.default || combo.resolution);
+    }
+    const ratio = model && model.ratio;
+    if (ratio && Array.isArray(ratio.options)) {
+      const options = ratio.options.map((value) => ({ value, label: CLI_RATIO_LABEL[value] || String(value) }));
+      push('ratio', ratio.label || '画幅比例', options, ratio.default || combo.ratio);
+    }
+    const duration = (model && model.duration) || {};
+    const min = Number(duration.min) > 0 ? Number(duration.min) : 1;
+    const max = Number(duration.max) > 0 ? Number(duration.max) : 60;
+    const span = { min, max: Math.max(min, max), value: Number(duration.default) > 0 ? Number(duration.default) : min };
+    return { kind, dimensions: dims, duration: span };
+  }
+
+  async function cliSchemaFor(kind, model) {
+    const cacheKey = kind + '|' + model;
+    if (cliParamCache.schemas[cacheKey]) return cliParamCache.schemas[cacheKey];
+    const json = await cliJsonRun(`model describe ${cliQuote(model)} --type ${kind}`);
+    const schema = cliSchemaOf(json.model || {}, kind);
+    cliParamCache.schemas[cacheKey] = schema;
+    return schema;
+  }
+
+  /** 老节点没有 params：能从 args 里认出来的先认，认不出来用默认值，不报错 */
+  function ensureCliParams(node) {
+    if (!node.params || typeof node.params !== 'object') {
+      const args = String(node.args || '');
+      const params = { prompt: '', model: '', dimensions: {}, count: 0, duration: 0 };
+      const prompt = args.match(/--prompt\s+"([^"]*)"/);
+      if (prompt && prompt[1] && prompt[1].indexOf('{{input}}') < 0) params.prompt = prompt[1];
+      const flags = /--([a-z0-9-]+)\s+(?:"([^"]*)"|(\S+))/g;
+      let hit = flags.exec(args);
+      while (hit) {
+        const key = hit[1];
+        const value = hit[2] !== undefined ? hit[2] : hit[3];
+        if (value && value.indexOf('{{input}}') < 0) {
+          if (key === 'model') params.model = value;
+          else if (key === 'generate-image-count') params.count = Math.round(Number(value) || 0);
+          else if (key === 'duration') params.duration = Math.round(Number(value) || 0);
+          else if (key !== 'prompt') params.dimensions[key] = value;
+        }
+        hit = flags.exec(args);
+      }
+      node.params = params;
+    }
+    const params = node.params;
+    if (!params.dimensions || typeof params.dimensions !== 'object') params.dimensions = {};
+    if (typeof params.prompt !== 'string') params.prompt = '';
+    if (typeof params.model !== 'string') params.model = '';
+    if (!Number.isFinite(Number(params.count))) params.count = 0;
+    if (!Number.isFinite(Number(params.duration))) params.duration = 0;
+    return params;
+  }
+
+  /** 维度当前值：节点上存过就用存的，否则用 describe 给的默认值 */
+  function cliDimValue(node, dim) {
+    const stored = node.params && node.params.dimensions ? node.params.dimensions[dim.key] : '';
+    if (stored !== undefined && stored !== null && String(stored) !== '') return String(stored);
+    return dim.value;
+  }
+
+  /** args 是否还是预设原样（没有任何模型 / 维度 / 数量参数），用于判断能否安全补默认值 */
+  function cliArgsUntouched(node) {
+    return !/--(model|resolution|ratio|duration|generate-image-count)\b/.test(String(node.args || ''));
+  }
+
+  /** 按面板状态重建参数：{{input}} 永远留在命令里，上游文本才有机会覆盖提示词 */
+  function cliBuildArgs(node, schema) {
+    const kind = cliParamKind(node);
+    const params = node.params || {};
+    const parts = [kind === 'video' ? 'generate-video' : 'generate-image'];
+    const prompt = String(params.prompt || '').trim();
+    parts.push('--prompt ' + (prompt ? cliQuote(prompt) : '"{{input}}"'));
+    const model = String(params.model || '');
+    if (model) parts.push('--model ' + cliQuote(model));
+    const dims = (schema && schema.dimensions) || [];
+    dims.forEach((dim) => {
+      parts.push('--' + dim.key + ' ' + cliQuote(cliDimValue(node, dim)));
+    });
+    // 描述没拉到时保底：把存下来的维度值原样写回，避免手改一次就把已有参数全丢了
+    if (!dims.length) {
+      Object.keys(params.dimensions || {}).forEach((key) => {
+        if (params.dimensions[key]) parts.push('--' + key + ' ' + cliQuote(params.dimensions[key]));
+      });
+    }
+    if (kind === 'image') {
+      const count = Math.round(Number(params.count) || 0);
+      if (count > 0) parts.push('--generate-image-count ' + Math.min(4, Math.max(1, count)));
+    } else {
+      const duration = Math.round(Number(params.duration) || 0);
+      if (duration > 0) parts.push('--duration ' + duration);
+    }
+    node.args = parts.join(' ');
+    return node.args;
+  }
+
+  function cliRow(label, control) {
+    const row = document.createElement('div');
+    row.className = 'cv-cli-row';
+    const tag = document.createElement('label');
+    tag.textContent = label;
+    row.append(tag, control);
+    return row;
+  }
+
+  /** 出图 / 出视频节点的参数面板：改控件即写回 node.params 并重建 args */
+  function renderCliParams(node, onArgsChanged) {
+    const kind = cliParamKind(node);
+    const params = ensureCliParams(node);
+    const extraKey = kind === 'image' ? 'generate-image-count' : 'duration';
+
+    const wrap = document.createElement('div');
+    wrap.className = 'cv-cli-params';
+    wrap.addEventListener('mousedown', (event) => event.stopPropagation());
+
+    const prompt = document.createElement('textarea');
+    prompt.className = 'cv-cli-field cv-cli-prompt';
+    prompt.rows = 2;
+    prompt.placeholder = '提示词；连了上游文本节点时以上游为准';
+    prompt.title = '留空则写 {{input}}，由上游文本节点覆盖';
+    prompt.value = params.prompt || '';
+    const promptRow = document.createElement('div');
+    promptRow.className = 'cv-cli-row is-col';
+    const promptLabel = document.createElement('label');
+    promptLabel.textContent = '提示词';
+    promptRow.append(promptLabel, prompt);
+
+    const model = document.createElement('select');
+    model.className = 'cv-cli-field';
+    model.title = '模型';
+    const dimsHost = document.createElement('div');
+    dimsHost.className = 'cv-cli-dims';
+    const extraHost = document.createElement('div');
+    extraHost.className = 'cv-cli-dims';
+    const note = document.createElement('div');
+    note.className = 'cv-cli-note';
+
+    wrap.append(promptRow, cliRow('模型', model), dimsHost, extraHost, note);
+
+    const state = { models: cliParamCache.models[kind] || null, schema: null, error: '', loading: false };
+
+    const commit = (snapshot) => {
+      cliBuildArgs(node, state.schema);
+      if (typeof onArgsChanged === 'function') onArgsChanged(node.args);
+      if (snapshot) pushHistory();
+      scheduleSave();
+    };
+
+    const paintModel = () => {
+      const models = (state.models && state.models.length ? state.models : CLI_FALLBACK_MODELS[kind] || []).slice();
+      if (params.model && !models.some((item) => item.value === params.model)) {
+        models.unshift({ value: params.model, label: params.model });
+      }
+      // 下拉框必须有一个真实选中项：模型留空时先把第一项记进 params，但不动 args
+      if (!params.model && models.length) params.model = models[0].value;
+      model.textContent = '';
+      models.forEach((item) => {
+        const option = document.createElement('option');
+        option.value = item.value;
+        option.textContent = item.label;
+        model.appendChild(option);
+      });
+      model.value = params.model;
+      model.disabled = !models.length;
+    };
+
+    const paintDims = () => {
+      dimsHost.textContent = '';
+      const dims = (state.schema && state.schema.dimensions) || [];
+      dims.forEach((dim) => {
+        const select = document.createElement('select');
+        select.className = 'cv-cli-field';
+        select.title = dim.label;
+        dim.options.forEach((option) => {
+          const item = document.createElement('option');
+          item.value = option.value;
+          item.textContent = option.label;
+          select.appendChild(item);
+        });
+        select.value = cliDimValue(node, dim);
+        select.onchange = () => {
+          params.dimensions[dim.key] = select.value;
+          commit(true);
+        };
+        dimsHost.appendChild(cliRow(dim.label, select));
+      });
+      if (!dims.length) {
+        const holder = document.createElement('select');
+        holder.className = 'cv-cli-field';
+        holder.disabled = true;
+        const option = document.createElement('option');
+        option.textContent = state.loading ? '加载中…' : '无额外参数';
+        holder.appendChild(option);
+        dimsHost.appendChild(cliRow('参数', holder));
+      }
+    };
+
+    const paintExtra = () => {
+      extraHost.textContent = '';
+      const dims = (state.schema && state.schema.dimensions) || [];
+      // describe 已经给了同 key 的维度就不重复渲染，避免两套控件抢同一个 flag
+      if (dims.some((dim) => dim.key === extraKey)) return;
+      const input = document.createElement('input');
+      input.type = 'number';
+      input.className = 'cv-cli-field';
+      input.step = '1';
+      input.addEventListener('mousedown', (event) => event.stopPropagation());
+      if (kind === 'image') {
+        input.min = '1';
+        input.max = '4';
+        input.value = String(params.count || 1);
+        input.title = '出图张数 1–4';
+        input.oninput = () => {
+          params.count = Math.min(4, Math.max(1, Math.round(Number(input.value) || 1)));
+          commit(true);
+        };
+        extraHost.appendChild(cliRow('张数', input));
+      } else {
+        const span = (state.schema && state.schema.duration) || { min: 1, max: 60, value: 10 };
+        input.min = String(span.min);
+        input.max = String(span.max);
+        input.value = String(params.duration || span.value || span.min);
+        input.title = `视频时长 ${span.min}–${span.max} 秒`;
+        input.oninput = () => {
+          const raw = Math.round(Number(input.value) || 0) || span.min;
+          params.duration = Math.min(span.max, Math.max(span.min, raw));
+          commit(true);
+        };
+        extraHost.appendChild(cliRow('时长(秒)', input));
+      }
+    };
+
+    const paintNote = () => {
+      note.textContent = state.error || (state.loading ? '正在读取模型与参数…' : '');
+      note.classList.toggle('is-error', Boolean(state.error));
+      note.style.display = note.textContent ? '' : 'none';
+    };
+
+    const paintAll = () => {
+      paintModel();
+      paintDims();
+      paintExtra();
+      paintNote();
+    };
+
+    /** fresh=true 表示换了模型：旧模型的维度值作废，描述要重新拉 */
+    const load = async (fresh) => {
+      state.loading = fresh || !cliParamCache.models[kind];
+      if (fresh) {
+        state.schema = null;
+        params.dimensions = {};
+        state.error = '';
+      }
+      paintAll();
+      let adopted = false;
+      try {
+        const models = await cliModelsOf(kind);
+        state.models = models;
+        if (!params.model || !models.some((item) => item.value === params.model)) {
+          const first = models[0].value;
+          // 只有参数还是预设原样时才把默认模型写进命令，不覆盖用户自己写的参数
+          adopted = !params.model && cliArgsUntouched(node);
+          params.model = first;
+        }
+      } catch (error) {
+        state.error = `模型列表拉取失败：${cliErrorText(error)}（已回落到内置常用项）`;
+        state.models = CLI_FALLBACK_MODELS[kind] || [];
+        if (!params.model && state.models.length) params.model = state.models[0].value;
+      }
+      try {
+        state.schema = params.model ? await cliSchemaFor(kind, params.model) : null;
+      } catch (error) {
+        state.schema = null;
+        state.error = (state.error ? state.error + '；' : '') + `模型参数拉取失败：${cliErrorText(error)}`;
+      }
+      state.loading = false;
+      if (params.model && (adopted || fresh)) commit(false);
+      else paintAll();
+    };
+
+    prompt.addEventListener('mousedown', (event) => event.stopPropagation());
+    prompt.addEventListener('input', () => {
+      params.prompt = prompt.value;
+      commit(false);
+    });
+    model.onchange = () => {
+      params.model = model.value;
+      void load(true);
+    };
+
+    paintAll();
+    void load(false).catch((error) => {
+      state.loading = false;
+      state.error = cliErrorText(error);
+      paintAll();
+    });
+    return wrap;
+  }
+
   /** 运行 CLI 节点：输出流式写回节点（节流重绘），结束按退出码置状态 */
   async function runCliNode(node) {
     if (!node || node.type !== 'cli' || node.status === 'running') return;
@@ -1386,6 +1798,14 @@
       bar.append(dot, state, runBtn);
       body.appendChild(bar);
 
+      // 出图 / 出视频预设给结构化参数面板（在命令 / 参数输入框之上）；改控件即重建 node.args
+      let argsInput = null;
+      if (cliParamKind(node)) {
+        body.appendChild(renderCliParams(node, (args) => {
+          if (argsInput) argsInput.value = args;
+        }));
+      }
+
       // 参数直接内联编辑：改动即写回，不额外弹窗；命令留空表示走小云雀 CLI
       const cmdInput = document.createElement('input');
       cmdInput.className = 'cv-cli-field';
@@ -1395,7 +1815,7 @@
         node.command = cmdInput.value.trim();
         save();
       };
-      const argsInput = document.createElement('input');
+      argsInput = document.createElement('input');
       argsInput.className = 'cv-cli-field';
       argsInput.value = node.args || '';
       argsInput.placeholder = '参数，{{input}} 替换为上游文本';

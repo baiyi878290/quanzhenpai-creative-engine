@@ -2,6 +2,7 @@ import type { ToolSchema } from '../llm.js';
 import type { Pack } from '../pack/loader.js';
 import { editFileTool, listDirTool, readFileTool, searchTool, writeFileTool } from './fs.js';
 import {
+  listEngineCapabilitiesTool,
   listInstinctsTool,
   listRolesTool,
   loadRoleTool,
@@ -32,6 +33,7 @@ export const CORE_TOOLS: AgentTool[] = [
 export const PACK_TOOLS: AgentTool[] = [
   listRolesTool,
   listInstinctsTool,
+  listEngineCapabilitiesTool,
   loadRoleTool,
   readKnowledgeTool,
   searchKnowledgeTool,

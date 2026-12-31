@@ -15,7 +15,7 @@
  * - 第 5 级返回空串，由调用方把 pack 置空，从工具表里摘掉专家团工具。
  * - 入口是检索层不是权限层：入口只负责缩小范围，不改变岗位的 P0–P3 优先级。
  */
-import type { Pack, PackEntryPoint, PackEntryPrecheck, PackInstinct } from '../../pack/loader.js';
+import type { Pack, PackEngineCapability, PackEntryPoint, PackEntryPrecheck, PackInstinct } from '../../pack/loader.js';
 import { gateBlock, requiredGates } from './gates.js';
 
 export type RouteLevel = 1 | 2 | 3 | 4 | 5;
@@ -46,7 +46,24 @@ const CREATIVE_WORDS = [
 /** 触发词里这些片段太泛，匹配上纯属噪声 */
 const WEAK_TOKENS = ['用户', '什么', '或', '要', '可', '等', '如', '见', '搭配', '跨'];
 
-const LIMIT = { role: 1200, task: 900, fallback: 800 } as const;
+const LIMIT = { role: 1200, task: 900, fallback: 800, capability: 900 } as const;
+
+/**
+ * 引擎能力块：告诉模型「这件事要用引擎的哪个工具、调之前缺什么、失败退给谁」。
+ * 与 roleBlock 分开是刻意的——岗位本能回答"该谁做"，能力块回答"用哪个工具做、缺什么不能做"。
+ * 工具名只列名不列 schema：schema 走 ET-1，注入里放参数会挤掉本能。
+ */
+function capabilityBlock(cap: PackEngineCapability): string {
+  const tools = cap.tools.length ? cap.tools.join(' / ') : '（无对应工具）';
+  const lines = [
+    `【引擎能力】${cap.name}（${cap.id}）`,
+    `工具：${tools}`,
+    `调用前置：${cap.precheck || '无'}`,
+    `失败退回：${cap.fallback || '交主理人'}`,
+  ];
+  if (cap.partners.length) lines.push(`协作：${cap.partners.join('、')}`);
+  return lines.join('\n').slice(0, LIMIT.capability);
+}
 
 function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…（已截断）` : text;
@@ -185,6 +202,31 @@ function decideRole(
       roleId: top.instinct.id,
       reason: `触发词命中 ${top.score} 条`,
       block: roleBlock(pack, top.instinct, 2),
+    };
+  }
+
+  // 第 2.5 级：引擎能力命中（EC-1）。放在 2 与 3 之间是刻意的——
+  // IM-1 的触发词是「专业问题」（这场戏对不对），EC-1 的触发词是「引擎动作」（导出/生图/建时间线），
+  // 两者不重叠。岗位能判出来时以岗位为准；岗位判不出来但用户明确在说引擎动作时，用能力块兜住。
+  const capability = (pack.engineCapabilities ?? [])
+    .map((item) => ({
+      item,
+      score: item.triggers.filter((token) => token && input.includes(token)).length,
+    }))
+    .filter((entry2) => entry2.score > 0)
+    .sort((a, b) => b.score - a.score)[0];
+  if (capability) {
+    const instinct = capability.item.roleId
+      ? pack.instincts.find((item) => item.id === capability.item.roleId)
+      : undefined;
+    const block = instinct
+      ? `${roleBlock(pack, instinct, 2)}\n${capabilityBlock(capability.item)}`
+      : capabilityBlock(capability.item);
+    return {
+      level: 2,
+      roleId: capability.item.roleId || null,
+      reason: `命中引擎能力「${capability.item.name}」，触发词 ${capability.score} 条`,
+      block,
     };
   }
 

@@ -146,7 +146,10 @@ internal static class Program
             id = request["id"]?.ToString();
             var action = request["action"]?.ToString() ?? throw new FormatException("缺少 action");
             var args = request["args"] as JsonObject ?? new JsonObject();
+            // 后台模式：写类动作前后各看一眼前台，被目标应用顺走就还原，用户看到的窗口不该变
+            var foregroundBefore = _background ? Native.GetForegroundWindow() : IntPtr.Zero;
             var result = Actions.Execute(action, args);
+            if (_background && Actions.ShouldRestoreForeground(action)) Actions.RestoreForeground(foregroundBefore);
             response = new JsonObject
             {
                 ["v"] = 1,

@@ -56,6 +56,24 @@ internal static class Actions
         };
     }
 
+    /** 后台动作结束后把前台还原：有些应用的 UIA 实现会顺手把自己的窗口激活，用户会发现窗口被顶掉 */
+    public static void RestoreForeground(IntPtr hWnd)
+    {
+        if (hWnd == IntPtr.Zero) return;
+        if (Native.GetForegroundWindow() == hWnd) return;
+        // 只用 SetForegroundWindow：BringToForeground 会 AttachThreadInput，
+        // 那会把用户前台线程的输入队列挂到我们线程上，正好在用户打字时吞键
+        Native.SetForegroundWindow(hWnd);
+    }
+
+    /** 只有写类动作才可能改变前台；读操作不去碰前台，避免无谓的焦点操作 */
+    private static readonly HashSet<string> MayActivate = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "uia.invoke", "uia.postkey", "uia.scroll", "window.close", "app.launch", "clipboard.write",
+    };
+
+    public static bool ShouldRestoreForeground(string action) => MayActivate.Contains(action);
+
     private static JsonObject Capabilities() => new()
     {
         ["platform"] = "win32",

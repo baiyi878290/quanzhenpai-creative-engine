@@ -255,6 +255,44 @@ try {
   check('依赖键鼠序列的适配器在后台被拒绝且无副作用',
     String(flowRefused).includes('被拒绝') && !String(textAfter ?? '').includes('SHOULD-NOT-WRITE'),
     String(flowRefused).split('\n').slice(-1)[0].slice(0, 70));
+
+  // ── 10. 互不干扰：用户在前台记事本连续打字，后台同时改另一个窗口（资源管理器地址栏）──
+  if (userForeground) {
+    const typed = 'interop-probe-0123456789';
+    const bar = await control.run('uia.find', { hwnd: userWin.hwnd, type: 'edit', name: '地址栏', depth: 10 });
+    await setup.runLocked('window.focus', { hwnd: aiWin.hwnd });
+    await setup.runLocked('input.hotkey', { hwnd: aiWin.hwnd, keys: 'ctrl+a' });
+    await setup.runLocked('input.hotkey', { hwnd: aiWin.hwnd, keys: 'delete' });
+    await sleep(400);
+    const bgWrites = (async () => {
+      // 对照组：QFRAME_INTEROP_CONTROL=1 时不跑后台写，用来区分「掉键是本脚本自己的问题」还是「并发导致」
+      if (process.env.QFRAME_INTEROP_CONTROL === '1') return;
+      for (let i = 0; i < 20; i += 1) {
+        // 产品行为：后台任务在用户输入时让路。这里显式走一遍让路逻辑，验证「让路后不丢键」
+        await yieldToUser(control, { enabled: true, idleThresholdMs: 700, maxWaitMs: 1500 });
+        await control.run('uia.invoke', {
+          hwnd: userWin.hwnd, elementId: bar.ok ? bar.id : undefined, op: 'setvalue', value: `BG${i}-${token}`,
+        });
+      }
+    })();
+    const typing = (async () => {
+      for (const ch of typed) {
+        await setup.runLocked('input.type', { hwnd: aiWin.hwnd, text: ch });
+        await sleep(60);
+      }
+    })();
+    await Promise.all([bgWrites, typing]);
+    await sleep(300);
+    const typedBack = await docText(aiWin.hwnd);
+    const afterInterop = await control.run('sys.info');
+    check('用户连续打字 21 键无一丢失（后台同时写 20 次另一窗口）', String(typedBack ?? '').trim() === typed,
+      `读回「${String(typedBack ?? '').trim().slice(0, 26)}」`);
+    check('互不干扰期间前台仍是用户窗口', Number(afterInterop.foreground?.hwnd) === Number(aiWin.hwnd),
+      `${afterInterop.foreground?.hwnd}（用户窗 ${aiWin.hwnd}）`);
+  } else {
+    skip('用户连续打字 21 键无一丢失（后台同时写另一窗口）', '用户正在使用电脑，无法把前台稳定让给测试窗口');
+    skip('互不干扰期间前台仍是用户窗口', '同上');
+  }
 } catch (err) {
   check('后台门禁过程未异常', false, err instanceof Error ? err.message : String(err));
 } finally {

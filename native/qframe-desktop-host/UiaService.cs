@@ -170,6 +170,17 @@ internal sealed class UiaService
                 case "setvalue":
                 case "set":
                     var value = Str(args, "value") ?? string.Empty;
+                    // 后台模式优先走 WM_SETTEXT：ValuePattern 会触发应用内部的激活逻辑，
+                    // 实测记事本被 setvalue 后会把窗口抢到前台（用户正打字的窗口被顶掉）
+                    if (Actions.BackgroundMode)
+                    {
+                        var backgroundHwnd = NativeHandleOf(args);
+                        if (backgroundHwnd != IntPtr.Zero)
+                        {
+                            Native.SendMessage(backgroundHwnd, Native.WM_SETTEXT, IntPtr.Zero, value);
+                            break;
+                        }
+                    }
                     try
                     {
                         ((IUIAutomationValuePattern)element.GetCurrentPattern(ValuePatternId)).SetValue(value);

@@ -28,6 +28,11 @@ const S = {
   raf: 0,
   dead: false,
 
+  // 上一次生效的视口尺寸与像素比：用于跳过无变化的 setSize（尺寸变了自己会重新量）
+  lastW: 0,
+  lastH: 0,
+  lastDpr: 0,
+
   // 场景内容：由画布节点映射出的卡片，以及包围盒推导出的缩放系数
   nodes: [],
   sizeOf: (node) => ({ w: Number(node.w) || 300, h: Number(node.h) || 200 }),

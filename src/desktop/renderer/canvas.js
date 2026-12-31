@@ -5894,7 +5894,7 @@
     if (node.type === 'image') img.className = 'cv-img-preview';
     img.onload = () => {
       cv.sizes[node.id] = { w: el.offsetWidth, h: el.offsetHeight };
-      drawEdges();
+      scheduleMeasure();
       updateSelbar();
     };
     img.src = node.src;
@@ -5931,22 +5931,36 @@
     scheduleSave();
   }
 
+  /* 尺寸测量合并到下一帧统一执行：N 个节点只重绘一次连线，避免 O(N×E) 的重复计算 */
+  let measureQueued = false;
+
+  function scheduleMeasure() {
+    if (measureQueued) return;
+    measureQueued = true;
+    requestAnimationFrame(() => {
+      measureQueued = false;
+      const nodes = new Map();
+      wd().querySelectorAll('.cv-node').forEach((el) => nodes.set(el.dataset.id, el));
+      cv.nodes.forEach((node) => {
+        const el = nodes.get(node.id);
+        // 隐藏节点量不到尺寸，沿用节点自身宽高，避免连线与分组框错位
+        if (!el || !isNodeVisible(node)) return;
+        cv.sizes[node.id] = { w: el.offsetWidth, h: el.offsetHeight };
+      });
+      drawEdges();
+      positionEditorCards();
+    });
+  }
+
   function renderAll() {
     pruneGroups();
     [...wd().querySelectorAll('.cv-node')].forEach((el) => el.remove());
     cv.sizes = {};
     cv.nodes.forEach((node, index) => {
       if (!node.z) node.z = index + 1;
-      const el = renderNode(node);
-      wd().appendChild(el);
-      requestAnimationFrame(() => {
-        // 隐藏节点量不到尺寸，沿用节点自身宽高，避免连线与分组框错位
-        if (!isNodeVisible(node)) return;
-        cv.sizes[node.id] = { w: el.offsetWidth, h: el.offsetHeight };
-        drawEdges();
-        positionEditorCards();
-      });
+      wd().appendChild(renderNode(node));
     });
+    scheduleMeasure();
     applySelection();
     $('cvEmpty').style.display = cv.nodes.length ? 'none' : 'block';
     const count = $('cvNodeCount');

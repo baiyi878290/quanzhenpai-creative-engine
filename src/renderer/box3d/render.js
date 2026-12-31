@@ -34,6 +34,10 @@ export function createRenderer(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, preserveDrawingBuffer: true });
   renderer.setClearColor(0x07080a, 1);
   S.renderer = renderer;
+  // 新 renderer 的 buffer 还是默认尺寸，必须让下一帧重新量一次视口
+  S.lastW = 0;
+  S.lastH = 0;
+  S.lastDpr = 0;
 
   const scene = new THREE.Scene();
   scene.add(new THREE.AmbientLight(0xffffff, 1.6));
@@ -94,11 +98,19 @@ export function renderNow() {
   // 即使重新可见也读不到正确像素。所以量不到布局尺寸就沿用上一次的尺寸。
   const cw = canvas.clientWidth;
   const ch = canvas.clientHeight;
+  // 尺寸与像素比未变时不重复 setSize：setSize 会触发 buffer 尺寸校验与投影矩阵重算，
+  // 而拖拽/阻尼期间每帧都走这里，绝大多数帧的尺寸其实没变。
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
   if (cw > 2 && ch > 2) {
-    S.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-    S.renderer.setSize(cw, ch, false);
-    S.camera.aspect = cw / ch;
-    S.camera.updateProjectionMatrix();
+    if (cw !== S.lastW || ch !== S.lastH || dpr !== S.lastDpr) {
+      S.renderer.setPixelRatio(dpr);
+      S.renderer.setSize(cw, ch, false);
+      S.camera.aspect = cw / ch;
+      S.camera.updateProjectionMatrix();
+      S.lastW = cw;
+      S.lastH = ch;
+      S.lastDpr = dpr;
+    }
   }
   damp();
   applyCamera();

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import zlib from 'node:zlib';
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { loadConfig } from '../config.js';
 import { runAgent } from '../agent/agent.js';
 import { runOrchestrated } from '../agent/orchestrator.js';
@@ -78,6 +78,7 @@ import type { AssistantPermission, AssistantSettings } from './assistant/types.j
 import { DesktopPet, DEFAULT_PET_SETTINGS, PET_SIZES, type PetSettings } from './pet.js';
 import { Box3dBridge } from './box3dBridge.js';
 import { Gen3dService } from './gen3d.js';
+import { readWebSearchConfig } from './webSearch.js';
 import { matteVideo } from './matting.js';
 import { upscaleVideo, upscaleModelAvailable } from './upscaler.js';
 import { extractSkeleton } from './pose.js';
@@ -748,6 +749,7 @@ const assistantRuntime = new AssistantRuntime({
   actionHost,
   commandPolicy,
   box3d: box3dCall,
+  web: () => readWebSearchConfig(dataDir()),
   applyPermission: applyAssistantPermission,
   integrations: readIntegrations,
   mcpServers: () => mcpManager.listStates(),
@@ -2887,6 +2889,42 @@ function probeSeconds(file: string): number {
   }
 }
 
+/**
+ * 异步版 probe：导出时每段素材都要读一次时长，同步版会阻塞主进程，
+ * 导出期间界面与 IPC 都会卡。数值来源仍是 ffprobe 实测，与同步版完全一致。
+ * 缓存键带文件大小与修改时间，文件被覆盖时会自动重新探测。
+ */
+const probeCache = new Map<string, { key: string; seconds: number }>();
+
+async function probeSecondsAsync(file: string): Promise<number> {
+  let stamp = '';
+  try {
+    const stat = fs.statSync(file);
+    stamp = `${stat.size}:${stat.mtimeMs}`;
+  } catch {
+    return probeSeconds(file);
+  }
+  const hit = probeCache.get(file);
+  if (hit && hit.key === stamp) return hit.seconds;
+  const seconds = await new Promise<number>((resolve) => {
+    execFile(
+      'ffprobe',
+      ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file],
+      { encoding: 'utf8' },
+      (err, stdout) => {
+        if (err) {
+          resolve(0);
+          return;
+        }
+        const value = parseFloat(String(stdout).trim());
+        resolve(Number.isFinite(value) && value > 0 ? value : 0);
+      },
+    );
+  });
+  probeCache.set(file, { key: stamp, seconds });
+  return seconds;
+}
+
 /** 单条音轨滤镜链：先按片段时长裁剪，再调音量，最后按时间线位置延后 */
 function audioChain(track: ExportAudio): string {
   const parts: string[] = [];
@@ -2976,7 +3014,7 @@ async function exportTimeline(
       const ok = await runFfmpeg(args, log);
       if (!ok) throw new Error('片段转码失败：' + path.basename(item.path));
       clips.push(clip);
-      durations.push(probeSeconds(clip) || item.duration || 1.5);
+      durations.push((await probeSecondsAsync(clip)) || item.duration || 1.5);
     }
 
     if (xfadeMode) {
@@ -3064,7 +3102,7 @@ async function exportTimeline(
         : []
     ).filter((track) => track.path && fs.existsSync(track.path));
 
-    const videoSeconds = probeSeconds(current);
+    const videoSeconds = await probeSecondsAsync(current);
 
     if (tracks.length === 1) {
       log('混入音频…');

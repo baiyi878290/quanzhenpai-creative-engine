@@ -187,11 +187,16 @@ export function cardWorldPosition(nodeId) {
 export function paintDataset() {
   const canvas = S.canvas;
   if (!canvas) return;
-  canvas.dataset.yaw = S.yaw.toFixed(1);
-  canvas.dataset.pitch = S.pitch.toFixed(1);
-  canvas.dataset.dist = S.dist.toFixed(2);
-  canvas.dataset.cards = String(S.cards.length);
-  canvas.dataset.frames = String(S.frames);
-  canvas.dataset.depths = String(new Set(S.nodes.map((item) => ((Number(item.z) || 1) % 12))).size);
-  canvas.dataset.videoCards = String(S.nodes.filter((item) => item.type === 'video' && item.src).length);
+  // 值没变就不写：dataset 赋值会触发 DOM 属性写与样式重算，而静止时大部分字段每帧都是同一个值
+  const data = canvas.dataset;
+  const set = (key, value) => {
+    if (data[key] !== value) data[key] = value;
+  };
+  set('yaw', S.yaw.toFixed(1));
+  set('pitch', S.pitch.toFixed(1));
+  set('dist', S.dist.toFixed(2));
+  set('cards', String(S.cards.length));
+  set('frames', String(S.frames));
+  set('depths', String(new Set(S.nodes.map((item) => ((Number(item.z) || 1) % 12))).size));
+  set('videoCards', String(S.nodes.filter((item) => item.type === 'video' && item.src).length));
 }

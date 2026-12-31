@@ -18,14 +18,28 @@ import type {
   AssistantSettingsPatch,
 } from './types.js';
 
-function writeJsonAtomic(file: string, data: unknown): void {
+function writeJsonAtomicText(file: string, text: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
   try {
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+    fs.writeFileSync(tmp, text, 'utf8');
     fs.renameSync(tmp, file);
   } finally {
     if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true });
+  }
+}
+
+function writeJsonAtomic(file: string, data: unknown): void {
+  writeJsonAtomicText(file, JSON.stringify(data, null, 2));
+}
+
+/** 文件版本戳：大小 + 修改时间，用来判断内存副本是否还能用 */
+function fileStamp(file: string): string {
+  try {
+    const stat = fs.statSync(file);
+    return `${stat.size}:${stat.mtimeMs}`;
+  } catch {
+    return '';
   }
 }
 
@@ -78,6 +92,18 @@ function mergeSettings(value: unknown): AssistantSettings {
   } as AssistantSettings;
 }
 
+/** 会话副本：缓存里的对象不能直接交给调用方，否则跨调用持有的引用会绕过写盘造成状态分叉 */
+function cloneSession(session: AssistantSession): AssistantSession {
+  return {
+    ...session,
+    messages: session.messages.map((message) => ({
+      ...message,
+      attachments: message.attachments.map((item) => ({ ...item })),
+      events: message.events.map((event) => ({ ...event })),
+    })),
+  };
+}
+
 export class AssistantStore {
   public readonly root: string;
   private readonly baseDir: string;
@@ -85,6 +111,13 @@ export class AssistantStore {
   private readonly uploadsRoot: string;
   private readonly settingsFile: string;
   private readonly indexFile: string;
+  /** 文件 → 上次写入的文本：内容没变就不重复写盘（流式输出时同样的内容会被反复保存） */
+  private readonly written = new Map<string, string>();
+  /** 写入后落盘的版本戳：文件被外部改过时缓存失效，避免误跳过必要的写 */
+  private readonly writtenStamp = new Map<string, string>();
+  /** 会话内存副本：stat 戳没变就不再读盘、不再解析整份 JSON */
+  private readonly sessionCache = new Map<string, { stamp: string; session: AssistantSession }>();
+  private indexCache: { stamp: string; ids: string[] } | null = null;
 
   constructor(root: string) {
     this.root = path.resolve(root);
@@ -111,9 +144,7 @@ export class AssistantStore {
       messages: [],
       ...(input.title?.trim() ? { titleLocked: true } : {}),
     };
-    const ids = this.readIndex() ?? this.scanSessionIds();
-    writeJsonAtomic(this.sessionFile(id), session);
-    writeJsonAtomic(this.indexFile, [id, ...ids.filter((item) => item !== id)]);
+    this.saveSession(session);
     return session;
   }
 
@@ -227,7 +258,12 @@ export class AssistantStore {
     fs.rmSync(file, { force: true });
     fs.rmSync(uploads, { recursive: true, force: true });
     const ids = this.readIndex() ?? this.scanSessionIds();
-    writeJsonAtomic(this.indexFile, ids.filter((item) => item !== safeId));
+    const next = ids.filter((item) => item !== safeId);
+    this.writeJsonIfChanged(this.indexFile, next);
+    this.indexCache = { stamp: fileStamp(this.indexFile), ids: next };
+    this.sessionCache.delete(safeId);
+    this.written.delete(file);
+    this.writtenStamp.delete(file);
     if (this.getSettings().activeSessionId === safeId) this.saveSettings({ activeSessionId: '' });
     return existed;
   }
@@ -299,15 +335,20 @@ export class AssistantStore {
   }
 
   private readIndex(): string[] | null {
-    if (!fs.existsSync(this.indexFile)) return null;
+    const stamp = fileStamp(this.indexFile);
+    if (!stamp) return null;
+    if (this.indexCache && this.indexCache.stamp === stamp) return this.indexCache.ids.slice();
     try {
       const raw = readJson(this.indexFile);
       const list = Array.isArray(raw) ? raw : isRecord(raw) && Array.isArray(raw.sessions) ? raw.sessions : null;
       if (!list) throw new Error('会话索引必须是数组');
-      return list
+      const ids = list
         .map((item) => (typeof item === 'string' ? item : isRecord(item) ? item.id : null))
         .filter(validId);
+      this.indexCache = { stamp, ids };
+      return ids.slice();
     } catch {
+      this.indexCache = null;
       this.quarantine(this.indexFile);
       return null;
     }
@@ -326,7 +367,13 @@ export class AssistantStore {
 
   private readSession(id: string): AssistantSession | null {
     const file = this.sessionFile(id);
-    if (!fs.existsSync(file)) return null;
+    const stamp = fileStamp(file);
+    if (!stamp) {
+      this.sessionCache.delete(id);
+      return null;
+    }
+    const cached = this.sessionCache.get(id);
+    if (cached && cached.stamp === stamp) return cloneSession(cached.session);
     try {
       const raw = readJson(file);
       if (!isRecord(raw) || raw.id !== id || !Array.isArray(raw.messages)) throw new Error('会话 JSON 结构无效');
@@ -336,16 +383,31 @@ export class AssistantStore {
         attachments: Array.isArray(message.attachments) ? message.attachments : [],
         events: normalizeEvents(Array.isArray(message.events) ? message.events : []),
       }));
+      this.sessionCache.set(id, { stamp, session: cloneSession(session) });
       return session;
     } catch {
+      this.sessionCache.delete(id);
       this.quarantine(file);
       return null;
     }
   }
 
+  /** 内容与上次写入一致时跳过写盘；同一次运行里流式更新会把相同内容反复提交 */
+  private writeJsonIfChanged(file: string, data: unknown): void {
+    const text = JSON.stringify(data, null, 2);
+    if (this.written.get(file) === text && this.writtenStamp.get(file) === fileStamp(file)) return;
+    writeJsonAtomicText(file, text);
+    this.written.set(file, text);
+    this.writtenStamp.set(file, fileStamp(file));
+  }
+
   private saveSession(session: AssistantSession): void {
-    writeJsonAtomic(this.sessionFile(session.id), session);
+    const file = this.sessionFile(session.id);
+    this.writeJsonIfChanged(file, session);
+    this.sessionCache.set(session.id, { stamp: fileStamp(file), session: cloneSession(session) });
     const ids = this.readIndex() ?? this.scanSessionIds();
-    writeJsonAtomic(this.indexFile, [session.id, ...ids.filter((id) => id !== session.id)]);
+    const next = [session.id, ...ids.filter((id) => id !== session.id)];
+    this.writeJsonIfChanged(this.indexFile, next);
+    this.indexCache = { stamp: fileStamp(this.indexFile), ids: next };
   }
 }

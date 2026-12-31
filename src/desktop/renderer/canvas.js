@@ -817,8 +817,6 @@
     { value: 3, label: '3 秒', ms: 3000 },
     { value: 5, label: '5 秒', ms: 5000 },
   ];
-  const BOX3D_MODELS = [{ value: 'local', label: '本地 3D-BOX 预演' }];
-
   function box3dRatioOf(node) {
     const key = String((node && node.ratio) || '16:9');
     return BOX3D_RATIOS.find((item) => item.key === key) || BOX3D_RATIOS[0];
@@ -842,6 +840,52 @@
       event.stopPropagation();
     });
     return btn;
+  }
+
+  /**
+   * 云端 3D 模型接口：走主进程 Gen3dService（studio.box3d.gen3d）
+   * op 与命名见 src/desktop/gen3d.ts：status / config / create / status(jobId) / place。
+   * 未配置的服务商照样列出来，选择后生成会如实报「未配置 X 的 Key」，不伪造可用。
+   */
+  let box3dCloudProviders = [];
+  let box3dCloudAt = 0;
+
+  function box3dGen3d() {
+    const api3d = window.studio && window.studio.box3d;
+    return api3d && typeof api3d.gen3d === 'function' ? api3d.gen3d : null;
+  }
+
+  async function box3dLoadCloudProviders(force) {
+    const call = box3dGen3d();
+    if (!call) return box3dCloudProviders;
+    if (!force && box3dCloudProviders.length && Date.now() - box3dCloudAt < 15000) return box3dCloudProviders;
+    try {
+      const res = await call('status', {});
+      box3dCloudProviders = Array.isArray(res && res.providers) ? res.providers : [];
+    } catch {
+      box3dCloudProviders = [];
+    }
+    box3dCloudAt = Date.now();
+    return box3dCloudProviders;
+  }
+
+  // 设置页保存云端 3D 接口后，让卡片里的模型下拉立即重拉状态
+  document.addEventListener('mcodex:gen3d-config', () => { box3dCloudAt = 0; });
+
+  /** 下拉选项：本地预演 + 云端各服务商（未配置的带「未配置」后缀） */
+  function box3dPaintModelOptions(select, current) {
+    const wanted = String(current || 'local');
+    select.replaceChildren();
+    select.appendChild(new Option('本地 3D-BOX 预演', 'local'));
+    const list = box3dCloudProviders.length
+      ? box3dCloudProviders
+      : [{ provider: 'pending', label: '读取中', configured: false, note: '正在读取云端 3D 接口…' }];
+    list.forEach((item) => {
+      const option = new Option(`云端 · ${item.label || item.provider}${item.configured ? '' : '（未配置）'}`, `cloud:${item.provider}`);
+      option.title = item.note || (item.configured ? `已配置 ${item.key || ''}` : '未配置 Key');
+      select.appendChild(option);
+    });
+    select.value = [...select.options].some((option) => option.value === wanted) ? wanted : 'local';
   }
 
   /** 内联 SVG：立方体 + 底座，深色描边，不引外部图片 */
@@ -1029,19 +1073,15 @@
 
     const model = document.createElement('select');
     model.className = 'cv-box3d-select cv-box3d-model';
-    model.title = '3D-BOX 由本地 QFrame3D 实时渲染；云端 3D 生成模型未接入';
-    BOX3D_MODELS.forEach((item) => {
-      const option = document.createElement('option');
-      option.value = item.value;
-      option.textContent = item.label;
-      model.appendChild(option);
+    model.title = '本地 = QFrame3D 实时预演；云端 = 设置 → 模型接入 → 3D 生成（Tripo / Rodin / Runway / ComfyUI）';
+    box3dPaintModelOptions(model, node.model);
+    void box3dLoadCloudProviders().then((providers) => {
+      if (!model.isConnected) return;
+      box3dPaintModelOptions(model, node.model);
+      model.title = providers.some((item) => item.configured)
+        ? '云端 3D 已就绪；未配置的服务商选择后会如实报缺什么'
+        : '云端 3D 尚未配置：到 设置 → 模型接入 → 3D 生成 填 Key';
     });
-    const cloudModel = document.createElement('option');
-    cloudModel.value = 'cloud';
-    cloudModel.textContent = '云端 3D 生成（未接入）';
-    cloudModel.disabled = true;
-    model.appendChild(cloudModel);
-    model.value = BOX3D_MODELS.some((item) => item.value === node.model) ? node.model : 'local';
     model.addEventListener('mousedown', (event) => event.stopPropagation());
     model.onchange = () => {
       node.model = model.value;
@@ -15936,8 +15976,70 @@
   }
 
   /**
-   * 生成 3D-BOX 预演：打开视口，按描述与时长跑一段环绕运镜。
-   * 本地没有云端三维生成模型，这里不假装产出模型文件，只做真实的本地渲染预演。
+   * 云端 3D 生成：create → 轮询 status → place，全部走主进程 Gen3dService。
+   * 未配置的服务商由主进程如实报错，这里原文透传，不伪造产物。
+   */
+  async function box3dCloudPreview(node, provider, text) {
+    const call = box3dGen3d();
+    const status = $('cv3DStatus');
+    const label = (box3dCloudProviders.find((item) => item.provider === provider) || {}).label || provider;
+    if (!call) return toast('云端 3D 接口不可用：preload 没有暴露 studio.box3d.gen3d');
+    if (status) status.textContent = `云端 3D 提交中：${label} …`;
+    const created = await call('create', { provider, mode: 'text', prompt: text });
+    if (!created || !created.ok) {
+      const message = (created && created.error) || '云端 3D 生成被拒绝';
+      if (status) status.textContent = `云端生成失败：${message}`;
+      return toast(`云端生成失败：${message}`);
+    }
+    // 任务真的建起来了才打开视口：失败时不去动画布上的三维视图
+    await open3DForNode(node);
+    const jobId = String(created.jobId || '');
+    const scene = node.threeDBoxScene || {};
+    node.threeDBoxScene = {
+      ...scene,
+      model: `cloud:${provider}`,
+      cloud: { provider, jobId, file: '', state: 'running' },
+      prompt: text,
+      updatedAt: Date.now(),
+    };
+    scheduleSave();
+    // 轮询任务：主进程按服务商节奏推进，这里只负责把进度如实显示出来
+    for (let i = 0; i < 150; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      const job = await call('status', { jobId });
+      if (!job || !job.ok) {
+        if (status) status.textContent = `云端生成状态读取失败：${(job && job.error) || '未知错误'}`;
+        return toast(`云端生成状态读取失败：${(job && job.error) || '未知错误'}`);
+      }
+      if (status) status.textContent = `云端生成中：${label} ${job.progress || 0}%`;
+      if (job.state === 'failed') {
+        if (status) status.textContent = `云端生成失败：${job.error || '服务商未返回原因'}`;
+        node.threeDBoxScene = { ...node.threeDBoxScene, cloud: { provider, jobId, file: '', state: 'failed' }, updatedAt: Date.now() };
+        scheduleSave();
+        return toast(`云端生成失败：${job.error || '服务商未返回原因'}`);
+      }
+      if (job.state !== 'done') continue;
+      const placed = await call('place', { jobId });
+      if (!placed || !placed.ok) {
+        if (status) status.textContent = `云端模型已生成但未能加入场景：${(placed && placed.error) || '未知错误'}`;
+        return toast(`云端模型未能加入场景：${(placed && placed.error) || '未知错误'}`);
+      }
+      node.threeDBoxScene = {
+        ...node.threeDBoxScene,
+        cloud: { provider, jobId, file: job.file || '', state: 'done' },
+        updatedAt: Date.now(),
+      };
+      scheduleSave();
+      if (status) status.textContent = `云端模型已加入场景：${job.file || jobId}`;
+      return toast(`云端 3D 已加入场景（${label}）`);
+    }
+    const message = '云端生成超时：轮询 5 分钟仍未完成，请到服务商后台确认任务状态';
+    if (status) status.textContent = message;
+    return toast(message);
+  }
+
+  /**
+   * 生成 3D-BOX：本地模型跑环绕运镜预演；云端模型走 gen3d 出模型并加进场景。
    */
   async function box3dPreview(node) {
     const text = String(node.prompt || '').trim();
@@ -15945,6 +16047,11 @@
       toast('先描述要预演的场景或影片内容');
       const ta = document.querySelector(`.cv-node[data-id="${node.id}"] .cv-box3d-prompt`);
       if (ta) ta.focus();
+      return;
+    }
+    const modelValue = String(node.model || 'local');
+    if (modelValue.startsWith('cloud:')) {
+      await box3dCloudPreview(node, modelValue.slice('cloud:'.length), text);
       return;
     }
     await open3DForNode(node);

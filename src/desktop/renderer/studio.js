@@ -2438,6 +2438,7 @@ async function openSettings() {
   switchSettingsPage(settingsPageCurrent);
   renderApiConfig();
   initModelCards();
+  void paintGen3dState();
   refreshSettingsStats();
 }
 
@@ -4102,6 +4103,95 @@ $('sImageKeyLink').onclick = () => openKeyLink('sImageKeyLink');
 $('sChatSaveTest').onclick = saveChatCard;
 $('sImageSaveTest').onclick = saveImageCard;
 $('sVideoSaveTest').onclick = () => saveSlotCard('video');
+
+/* 3D 生成（云端）：写进 dataDir/gen3d.json，3D-BOX 节点的「云端 · …」模型直接走这条通道 */
+function gen3dApi() {
+  const api3d = window.studio && window.studio.box3d;
+  return api3d && typeof api3d.gen3d === 'function' ? api3d.gen3d : null;
+}
+
+async function paintGen3dState() {
+  const call = gen3dApi();
+  const status = $('sGen3dStatus');
+  if (!call) {
+    if (status) status.textContent = '云端 3D 通道不可用（preload 未暴露 gen3d）';
+    return null;
+  }
+  let res = null;
+  try {
+    res = await call('status', {});
+  } catch (err) {
+    if (status) status.textContent = '读取失败：' + (err && err.message ? err.message : String(err));
+    return null;
+  }
+  const providers = (res && res.providers) || [];
+  const ready = providers.filter((item) => item.configured);
+  const badge = $('sGen3dBadge');
+  if (badge) {
+    badge.textContent = ready.length ? `${ready.length}/${providers.length} 已配置` : '未配置';
+    badge.className = 'settings-badge' + (ready.length ? ' ok' : '');
+  }
+  const picked = providers.find((item) => item.provider === $('sGen3dProvider').value) || providers[0] || {};
+  if ($('sGen3dBase')) $('sGen3dBase').placeholder = picked.baseUrl || '留空用默认地址';
+  if ($('sGen3dKey')) $('sGen3dKey').placeholder = picked.configured ? `已保存 ${picked.key || ''}（留空则不修改）` : '未配置';
+  if ($('sGen3dWorkflow')) $('sGen3dWorkflow').value = picked.workflow || '';
+  if (status) {
+    status.textContent = ready.length
+      ? `已就绪：${ready.map((item) => item.label).join(' / ')}`
+      : '尚未配置：3D-BOX 选云端模型时会如实提示缺 Key';
+    status.classList.remove('error');
+  }
+  return providers;
+}
+
+$('sGen3dProvider').onchange = () => { void paintGen3dState(); };
+$('sGen3dSave').onclick = async () => {
+  const call = gen3dApi();
+  const status = $('sGen3dStatus');
+  if (!call) {
+    if (status) status.textContent = '云端 3D 通道不可用（preload 未暴露 gen3d）';
+    return;
+  }
+  const provider = $('sGen3dProvider').value;
+  const payload = { provider };
+  const key = $('sGen3dKey').value.trim();
+  if (key) payload.key = key;
+  const baseUrl = $('sGen3dBase').value.trim();
+  if (baseUrl) payload.baseUrl = baseUrl;
+  const workflow = $('sGen3dWorkflow').value.trim();
+  if (workflow) payload.workflow = workflow;
+  $('sGen3dSave').disabled = true;
+  try {
+    const res = await call('config', payload);
+    if (!res || !res.ok) throw new Error((res && res.error) || '保存失败');
+    const saved = (res.providers || []).find((item) => item.provider === provider) || {};
+    if (status) {
+      status.textContent = saved.configured
+        ? `已保存（Key ${saved.key || '已写入'}）`
+        : `已保存配置，但仍未就绪：${saved.note || '检查 Key / 工作流'}`;
+      status.classList.toggle('error', !saved.configured);
+    }
+    $('sGen3dKey').value = '';
+    // 画布卡片里的模型下拉有 15s 缓存，发个事件让它重拉
+    document.dispatchEvent(new CustomEvent('mcodex:gen3d-config'));
+    await paintGen3dState();
+    // 保存结果要留在状态行里：paintGen3dState 只回整体就绪情况
+    if (status) {
+      status.textContent = saved.configured
+        ? `已保存（Key ${saved.key || '已写入'}）· ${status.textContent}`
+        : `已保存配置，但仍未就绪：${saved.note || '检查 Key / 工作流'}`;
+      status.classList.toggle('error', !saved.configured);
+    }
+  } catch (err) {
+    if (status) {
+      status.textContent = '保存失败：' + (err && err.message ? err.message : String(err));
+      status.classList.add('error');
+    }
+  } finally {
+    $('sGen3dSave').disabled = false;
+  }
+};
+
 $('sTtsSave').onclick = () => saveSlotCard('tts');
 $('sSpeechGo').onclick = () => { closeSettings(); go('audio'); };
 $('sSpeechTry').onclick = () => trySpeechVoice();

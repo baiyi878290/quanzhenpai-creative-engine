@@ -4775,6 +4775,26 @@
             </div>
 
             <div class="settings-card padded" data-models-group="gen">
+              <div class="settings-card-head"><div class="settings-card-title">3D 生成（云端）</div><span class="settings-badge" id="sGen3dBadge">未配置</span></div>
+              <div class="settings-desc" style="margin-bottom:10px">3D-BOX 节点的「云端 · …」模型走这条通道：Tripo / Hyper3D Rodin / Runway 填 Key，ComfyUI 填接口地址与 Hunyuan3D 工作流 JSON。未配置时在节点里选云端模型，会如实报缺什么。</div>
+              <div class="settings-inline">
+                <label class="settings-field"><span>服务商</span><select class="settings-select" id="sGen3dProvider">
+                  <option value="tripo">Tripo</option>
+                  <option value="rodin">Hyper3D Rodin</option>
+                  <option value="runway">Runway</option>
+                  <option value="comfy">ComfyUI（本地）</option>
+                </select></label>
+                <label class="settings-field"><span>API Key</span><input class="settings-input" id="sGen3dKey" type="password" placeholder="未配置" autocomplete="off" /></label>
+              </div>
+              <label class="settings-field" style="margin-top:10px"><span>接口地址（可选，留空用默认）</span><input class="settings-input" id="sGen3dBase" placeholder="https://api.tripo3d.ai" autocomplete="off" /></label>
+              <label class="settings-field" style="margin-top:10px"><span>工作流 JSON（仅 ComfyUI）</span><input class="settings-input" id="sGen3dWorkflow" placeholder="D:\workflows\hunyuan3d.json" autocomplete="off" /></label>
+              <div class="settings-actions">
+                <button class="btn primary" id="sGen3dSave">保存 3D 生成接口</button>
+                <span class="test-msg" id="sGen3dStatus"></span>
+              </div>
+            </div>
+
+            <div class="settings-card padded" data-models-group="gen">
               <div class="settings-card-head"><div class="settings-card-title">语音与字幕</div><span class="settings-badge">本地优先</span></div>
               <div class="settings-desc" id="sSpeechState">正在读取本地音色…</div>
               <div class="speech-langs" id="sSpeechLangs"></div>

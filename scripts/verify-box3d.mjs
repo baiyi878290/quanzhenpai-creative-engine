@@ -1039,10 +1039,9 @@ async function main() {
           const sel = box.querySelector('select.cv-box3d-model');
           return sel ? [...sel.options].filter((opt) => !opt.disabled).map((opt) => opt.textContent.trim()) : [];
         })(),
-        cloudDisabled: (() => {
+        cloudOptions: (() => {
           const sel = box.querySelector('select.cv-box3d-model');
-          const opt = sel ? [...sel.options].find((item) => item.value === 'cloud') : null;
-          return Boolean(opt && opt.disabled);
+          return sel ? [...sel.options].filter((opt) => opt.value.startsWith('cloud:')).map((opt) => opt.textContent.trim()) : [];
         })(),
         runText: (() => { const el = box.querySelector('.cv-box3d-run'); return el ? el.textContent.trim() : ''; })(),
         ports: ports.length,
@@ -1073,8 +1072,9 @@ async function main() {
         && nodeCard.chips.some((text) => text.startsWith('▧ 画布参考'))
         && nodeCard.chips.includes('⤢')
         && nodeCard.placeholder === '自由描述想要的场景或影片内容...'
-        && nodeCard.model.length === 1
-        && nodeCard.cloudDisabled
+        && nodeCard.model.includes('本地 3D-BOX 预演')
+        && nodeCard.cloudOptions.length >= 1
+        && nodeCard.cloudOptions.every((text) => /^云端 · /.test(text))
         && nodeCard.chips.includes('▭ 16:9')
         && nodeCard.chips.includes('自动时长 ⌄')
         && nodeCard.runText === '⚡ 生成'),
@@ -1214,6 +1214,78 @@ async function main() {
       Boolean(nodeSaved && 'coverUrl' in nodeSaved && 'threeDBoxScene' in nodeSaved
         && nodeSaved.coverUrl === '' && nodeSaved.threeDBoxScene === null),
       JSON.stringify({ coverUrl: nodeSaved?.coverUrl, scene: nodeSaved?.threeDBoxScene }));
+
+    // 云端 3D 模型接口：未配置的服务商要能在节点里选到，点生成如实报缺什么
+    const cloudRun = await cdp.evaluate(`(async () => {
+      const call = window.studio.box3d.gen3d;
+      const status = await call('status', {});
+      const providers = (status && status.providers) || [];
+      const idle = providers.find((item) => !item.configured);
+      if (!idle) return { skipped: true, providers: providers.map((item) => item.provider) };
+      const box = document.querySelector('.cv-node .cv-box3d');
+      const sel = box.querySelector('select.cv-box3d-model');
+      const run = box.querySelector('.cv-box3d-run');
+      sel.value = 'cloud:' + idle.provider;
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      const openedBefore = document.getElementById('cv3DView').classList.contains('show');
+      run.click();
+      let toastText = '';
+      for (let i = 0; i < 80; i += 1) {
+        await new Promise((r) => setTimeout(r, 100));
+        toastText = document.getElementById('toast').textContent.trim();
+        if (/未配置|被拒绝|失败/.test(toastText)) break;
+      }
+      const result = {
+        provider: idle.provider,
+        note: idle.note || '',
+        toast: toastText,
+        status: document.getElementById('cv3DStatus').textContent.trim(),
+        openedViewport: openedBefore || document.getElementById('cv3DView').classList.contains('show'),
+        selected: sel.value,
+      };
+      // 复位成本地，后面的本地预演断言才不会被云端分支截走
+      sel.value = 'local';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      return result;
+    })()`);
+    check('云端 3D 未配置时点生成如实报缺什么，且不打开视口',
+      Boolean(!cloudRun.skipped && /未配置/.test(cloudRun.toast || '')
+        && !cloudRun.openedViewport && cloudRun.selected === 'cloud:' + cloudRun.provider),
+      JSON.stringify(cloudRun));
+
+    // 设置 → 模型接入 → 3D 生成（云端）：四个服务商与保存入口，保存后 Key 只回脱敏串
+    const gen3dUi = await cdp.evaluate(`(async () => {
+      const call = window.studio.box3d.gen3d;
+      const sel = document.getElementById('sGen3dProvider');
+      const key = document.getElementById('sGen3dKey');
+      const save = document.getElementById('sGen3dSave');
+      const status = document.getElementById('sGen3dStatus');
+      if (!sel || !key || !save || !status) return { missing: true };
+      const options = [...sel.options].map((opt) => opt.textContent.trim());
+      sel.value = 'runway';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      key.value = 'sk-verify-gen3d';
+      save.click();
+      for (let i = 0; i < 60; i += 1) {
+        await new Promise((r) => setTimeout(r, 100));
+        if (/已保存/.test(status.textContent)) break;
+      }
+      const after = await call('status', {});
+      const saved = ((after && after.providers) || []).find((item) => item.provider === 'runway') || {};
+      return {
+        options,
+        status: status.textContent.trim(),
+        configured: Boolean(saved.configured),
+        key: saved.key || '',
+      };
+    })()`);
+    check('设置 → 模型接入 有「3D 生成（云端）」四个服务商与保存入口',
+      Boolean(!gen3dUi.missing && gen3dUi.options.length === 4
+        && gen3dUi.options.includes('Tripo') && gen3dUi.options.includes('ComfyUI（本地）')),
+      JSON.stringify(gen3dUi.options || gen3dUi));
+    check('保存云端 3D 接口后写盘且 Key 只回脱敏串',
+      Boolean(gen3dUi.configured && /····/.test(gen3dUi.key || '') && /已保存/.test(gen3dUi.status || '')),
+      JSON.stringify({ key: gen3dUi.key, status: gen3dUi.status }));
 
     // 集合为空时从卡片入口打开：必须自动建盒并写回节点，而不是只在内存里开个窗
     const autoBox = await cdp.evaluate(`(async () => {

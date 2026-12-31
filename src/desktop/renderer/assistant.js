@@ -682,7 +682,10 @@ import DOMPurify from 'dompurify';
     const box = $('assistantMessages');
     const stick = forceBottom || nearBottom();
     box.replaceChildren();
-    if (state.apiError) {
+    // 只有「没有历史消息」时才用整块错误提示占位；有历史就正常展示，
+    // 错误通过状态栏与 toast 告知，避免一次失败把整个会话记录清空
+    const hasHistory = Boolean(state.active && state.active.messages && state.active.messages.length);
+    if (state.apiError && !hasHistory) {
       const error = element('div', 'assistant-api-error');
       error.append(element('strong', '', '助手暂时不可用'), document.createTextNode(state.apiError));
       box.appendChild(error);
@@ -821,6 +824,33 @@ import DOMPurify from 'dompurify';
     return state.active.messages.some((message) => message.status === 'running');
   }
 
+  /**
+   * 回收僵尸运行：被打断或进程异常退出后，assistant 消息会永久停在 running，
+   * 让 isActiveRunning() 恒为真——发送按钮卡在「停止」，新消息根本发不出去。
+   * 真正的运行一定带 runId；没有 runId 却仍是 running 的，一律判定为残留。
+   */
+  function reconcileZombieRuns() {
+    if (!state.active) return 0;
+    if (state.running && state.running.sessionId === state.active.id && state.running.runId) return 0;
+    let fixed = 0;
+    for (const message of state.active.messages || []) {
+      if (message.role === 'assistant' && message.status === 'running') {
+        message.status = 'error';
+        if (!String(message.content || '').trim()) {
+          message.content = '本次运行已中断，未返回内容。可以直接重新发送。';
+        }
+        fixed += 1;
+      }
+    }
+    if (fixed) {
+      state.running = null;
+      state.cancelling = false;
+      renderMessages();
+      updateComposer();
+    }
+    return fixed;
+  }
+
   function updateComposer() {
     const running = isActiveRunning();
     const input = $('assistantInput');
@@ -828,9 +858,10 @@ import DOMPurify from 'dompurify';
     const send = $('assistantSend');
     send.textContent = state.cancelling ? '停止中…' : running ? '停止' : '发送';
     send.classList.toggle('stop', running);
-    send.disabled = state.cancelling ? true : running ? false : !hasContent || Boolean(state.apiError);
+    // 失败后不再禁用发送：用户要能立刻重试，而不是被迫新建会话
+    send.disabled = state.cancelling ? true : running ? false : !hasContent;
     send.title = state.cancelling ? '正在等待当前运行停止' : running ? '停止当前运行' : '发送消息';
-    setStatus(state.cancelling ? '正在停止…' : running ? '运行中…' : state.apiError ? '助手不可用' : '就绪', running ? 'running' : state.apiError ? 'error' : '');
+    setStatus(state.cancelling ? '正在停止…' : running ? '运行中…' : state.apiError ? '上次失败，可重试' : '就绪', running ? 'running' : state.apiError ? 'error' : '');
   }
 
   function syncSettingControls() {
@@ -1010,8 +1041,9 @@ import DOMPurify from 'dompurify';
     if (!session) throw new Error('会话数据为空或格式不正确');
     if (token !== state.selectionToken) return;
     state.active = session;
-    const running = [...session.messages].reverse().find((message) => message.status === 'running');
-    state.running = running ? { sessionId: session.id, runId: running.runId || '' } : null;
+    // 只有带 runId 的消息才算真的在跑；无 runId 的 running 是打断残留，不能被当成运行中
+    const running = [...session.messages].reverse().find((message) => message.status === 'running' && message.runId);
+    state.running = running ? { sessionId: session.id, runId: running.runId } : null;
     state.cancelling = false;
     state.attachments = [];
     state.legacyMessageId = '';
@@ -1457,6 +1489,8 @@ import DOMPurify from 'dompurify';
   }
 
   async function send() {
+    // 先把上一次被打断留下的 running 残留回收掉，否则这里会误判成「正在运行」而只做取消
+    reconcileZombieRuns();
     if (isActiveRunning()) {
       if (!state.cancelling) await cancel();
       return;
@@ -1497,6 +1531,8 @@ import DOMPurify from 'dompurify';
         thinking: state.settings.thinking || 'default',
         permission: state.settings.permission || 'manual',
       });
+      // 这一轮跑通了，把上一次的失败标记清掉，状态栏回到「就绪」
+      state.apiError = '';
       if (result && result.runId && state.running && state.running.sessionId === session.id) {
         state.running.runId = result.runId;
         pendingAssistant.runId = result.runId;
@@ -1504,7 +1540,15 @@ import DOMPurify from 'dompurify';
       const returned = sessionFromResult(result);
       if (returned) {
         state.active = returned;
-        const running = [...returned.messages].reverse().find((message) => message.status === 'running');
+        // 上游偶尔会返回空内容：如实标成「空回复」而不是留一个空气泡，
+        // 用户能据此判断是重发还是改问法
+        for (const message of returned.messages || []) {
+          if (message.role === 'assistant' && message.status === 'done' && !String(message.content || '').trim()) {
+            message.status = 'error';
+            message.content = '上游返回了空内容，可以重新发送。';
+          }
+        }
+        const running = [...returned.messages].reverse().find((message) => message.status === 'running' && message.runId);
         state.running = running ? { sessionId: returned.id, runId: running.runId || '' } : null;
         if (!running) state.cancelling = false;
         upsertSessionSummary(returned);

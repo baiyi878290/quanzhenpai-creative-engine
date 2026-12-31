@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { DesktopControl } from '../desktop/desktopControl.js';
+import { DesktopPolicy, type PolicyDecision, type TargetInfo } from '../desktop/desktopPolicy.js';
 import type { AgentTool, ToolContext } from './types.js';
 
 const SHOT_DIR = path.join(os.tmpdir(), 'mcodex-shots');
@@ -54,7 +55,20 @@ function resolveWindowArgs(args: Record<string, unknown>): Record<string, unknow
   return Number.isFinite(hwnd) && hwnd > 0 ? { hwnd } : {};
 }
 
-export function createComputerTools(control: DesktopControl): AgentTool[] {
+/** 取目标窗口的进程与标题：策略判断要用，读一次比误操作便宜 */
+async function resolveTarget(control: DesktopControl, hwnd: number): Promise<TargetInfo> {
+  if (hwnd > 0) {
+    const list = await control.run('window.list');
+    const hit = (Array.isArray(list.windows) ? (list.windows as Record<string, any>[]) : []).find((item) => Number(item.hwnd) === hwnd);
+    if (hit) return { hwnd, title: String(hit.title ?? ''), process: String(hit.process ?? '') };
+    return { hwnd };
+  }
+  const info = await control.run('sys.info');
+  const foreground = (info.foreground ?? {}) as { hwnd?: number; title?: string; process?: string };
+  return { hwnd: foreground.hwnd, title: String(foreground.title ?? ''), process: String(foreground.process ?? '') };
+}
+
+export function createComputerTools(control: DesktopControl, policy = new DesktopPolicy()): AgentTool[] {
   const observeTool: AgentTool = {
     schema: {
       type: 'function',
@@ -167,12 +181,22 @@ export function createComputerTools(control: DesktopControl): AgentTool[] {
       if (actions.length > 30) return '失败：单次最多 30 个动作，请拆成多次调用';
 
       const log: string[] = [];
+      const target = await resolveTarget(control, hwnd);
       for (let index = 0; index < actions.length; index += 1) {
         if (cancelled(ctx)) {
           log.push(`第 ${index + 1}/${actions.length} 步被取消`);
           break;
         }
         const action = actions[index];
+        // 分级策略：系统进程与敏感窗口的写操作在执行前拦下，白名单外的目标同样拒绝
+        const decision: PolicyDecision = policy.evaluate(String(action.type), {
+          ...target,
+          keys: String(action.keys ?? ''),
+        });
+        if (!decision.allowed) {
+          log.push(`第 ${index + 1}/${actions.length} 步 ${action.type} 被拦截：${decision.reason}（后续未执行）`);
+          return log.join('\n');
+        }
         const started = Date.now();
         const result = await executeOne(control, action, windowArgs);
         const elapsed = Date.now() - started;
@@ -181,6 +205,7 @@ export function createComputerTools(control: DesktopControl): AgentTool[] {
           return log.join('\n');
         }
         let line = `第 ${index + 1}/${actions.length} 步 ${action.type} ok（${elapsed}ms）`;
+        if (decision.needsConfirmation) line += `，${decision.reason}`;
         if (action.expect?.changed) {
           const verified = await verifyChanged(control, windowArgs, action);
           line += verified ? '，已验证界面变化' : '，⚠ 界面无变化';
@@ -234,14 +259,26 @@ export function createComputerTools(control: DesktopControl): AgentTool[] {
       }
       if (op === 'launch') {
         if (!args.path) return '失败：launch 需要 path';
+        const launched = policy.evaluate('launch', {});
+        if (!launched.allowed) return `失败：${launched.reason}`;
         const result = await control.runLocked('app.launch', { path: String(args.path), args: args.args ? String(args.args) : '' });
         return result.ok ? `已启动 ${args.path}${result.pid ? `（pid ${result.pid}）` : ''}` : fail(result);
       }
       if (op === 'focus' || op === 'close') {
         const target = { ...(Number(args.hwnd ?? 0) > 0 ? { hwnd: Number(args.hwnd) } : {}), ...(args.title ? { title: String(args.title) } : {}) };
         if (!target.hwnd && !target.title) return `失败：${op} 需要 hwnd 或 title`;
-        const result = await control.runLocked(op === 'focus' ? 'window.focus' : 'window.close', target);
-        return result.ok ? `${op === 'focus' ? '已切到前台' : '已发送关闭'}：${String(result.title || args.title || result.hwnd)}` : fail(result);
+        // 策略需要目标的进程名：先按 hwnd/title 找到窗口再判定
+        const list = await control.run('window.list');
+        const windows = (Array.isArray(list.windows) ? list.windows : []) as Record<string, any>[];
+        const hit = target.hwnd
+          ? windows.find((item) => Number(item.hwnd) === target.hwnd)
+          : windows.find((item) => String(item.title).toLowerCase().includes(String(target.title).toLowerCase()));
+        if (!hit) return `失败：没有匹配的窗口`;
+        const decision = policy.evaluate(op, { hwnd: Number(hit.hwnd), title: String(hit.title), process: String(hit.process) });
+        if (!decision.allowed) return `失败：${decision.reason}`;
+        const result = await control.runLocked(op === 'focus' ? 'window.focus' : 'window.close', { hwnd: Number(hit.hwnd) });
+        const note = decision.needsConfirmation ? `（${decision.reason}）` : '';
+        return result.ok ? `${op === 'focus' ? '已切到前台' : '已发送关闭'}：${String(result.title || hit.title)}${note}` : fail(result);
       }
       return `失败：未知 op「${op}」，可用 list/launch/focus/close`;
     },

@@ -74,6 +74,7 @@ import type { DesktopSelfTestKind } from './desktopControl.js';
 import { MCP_CATALOG } from './mcpCatalog.js';
 import { createDesktopTools } from '../tools/desktop.js';
 import { createComputerTools } from '../tools/computer.js';
+import { DesktopPolicy, policyFromSettings } from './desktopPolicy.js';
 import { BOX3D_TOOLS } from '../tools/box3d.js';
 import type { AssistantPermission, AssistantSettings } from './assistant/types.js';
 import { DesktopPet, DEFAULT_PET_SETTINGS, PET_SIZES, type PetSettings } from './pet.js';
@@ -196,6 +197,14 @@ interface Settings {
   nativeEnabled: boolean;
   /** 兼容开关：恢复旧的坐标式 desktop_* 工具（默认关闭，语义工具面优先） */
   legacyDesktopTools?: boolean;
+  /** 桌面写操作是否放行白名单外的进程（默认 true；配了白名单后建议置 false） */
+  desktopAllowAll?: boolean;
+  /** 桌面写操作进程白名单（进程名，大小写不敏感） */
+  desktopAllowlist?: string[];
+  /** 额外拒绝的进程名 */
+  desktopDenyProcesses?: string[];
+  /** 是否保护敏感窗口（密码/银行/支付），默认 true */
+  desktopProtectSensitive?: boolean;
   presetBindings: Record<string, PresetBinding>;
   presetDefaults: PresetDefaults;
   canvasPrefs: CanvasPrefs;
@@ -256,6 +265,11 @@ function defaultSettings(): Settings {
     memories: [],
     hardwareAcceleration: true,
     nativeEnabled: true,
+    // 桌面写操作默认不限进程（保持可用），但敏感窗口保护与系统进程拦截始终生效
+    desktopAllowAll: true,
+    desktopAllowlist: [],
+    desktopDenyProcesses: [],
+    desktopProtectSensitive: true,
     presetBindings: {},
     recentVisualPresets: [],
     customVisualPresets: [],
@@ -625,7 +639,7 @@ function nativeTools(): AgentTool[] {
   if (!nativeEnabled()) return [];
   // 默认下线旧的 desktop_*（坐标式），避免和语义工具面同时出现在模型面前；
   // legacyDesktopTools 开关用于快速回到旧行为
-  const tools = createComputerTools(desktopControl);
+  const tools = createComputerTools(desktopControl, new DesktopPolicy(policyFromSettings(readSettings() as unknown as Record<string, unknown>)));
   const legacy = readSettings().legacyDesktopTools === true ? createDesktopTools(desktopControl) : [];
   return [...tools, ...legacy, ...BOX3D_TOOLS];
 }

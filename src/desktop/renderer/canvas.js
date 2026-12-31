@@ -1017,9 +1017,15 @@
       pin.title = '输入连接点';
       pout.title = '拖出连线';
     }
+    // 3D-BOX 与 LibTV 一致：0 输入 / 1 输出（输出为封面图），不画输入端口
+    const onlyOut = node.type === 'box3d';
+    if (onlyOut) {
+      pout.textContent = '+';
+      pout.title = '拖出封面图';
+    }
     const grip = document.createElement('div');
     grip.className = 'resize';
-    el.append(pin, pout, grip);
+    el.append(...(onlyOut ? [pout, grip] : [pin, pout, grip]));
 
     if (node.type === 'image' || node.type === 'subject') {
       const foot = document.createElement('div');
@@ -7639,7 +7645,7 @@
       addNode({ id: uuid(), type: 'director', title: '导演台', camera: { pan: 0, tilt: 0, zoom: 100 }, x: spot.x, y: spot.y, w: 300 });
     } else if (kind === 'box3d') {
       const spot = freeSpot(280, 300);
-      const node = addNode({ id: uuid(), type: 'box3d', title: '3D-BOX', boxId: '', prompt: '', x: spot.x, y: spot.y, w: 280 });
+      const node = addNode({ id: uuid(), type: 'box3d', title: '3D-BOX', boxId: '', prompt: '', coverUrl: '', threeDBoxScene: null, x: spot.x, y: spot.y, w: 280 });
       if (node) selectOnly(node.id);
     } else if (kind === 'subject') {
       const spot = freeSpot(260, 220);
@@ -15571,6 +15577,15 @@
     box3dSource = target
       ? { id: target.id, name: box3dBoxName(boxId) || target.title || '3D-BOX' }
       : { id: '', name: '' };
+    // threeDBoxScene：LibTV 里是不透明场景引用，这里存本地盒子的绑定快照
+    if (target) {
+      target.threeDBoxScene = {
+        boxId,
+        name: box3dBoxName(boxId) || target.title || '3D-BOX',
+        updatedAt: Date.now(),
+      };
+      scheduleSave();
+    }
     box3dPaintBoxChrome();
     open3D();
     return undefined;
@@ -15644,6 +15659,14 @@
     $('cv3DStatus').textContent = '正在保存视口截图…';
     try {
       const src = await savePngAsset(dataUrl, 'box3d');
+      // 导出即更新来源节点封面（LibTV 的 coverUrl 语义：节点卡片用最近一次导出的画面）
+      const coverNode = box3dSource.id
+        ? cv.nodes.find((node) => node.id === box3dSource.id && node.type === 'box3d')
+        : null;
+      if (coverNode) {
+        coverNode.coverUrl = src;
+        scheduleSave();
+      }
       if (mode === 'node') {
         const base = viewCenter();
         const created = addNode({

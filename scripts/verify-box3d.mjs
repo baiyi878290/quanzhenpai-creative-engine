@@ -1038,10 +1038,10 @@ async function main() {
     check('添加节点菜单可创建 3D-BOX 节点',
       Boolean(nodeCard.menuOpen && nodeCard.label === '3D-BOX' && nodeCard.found && nodeCard.type === '3D-BOX'),
       JSON.stringify({ menu: nodeCard.menuOpen, label: nodeCard.label, type: nodeCard.type, id: nodeCard.nodeId }));
-    check('3D-BOX 节点卡片元素齐全（图标 / 主按钮 / 尝试标题 / 建议 / 输入框 / 双端口）',
+    check('3D-BOX 节点卡片元素齐全（图标 / 主按钮 / 尝试标题 / 建议 / 输入框 / 0 入 1 出端口）',
       Boolean(nodeCard.svg && nodeCard.openText === '打开 3D-BOX' && nodeCard.tryTitle === '尝试:'
         && nodeCard.tries.length === 3 && nodeCard.textarea
-        && nodeCard.ports === 2 && nodeCard.portsIn === 1 && nodeCard.portsOut === 1),
+        && nodeCard.ports === 1 && nodeCard.portsIn === 0 && nodeCard.portsOut === 1),
       JSON.stringify({ svg: nodeCard.svg, open: nodeCard.openText, title: nodeCard.tryTitle, tries: nodeCard.tries.length, ports: `${nodeCard.portsIn}in/${nodeCard.portsOut}out` }));
 
     check('3D-BOX 节点卡片带节点名标题行（展开图标 + 3D-BOX）',
@@ -1073,6 +1073,10 @@ async function main() {
     check('建议词与空 boxId 随自动保存落盘',
       Boolean(nodeSaved && nodeSaved.type === 'box3d' && nodeSaved.prompt === SUGGEST && nodeSaved.boxId === ''),
       JSON.stringify({ type: nodeSaved?.type, prompt: nodeSaved?.prompt, boxId: nodeSaved?.boxId }));
+    check('节点带 coverUrl 与 threeDBoxScene 字段（LibTV 同名字段）',
+      Boolean(nodeSaved && 'coverUrl' in nodeSaved && 'threeDBoxScene' in nodeSaved
+        && nodeSaved.coverUrl === '' && nodeSaved.threeDBoxScene === null),
+      JSON.stringify({ coverUrl: nodeSaved?.coverUrl, scene: nodeSaved?.threeDBoxScene }));
 
     // 集合为空时从卡片入口打开：必须自动建盒并写回节点，而不是只在内存里开个窗
     const autoBox = await cdp.evaluate(`(async () => {
@@ -1111,6 +1115,29 @@ async function main() {
     check('自动建盒后节点 boxId 写回并落盘',
       Boolean(nodeBound && nodeBound.boxId === autoBox.boxId),
       JSON.stringify({ boxId: nodeBound?.boxId, box: autoBox.boxId }));
+    check('打开 3D-BOX 后节点 threeDBoxScene 写入盒信息',
+      Boolean(nodeBound && nodeBound.threeDBoxScene
+        && nodeBound.threeDBoxScene.boxId === autoBox.boxId
+        && nodeBound.threeDBoxScene.name === autoBox.name
+        && typeof nodeBound.threeDBoxScene.updatedAt === 'number'),
+      JSON.stringify(nodeBound?.threeDBoxScene || null));
+
+    const cover = await cdp.evaluate(`(async () => {
+      const shot = document.getElementById('cv3DShot');
+      if (shot) shot.click();
+      for (let i = 0; i < 40; i += 1) {
+        await new Promise((r) => setTimeout(r, 150));
+        const data = await api.canvasLoad(${JSON.stringify(project.id)});
+        const nodes = (data && (data.data?.nodes || data.nodes)) || [];
+        const found = nodes.find((item) => item.id === ${JSON.stringify(nodeCard.nodeId)});
+        if (found && found.coverUrl) {
+          return { coverUrl: found.coverUrl, status: document.getElementById('cv3DStatus').textContent.trim() };
+        }
+      }
+      return { coverUrl: '', status: document.getElementById('cv3DStatus').textContent.trim() };
+    })()`);
+    check('导出视口后节点 coverUrl 写入封面',
+      Boolean(cover.coverUrl), JSON.stringify(cover).slice(0, 160));
 
     const chrome = await cdp.evaluate(`(() => {
       const byId = (id) => document.getElementById(id);

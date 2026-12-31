@@ -1,0 +1,31 @@
+{
+  "id": "explorer",
+  "name": "文件资源管理器",
+  "match": {
+    "process": ["explorer"],
+    "titleIncludes": "文件资源管理器"
+  },
+  "probe": {
+    "titleIncludes": "文件资源管理器"
+  },
+  "actions": {
+    "open_path": {
+      "description": "在地址栏输入路径并跳转（支持文件夹与文件）",
+      "params": ["path"],
+      "steps": [
+        { "type": "key", "keys": "ctrl+l" },
+        { "type": "type", "text": "{{path}}" },
+        { "type": "key", "keys": "enter", "expect": { "changed": true } }
+      ]
+    },
+    "new_folder": {
+      "description": "新建文件夹并命名（在当前目录）",
+      "params": ["name"],
+      "steps": [
+        { "type": "key", "keys": "ctrl+shift+n" },
+        { "type": "type", "text": "{{name}}" },
+        { "type": "key", "keys": "enter", "expect": { "changed": true } }
+      ]
+    }
+  }
+}

@@ -75,6 +75,8 @@ import { MCP_CATALOG } from './mcpCatalog.js';
 import { createDesktopTools } from '../tools/desktop.js';
 import { createComputerTools } from '../tools/computer.js';
 import { createFileTools } from '../tools/file.js';
+import { createFlowTools } from '../tools/flow.js';
+import { AdapterRegistry } from './adapters.js';
 import { DesktopPolicy, policyFromSettings } from './desktopPolicy.js';
 import { DesktopAudit } from './audit.js';
 import { FileRollback } from './rollback.js';
@@ -645,6 +647,13 @@ function nativeEnabled(): boolean {
 /** 桌面审计与文件快照都放在数据根的 assistant 目录下，随数据根迁移 */
 const desktopAudit = new DesktopAudit(path.join(dataDir(), 'assistant', 'desktop-audit.jsonl'));
 const fileRollback = new FileRollback(path.join(dataDir(), 'assistant', 'backups'));
+/** 应用适配器：仓库 adapters/ 下按 JSON 声明，打包后随 extraResources 一起分发 */
+const adapterRegistry = new AdapterRegistry(resolveAsset(['adapters']));
+try {
+  adapterRegistry.load();
+} catch {
+  // 目录缺失不影响其它桌面能力，list 时会显示加载告警
+}
 
 const DEFAULT_DESKTOP_HOTKEY = 'Control+Alt+Shift+Escape';
 let registeredDesktopHotkey = '';
@@ -696,13 +705,11 @@ function nativeTools(): AgentTool[] {
   if (!nativeEnabled()) return [];
   // 默认下线旧的 desktop_*（坐标式），避免和语义工具面同时出现在模型面前；
   // legacyDesktopTools 开关用于快速回到旧行为
-  const tools = createComputerTools(
-    desktopControl,
-    new DesktopPolicy(policyFromSettings(readSettings() as unknown as Record<string, unknown>)),
-    { audit: desktopAudit, killSwitch: desktopKillSwitch },
-  );
+  const policy = new DesktopPolicy(policyFromSettings(readSettings() as unknown as Record<string, unknown>));
+  const tools = createComputerTools(desktopControl, policy, { audit: desktopAudit, killSwitch: desktopKillSwitch });
+  const flow = createFlowTools(desktopControl, adapterRegistry, { policy, audit: desktopAudit, killSwitch: desktopKillSwitch });
   const legacy = readSettings().legacyDesktopTools === true ? createDesktopTools(desktopControl) : [];
-  return [...tools, ...createFileTools(fileRollback, desktopAudit), ...legacy, ...BOX3D_TOOLS];
+  return [...tools, ...flow, ...createFileTools(fileRollback, desktopAudit), ...legacy, ...BOX3D_TOOLS];
 }
 
 /** 设置页与 info() 用的能力清单：只报脚本是否存在 + 总开关，具体可用性靠自检 */
@@ -1084,6 +1091,8 @@ function createWindow(): void {
     return;
   }
   const windowIcon = appIconPath();
+  // 舞台页（--stage-home）是全屏展示页，没有自绘标题栏，必须保留系统标题栏，否则无法关闭窗口
+  const useStageHome = process.argv.includes('--stage-home');
   const next = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -1092,6 +1101,8 @@ function createWindow(): void {
     backgroundColor: '#121212',
     title: '全帧引擎',
     ...(windowIcon ? { icon: windowIcon } : {}),
+    // 主界面用无边框 + 自绘玻璃标题栏；hidden 会移除系统标题栏但保留窗口边框、阴影与 resize 热区
+    ...(useStageHome ? {} : { titleBarStyle: 'hidden' as const }),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -1100,7 +1111,14 @@ function createWindow(): void {
     },
   });
   win = next;
-  next.loadFile(path.join(app.getAppPath(), 'src/desktop/renderer', process.argv.includes('--stage-home') ? 'stage-home.html' : 'studio.html'));
+  next.loadFile(path.join(app.getAppPath(), 'src/desktop/renderer', useStageHome ? 'stage-home.html' : 'studio.html'));
+  // 最大化状态要推给渲染进程，否则自绘标题栏的按钮图标与还原态会不同步
+  const pushMaximized = () => {
+    if (next.isDestroyed()) return;
+    next.webContents.send('window:maximized-changed', next.isMaximized());
+  };
+  next.on('maximize', pushMaximized);
+  next.on('unmaximize', pushMaximized);
   next.on('close', (event) => {
     if (isQuitting) return;
     const settings = readSettings();
@@ -6741,6 +6759,18 @@ app.whenReady().then(async () => {
   ipcMain.on('window:self-minimize', (event) => {
     BrowserWindow.fromWebContents(event.sender)?.minimize();
   });
+  // 自绘玻璃标题栏：关闭走 win.close()，复用原有的「托盘 / 退出」询问流程，不绕开既有行为
+  ipcMain.on('window:close', (event) => {
+    BrowserWindow.fromWebContents(event.sender)?.close();
+  });
+  ipcMain.handle('window:toggle-maximize', (event) => {
+    const target = BrowserWindow.fromWebContents(event.sender);
+    if (!target) return false;
+    if (target.isMaximized()) target.unmaximize();
+    else target.maximize();
+    return target.isMaximized();
+  });
+  ipcMain.handle('window:is-maximized', (event) => Boolean(BrowserWindow.fromWebContents(event.sender)?.isMaximized()));
   createWindow();
   applyAssistantSettings(assistantStore.getSettings());
   // 桌面精灵的显隐已由 applyMainProcessSettings → desktopPet.applySettings 按配置恢复

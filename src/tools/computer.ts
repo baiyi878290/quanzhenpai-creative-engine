@@ -58,7 +58,7 @@ function resolveWindowArgs(args: Record<string, unknown>): Record<string, unknow
 }
 
 /** 取目标窗口的进程与标题：策略判断要用，读一次比误操作便宜 */
-async function resolveTarget(control: DesktopControl, hwnd: number): Promise<TargetInfo> {
+export async function resolveTarget(control: DesktopControl, hwnd: number): Promise<TargetInfo> {
   if (hwnd > 0) {
     const list = await control.run('window.list');
     const hit = (Array.isArray(list.windows) ? (list.windows as Record<string, any>[]) : []).find((item) => Number(item.hwnd) === hwnd);
@@ -326,7 +326,7 @@ export function createComputerTools(
 }
 
 /** 单个动作 → 具体后台动作；返回统一的 {ok,error} 结构 */
-async function executeOne(
+export async function executeOne(
   control: DesktopControl,
   action: Record<string, any>,
   windowArgs: Record<string, unknown>,

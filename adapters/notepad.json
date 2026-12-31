@@ -1,0 +1,29 @@
+{
+  "id": "notepad",
+  "name": "记事本",
+  "match": {
+    "process": ["notepad"],
+    "titleIncludes": "记事本"
+  },
+  "probe": {
+    "titleIncludes": "记事本"
+  },
+  "actions": {
+    "write_text": {
+      "description": "把一段文本写进当前记事本文档（先定位编辑区再输入）",
+      "params": ["text"],
+      "steps": [
+        { "type": "focus", "find": { "role": "document" } },
+        { "type": "click", "find": { "role": "document" } },
+        { "type": "type", "text": "{{text}}", "expect": { "changed": true } }
+      ]
+    },
+    "clear_document": {
+      "description": "全选并删除，把文档清空（关闭时不会弹保存提示）",
+      "steps": [
+        { "type": "key", "keys": "ctrl+a" },
+        { "type": "key", "keys": "delete" }
+      ]
+    }
+  }
+}

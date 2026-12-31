@@ -199,6 +199,17 @@ try {
   const toolSchemaTokens = estimateTokenCount(JSON.stringify(realTools.map((tool) => tool.schema)));
   measured = { prefixTokens, promptTokens, toolSchemaTokens, toolCount: realTools.length };
 
+  const studioSchema = realTools.find((tool) => tool.schema.function.name === 'studio_action');
+  const studioDesc = String(studioSchema?.schema.function.description || '');
+  check('工作台动作为用户侧准备了中文业务名',
+    studioDesc.includes('project.list（查项目列表') && studioDesc.includes('export.video（导出成片）')
+    && studioDesc.includes('用中文名说明'),
+    studioDesc.slice(0, 60));
+  check('系统提示词要求面向用户用中文业务名',
+    firstPrompt.includes('面向用户的文字用简体中文') && firstPrompt.includes('查项目列表'));
+  const approvalText = studioSchema?.risk?.({ action: 'project.create' }) || '';
+  check('动作审批文案用中文名而不是英文 id', approvalText.includes('新建项目') && !approvalText.includes('project.create'), approvalText);
+
   // ---------- 5. repoMap 缓存 ----------
   await section('5. repoMap 缓存');
   const mapA = buildRepoMap(workRoot);

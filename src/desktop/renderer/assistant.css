@@ -302,6 +302,12 @@ body.agent-open {
   background: var(--danger-wash);
 }
 
+.assistant-markdown {
+  font-size: var(--fs-base);
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+}
+
 .assistant-markdown > :first-child {
   margin-top: 0;
 }
@@ -316,21 +322,73 @@ body.agent-open {
 .assistant-markdown blockquote,
 .assistant-markdown pre,
 .assistant-markdown table {
-  margin: var(--space-3) 0;
+  margin: var(--space-4) 0;
+}
+
+/* 列表紧跟在引导句后时收一点上间距，避免和段落断开成两块 */
+.assistant-markdown p + ul,
+.assistant-markdown p + ol,
+.assistant-markdown p + table {
+  margin-top: var(--space-2);
 }
 
 .assistant-markdown ul,
 .assistant-markdown ol {
-  padding-left: var(--space-6);
+  padding-left: var(--space-8);
 }
 
+.assistant-markdown li {
+  margin-top: var(--space-1);
+}
+
+.assistant-markdown li > p {
+  margin: var(--space-1) 0;
+}
+
+.assistant-markdown ul ul,
+.assistant-markdown ul ol,
+.assistant-markdown ol ul,
+.assistant-markdown ol ol {
+  margin: var(--space-1) 0;
+}
+
+.assistant-markdown li::marker {
+  color: var(--accent);
+}
+
+/* 标题按层级给出字号与上间距，让「一、二、三」这类分节有明确断点 */
 .assistant-markdown h1,
 .assistant-markdown h2,
 .assistant-markdown h3,
 .assistant-markdown h4 {
-  margin: var(--space-5) 0 var(--space-2);
-  font-size: var(--fs-md);
+  margin: var(--space-6) 0 var(--space-2);
+  color: var(--text);
+  font-weight: 650;
   line-height: 1.45;
+}
+
+.assistant-markdown h1 {
+  font-size: var(--fs-lg);
+}
+
+.assistant-markdown h2 {
+  padding-bottom: var(--space-1);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-md);
+}
+
+.assistant-markdown h3 {
+  font-size: var(--fs-base);
+}
+
+.assistant-markdown h4 {
+  color: var(--sub);
+  font-size: var(--fs-sm);
+}
+
+.assistant-markdown strong {
+  color: var(--text);
+  font-weight: 650;
 }
 
 .assistant-markdown a {
@@ -364,23 +422,68 @@ body.agent-open {
 }
 
 .assistant-markdown blockquote {
-  padding-left: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-left: 2px solid var(--accent-line);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  background: var(--main);
   color: var(--sub);
 }
 
+.assistant-markdown blockquote > :first-child {
+  margin-top: 0;
+}
+
+.assistant-markdown blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+/* 表格：窄面板下用小字号 + 表头底色 + 首列不折行，靠横向滚动兜住宽表 */
 .assistant-markdown table {
   display: block;
+  width: 100%;
   max-width: 100%;
-  overflow: auto;
-  border-collapse: collapse;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-ctrl);
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
 }
 
 .assistant-markdown th,
 .assistant-markdown td {
-  padding: var(--space-2);
-  border: 1px solid var(--border);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
   text-align: left;
+  vertical-align: top;
+}
+
+.assistant-markdown th {
+  background: var(--main);
+  color: var(--sub);
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.assistant-markdown tr:last-child td {
+  border-bottom: none;
+}
+
+.assistant-markdown th:last-child,
+.assistant-markdown td:last-child {
+  border-right: none;
+}
+
+.assistant-markdown tbody tr:hover td {
+  background: var(--state-hover);
+}
+
+.assistant-markdown hr {
+  margin: var(--space-5) 0;
+  border: none;
+  border-top: 1px solid var(--border);
 }
 
 .assistant-markdown img {

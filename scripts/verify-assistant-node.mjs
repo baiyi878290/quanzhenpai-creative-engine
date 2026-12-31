@@ -7,6 +7,7 @@ import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PROFILE = path.join(ROOT, '.verify-assistant-profile');
+const OUTPUT_DIR = process.env.VERIFY_OUTPUT_DIR || 'C:\\Users\\Administrator\\Documents\\Trae-CN\\default';
 const results = [];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const check = (name, ok, detail = '') => {
@@ -51,6 +52,7 @@ function cdpClient(url) {
   return {
     ready,
     errors,
+    send,
     close: () => ws.close(),
     evaluate: async (expression) => {
       const response = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true });
@@ -73,6 +75,32 @@ const PLAN_DOC = [
   'node -e "process.exit(0)"',
   '## 风险',
   '写入越界已由路径校验拦截。',
+].join('\n');
+
+const MARKDOWN_SAMPLE = [
+  '我先核对当前的实际状态，再说明当前流程。',
+  '',
+  '## 一、骨架：D-2 → D9 十二道门',
+  '',
+  '| 门 | 时机 | 判断要点 |',
+  '| --- | --- | --- |',
+  '| D-2 调性门 | 读完剧本 | 背景、尺度、平台三项落定 |',
+  '| D0 立项门 | 收到剧本的第一个动作 | qc_assert.py 拿到，尺度三问 |',
+  '| D1 分镜门 | 分镜表核对时 | 0 致命；台词与剧本逐字一致 |',
+  '',
+  '两条硬原则：**D0 和 D4 是唯一两道「花了钱就晚了」的门**，必须零容错。',
+  '',
+  '## 二、上游机制',
+  '',
+  '1. 台词文本 → 剧本，不可变',
+  '2. 空间坐标 → 轴线、机位、景别',
+  '   - 越轴：轴线两侧不能跳',
+  '',
+  '> 提示词措辞要全站同一口径。',
+  '',
+  '---',
+  '',
+  '字段 `scene_id` 必须唯一。',
 ].join('\n');
 
 function startMock(port) {
@@ -161,6 +189,7 @@ function startMock(port) {
         return;
       }
       if (lastUser.includes('代号是什么')) { sse(res, ['代号是', '蓝鲸']); return; }
+      if (lastUser.includes('排版样例')) { sse(res, [MARKDOWN_SAMPLE]); return; }
       if (lastUser.includes('记住代号蓝鲸')) { sse(res, ['已记住', '蓝鲸']); return; }
       if (lastUser.includes('XSS测试')) { sse(res, ['<strong>安全</strong><script>window.__xss=1<\/script><img src="x" onerror="window.__xss=1">']); return; }
       sse(res, ['你好，', 'mCodex']);
@@ -283,6 +312,69 @@ async function main() {
     check('上下文条展示接口真实 token 与百分比',
       /上次 [\d,]+ tokens/.test(contextBar) && !contextBar.includes('（估算）') && contextBar.includes('上下文 10%'),
       contextBar);
+
+    // ── 长文排版：表格 / 标题 / 嵌套列表 / 引用 / 分隔线 ──
+    await sendAndWait('排版样例', { permission: 'auto' });
+    await sleep(200);
+    const layout = await cdp.evaluate(`(() => {
+      const body = [...document.querySelectorAll('.assistant-markdown')].at(-1);
+      if (!body) return null;
+      const style = (el) => el ? getComputedStyle(el) : null;
+      const table = body.querySelector('table');
+      const th = body.querySelector('th');
+      const td = body.querySelector('td');
+      const h2 = body.querySelector('h2');
+      const p = body.querySelectorAll('p')[1];
+      const li = body.querySelector('li');
+      const quote = body.querySelector('blockquote');
+      const hr = body.querySelector('hr');
+      const nested = body.querySelector('ol ul');
+      const px = (value) => Math.round(parseFloat(value) || 0);
+      return {
+        hasTable: Boolean(table),
+        tableFontSize: table ? px(style(table).fontSize) : 0,
+        tableOverflow: table ? style(table).overflowX : '',
+        thBg: th ? style(th).backgroundColor : '',
+        thNowrap: th ? style(th).whiteSpace : '',
+        tdPadding: td ? px(style(td).paddingTop) : 0,
+        h2Border: h2 ? px(style(h2).borderBottomWidth) : 0,
+        h2FontSize: h2 ? px(style(h2).fontSize) : 0,
+        pMargin: p ? px(style(p).marginTop) : 0,
+        liMargin: li ? px(style(li).marginTop) : 0,
+        markdownLineHeight: Math.round(parseFloat(style(body).lineHeight) * 100) / 100,
+        nestedIndent: nested ? px(style(nested).paddingLeft) : 0,
+        quoteBg: quote ? style(quote).backgroundColor : '',
+        hrWidth: hr ? px(style(hr).borderTopWidth) : 0,
+      };
+    })()`);
+    check('长文表格采用紧凑排版且表头可辨',
+      Boolean(layout && layout.hasTable && layout.tableFontSize <= 11 && layout.thNowrap === 'nowrap'
+        && layout.thBg !== 'rgba(0, 0, 0, 0)' && layout.thBg !== 'transparent' && layout.tdPadding >= 4
+        && layout.tableOverflow === 'auto'),
+      JSON.stringify(layout));
+    check('标题与段落有明确层级间距',
+      Boolean(layout && layout.h2Border >= 1 && layout.h2FontSize > layout.tableFontSize
+        && layout.pMargin >= 6 && layout.liMargin >= 2 && layout.markdownLineHeight >= 1.75
+        && layout.nestedIndent > 0 && layout.hrWidth >= 1),
+      JSON.stringify(layout));
+
+    await cdp.evaluate(`document.getElementById('agentPanel')?.classList.add('show'); true`);
+    await sleep(260);
+    const box = await cdp.evaluate(`(() => {
+      const el = [...document.querySelectorAll('.assistant-markdown')].at(-1);
+      if (!el) return null;
+      el.scrollIntoView({ block: 'start' });
+      const r = el.getBoundingClientRect();
+      return { x: Math.max(0, r.x - 8), y: Math.max(0, r.y - 8), width: r.width + 16, height: r.height + 16 };
+    })()`);
+    const shot = await cdp.send('Page.captureScreenshot', {
+      format: 'png',
+      clip: { ...box, width: Math.min(box.width, 900), height: Math.min(box.height, 1200), scale: 1 },
+    });
+    const shotFile = path.join(OUTPUT_DIR, 'assistant-markdown.png');
+    fs.mkdirSync(OUTPUT_DIR, { recursive: true });
+    fs.writeFileSync(shotFile, Buffer.from(shot.result.data, 'base64'));
+    check('排版截图已生成', Boolean(box && box.width > 120) && fs.statSync(shotFile).size > 10000, `${shotFile} ${JSON.stringify(box)}`);
     await cdp.evaluate(`navigator.clipboard ? navigator.clipboard.writeText(${JSON.stringify(oldClipboard)}).catch(() => null) : null`);
 
     await cdp.evaluate(`(() => { const input = document.getElementById('assistantInput'); input.value = '@'; input.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);

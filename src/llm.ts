@@ -28,10 +28,21 @@ export interface ToolInvocation {
   args: Record<string, any>;
 }
 
+export interface TokenUsage {
+  prompt: number;
+  completion: number;
+  total: number;
+  /** 接口未返回 usage 时用字符估算，避免把估算值当计费口径 */
+  estimated?: boolean;
+  /** 命中前缀缓存的输入 token（服务商返回才有） */
+  cached?: number;
+}
+
 export interface ChatResult {
   text: string;
   toolCalls: ToolInvocation[];
   message: ChatMessage;
+  usage?: TokenUsage;
 }
 
 export interface ChatOptions {
@@ -100,6 +111,23 @@ interface StreamDelta {
   }>;
 }
 
+/** 粗略 token 估算：中文按 1.6 字符/token，其它按 4 字符/token（仅用于接口不返回 usage 时的兜底） */
+export function estimateTokenCount(text: string): number {
+  if (!text) return 0;
+  const cjk = (text.match(/[\u4e00-\u9fa5]/g) ?? []).length;
+  return Math.ceil(cjk / 1.6 + (text.length - cjk) / 4);
+}
+
+function usageFromApi(raw: any): TokenUsage | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const prompt = Number(raw.prompt_tokens ?? raw.input_tokens ?? 0);
+  const completion = Number(raw.completion_tokens ?? raw.output_tokens ?? 0);
+  const total = Number(raw.total_tokens ?? prompt + completion);
+  if (!prompt && !completion && !total) return null;
+  const cached = Number(raw.prompt_tokens_details?.cached_tokens ?? raw.cached_tokens ?? 0);
+  return cached > 0 ? { prompt, completion, total, cached } : { prompt, completion, total };
+}
+
 function resultFromMessage(
   content: string | null,
   payloads: ToolCallPayload[] | undefined,
@@ -134,12 +162,17 @@ async function parseEventStream(
   let dataLines: string[] = [];
   let content = '';
   let receivedChoice = false;
+  let usage: TokenUsage | null = null;
 
   const consumeData = (data: string): void => {
     if (data === '[DONE]') return;
     const chunk = JSON.parse(data) as {
       choices?: Array<{ delta?: StreamDelta; message?: StreamDelta }>;
+      usage?: Record<string, unknown>;
     };
+    // 部分服务商把 usage 放在最后一个 chunk（choices 为空），必须单独接住
+    const seen = usageFromApi(chunk.usage);
+    if (seen) usage = seen;
     for (const choice of chunk.choices ?? []) {
       const delta = choice.delta ?? choice.message;
       if (!delta) continue;
@@ -202,12 +235,20 @@ async function parseEventStream(
   const payloads = [...parts.entries()]
     .sort(([a], [b]) => a - b)
     .map(([, payload]) => payload);
-  return resultFromMessage(content || null, payloads.length > 0 ? payloads : undefined);
+  return { ...resultFromMessage(content || null, payloads.length > 0 ? payloads : undefined), ...(usage ? { usage } : {}) };
 }
 
 function isUnsupportedReasoningEffort(detail: string): boolean {
   return /reasoning[_\s-]*effort/i.test(detail)
     && /unknown|unsupported|unrecognized|unrecognised|not supported|does not support|invalid|不支持|未知|无法识别/i.test(detail);
+}
+
+/** 接口没回 usage 时的兜底估算：把请求体里的 messages/tools 与输出文本按字符折算 */
+function estimateUsage(body: Record<string, unknown>, output: string): TokenUsage {
+  const input = JSON.stringify({ messages: body.messages, tools: body.tools });
+  const prompt = estimateTokenCount(input);
+  const completion = estimateTokenCount(output);
+  return { prompt, completion, total: prompt + completion, estimated: true };
 }
 
 /**
@@ -226,7 +267,11 @@ export async function chat(
     messages,
     temperature: cfg.temperature,
   };
-  if (opts.onDelta) body.stream = true;
+  if (opts.onDelta) {
+    body.stream = true;
+    // 流式默认不回 usage；显式要求，服务商不支持时会被忽略（不影响其它字段）
+    body.stream_options = { include_usage: true };
+  }
   const reasoningEffort = opts.reasoningEffort ?? cfg.reasoningEffort;
   if (reasoningEffort) body.reasoning_effort = reasoningEffort;
   if (tools.length > 0) {
@@ -276,18 +321,22 @@ export async function chat(
       }
 
       if ((res.headers.get('content-type') ?? '').includes('text/event-stream')) {
-        return await parseEventStream(res, opts.onDelta, opts.signal);
+        const streamed = await parseEventStream(res, opts.onDelta, opts.signal);
+        return streamed.usage ? streamed : { ...streamed, usage: estimateUsage(body, streamed.text) };
       }
 
       const json = (await res.json()) as {
         choices?: Array<{
           message?: { content?: string | null; tool_calls?: ToolCallPayload[] };
         }>;
+        usage?: Record<string, unknown>;
       };
       const msg = json.choices?.[0]?.message;
       if (!msg) throw new FatalLLMError('模型返回内容为空');
       if (msg.content && opts.onDelta) opts.onDelta(msg.content);
-      return resultFromMessage(msg.content ?? null, msg.tool_calls);
+      const parsed = resultFromMessage(msg.content ?? null, msg.tool_calls);
+      const realUsage = usageFromApi(json.usage);
+      return { ...parsed, usage: realUsage ?? estimateUsage(body, parsed.text) };
     } catch (err) {
       if (isAbort(err, opts.signal)) throw abortError();
       if (err instanceof FatalLLMError) throw err;

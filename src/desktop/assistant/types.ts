@@ -49,6 +49,18 @@ export interface AssistantMessage {
   plan?: AssistantPlanInfo;
   /** 全崽编排产物；普通消息不含该字段 */
   agent?: AssistantAgentInfo;
+  /** 本次运行实际消耗的 token（接口返回真实 usage，缺省为估算值） */
+  usage?: AssistantUsage;
+}
+
+export interface AssistantUsage {
+  prompt: number;
+  completion: number;
+  total: number;
+  /** 接口未返回 usage，数值由字符估算得到 */
+  estimated?: boolean;
+  /** 命中服务商前缀缓存的输入 token */
+  cached?: number;
 }
 
 /** 编排阶段：拆解 → 待批准 → 执行 → 验证 → 结束 */

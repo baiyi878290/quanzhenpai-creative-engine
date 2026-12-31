@@ -26,6 +26,7 @@
     "verify:alignment": "node scripts/verify-capability-alignment.mjs",
     "verify:deep": "node scripts/verify-deep-edges.mjs",
     "verify:stage": "node scripts/verify-stage-home.mjs",
+    "verify:tokens": "tsx scripts/verify-token-usage.mjs",
     "verify:capabilities": "node scripts/verify-capability-alignment.mjs && node scripts/verify-video-region.mjs && node scripts/verify-m3.mjs && node scripts/verify-music-canvas.mjs && node scripts/verify-matte-ai.mjs && node scripts/verify-upscale-ai.mjs && node scripts/verify-pose.mjs",
     "verify:video-region": "node scripts/verify-video-region.mjs",
     "verify:box3d": "node scripts/verify-box3d.mjs",

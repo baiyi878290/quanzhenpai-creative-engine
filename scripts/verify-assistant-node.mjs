@@ -77,6 +77,8 @@ const PLAN_DOC = [
 
 function startMock(port) {
   const state = { requests: [], reasoningRejects: 0, planMode: 'full' };
+  // 与真实服务商一致：最后一个 chunk 只带 usage（stream_options.include_usage）
+  const MOCK_USAGE = { prompt_tokens: 12000, completion_tokens: 40, total_tokens: 12040, prompt_tokens_details: { cached_tokens: 9000 } };
   const sse = (res, parts, toolCall = null) => {
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     if (toolCall) {
@@ -84,6 +86,7 @@ function startMock(port) {
     } else {
       for (const text of parts) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`);
     }
+    res.write(`data: ${JSON.stringify({ choices: [], usage: MOCK_USAGE })}\n\n`);
     res.end('data: [DONE]\n\n');
   };
   const server = http.createServer((req, res) => {
@@ -257,6 +260,11 @@ async function main() {
     const copied = await cdp.evaluate(`navigator.clipboard ? navigator.clipboard.readText().catch(() => '') : ''`);
     const copyButton = await cdp.evaluate(`document.querySelector('[data-copy-message]')?.textContent || ''`);
     check('消息复制', copied.length > 0 || copyButton.includes('已复制'), copied ? `chars=${copied.length}` : copyButton);
+
+    const contextBar = await cdp.evaluate(`document.getElementById('assistantContext')?.textContent || ''`);
+    check('上下文条展示接口真实 token 与百分比',
+      /上次 [\d,]+ tokens/.test(contextBar) && !contextBar.includes('（估算）') && contextBar.includes('上下文 10%'),
+      contextBar);
     await cdp.evaluate(`navigator.clipboard ? navigator.clipboard.writeText(${JSON.stringify(oldClipboard)}).catch(() => null) : null`);
 
     await cdp.evaluate(`(() => { const input = document.getElementById('assistantInput'); input.value = '@'; input.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);

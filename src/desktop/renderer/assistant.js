@@ -682,14 +682,32 @@ import DOMPurify from 'dompurify';
     return { tokens, percent: Math.max(0, Math.round((tokens / budget) * 100)) };
   }
 
+  /** 本次会话最近一条带真实用量的消息（接口未返回 usage 时数值为估算） */
+  function lastUsage(session) {
+    const messages = (session && session.messages) || [];
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const usage = messages[index].usage;
+      if (usage && Number(usage.total) > 0) return usage;
+    }
+    return null;
+  }
+
   function renderSessionBar() {
     const project = currentProject();
     const estimate = tokenEstimate();
     $('assistantSessionTitle').textContent = state.active ? state.active.title : '新会话';
     const projectName = project && project.name ? project.name : state.active && state.active.projectId ? `项目 ${state.active.projectId}` : '未选择项目';
-    $('assistantContext').textContent = `${projectName} · 上下文估算 ${estimate.percent}% · 约 ${estimate.tokens} tokens`;
-    $('assistantContext').classList.toggle('warning', estimate.percent >= Math.round((Number(state.settings.compactThreshold) || 0.8) * 100));
-    $('assistantContext').title = `按消息 UTF-8 字节数 ÷ 4 估算；预算 ${Number(state.settings.contextBudget) || 120000} tokens，达到阈值后由运行时压缩旧消息`;
+    const measured = state.active ? Number(state.active.contextPercent) : NaN;
+    const percent = Number.isFinite(measured) ? measured : estimate.percent;
+    const usage = lastUsage(state.active);
+    const usageText = usage
+      ? `上次 ${Number(usage.total).toLocaleString()} tokens${usage.estimated ? '（估算）' : ''}`
+      : `约 ${estimate.tokens} tokens`;
+    $('assistantContext').textContent = `${projectName} · 上下文 ${percent}% · ${usageText}`;
+    $('assistantContext').classList.toggle('warning', percent >= Math.round((Number(state.settings.compactThreshold) || 0.8) * 100));
+    $('assistantContext').title = usage
+      ? `上下文用量优先取接口返回的真实 token；预算 ${Number(state.settings.contextBudget) || 120000} tokens，达到阈值后由运行时压缩旧消息`
+      : `接口尚未返回 token 用量，暂按消息 UTF-8 字节数 ÷ 4 估算；预算 ${Number(state.settings.contextBudget) || 120000} tokens`;
   }
 
   function isActiveRunning() {
@@ -1048,6 +1066,7 @@ import DOMPurify from 'dompurify';
       message.status = failed ? 'error' : cancelled ? 'cancelled' : 'done';
       if (typeof event.content === 'string') message.content = event.content;
       else if (event.text && failed) message.content = message.content || event.text;
+      if (event.usage && Number(event.usage.total) > 0) message.usage = event.usage;
       updateMessage(message, true);
     }
     state.running = null;

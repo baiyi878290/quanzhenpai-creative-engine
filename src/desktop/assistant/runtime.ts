@@ -6,6 +6,7 @@ import { planTask } from '../../agent/orchestrator.js';
 import { detectVerifyCommand, runVerification } from '../../agent/verify.js';
 import { buildRepoMap } from '../../context/repoMap.js';
 import type { Config } from '../../config.js';
+import type { TokenUsage } from '../../llm.js';
 import type { Pack } from '../../pack/loader.js';
 import { Approval } from '../../safety.js';
 import { toolsFor } from '../../tools/index.js';
@@ -101,6 +102,8 @@ const estimateTokens = (text: string): number => Math.ceil(Buffer.byteLength(tex
 
 export class AssistantRuntime {
   private readonly active = new Map<string, ActiveRun>();
+  /** 每个会话最近一次真实请求的上下文 token 数（来自接口 usage），用来替代纯字符估算 */
+  private readonly measuredPrompt = new Map<string, number>();
 
   constructor(private deps: AssistantRuntimeDeps) {}
 
@@ -179,6 +182,20 @@ export class AssistantRuntime {
     let toolMs = 0;
     let turnCount = 0;
     let finalStatus: AssistantMessage['status'] = 'running';
+    let usageTotal: TokenUsage = { prompt: 0, completion: 0, total: 0 };
+
+    /** 累计本次运行每个回合的真实用量；接口未返回 usage 时这里是估算值（estimated=true） */
+    const noteUsage = (next: TokenUsage): void => {
+      usageTotal = {
+        prompt: usageTotal.prompt + next.prompt,
+        completion: usageTotal.completion + next.completion,
+        total: usageTotal.total + next.total,
+        ...(usageTotal.estimated || next.estimated ? { estimated: true } : {}),
+        cached: (usageTotal.cached ?? 0) + (next.cached ?? 0),
+      };
+      // 单回合的 prompt 就是这一次请求真实携带的上下文长度，用最大值代表会话水位
+      this.measuredPrompt.set(req.sessionId, Math.max(next.prompt, this.measuredPrompt.get(req.sessionId) ?? 0));
+    };
 
     const persist = (): void => {
       this.deps.store.updateMessage(req.sessionId, assistant.id, {
@@ -187,6 +204,7 @@ export class AssistantRuntime {
         status: finalStatus,
         ...(planState ? { plan: planState } : {}),
         ...(agentState ? { agent: agentState } : {}),
+        ...(usageTotal.total > 0 ? { usage: usageTotal } : {}),
       });
     };
     const schedulePersist = (): void => {
@@ -325,6 +343,7 @@ export class AssistantRuntime {
               turnCount = record.turn;
               this.deps.onTrace?.({ ...record, role: 'assistant', task: req.text });
             },
+            onUsage: noteUsage,
           });
 
         let instruction = '';
@@ -458,6 +477,7 @@ export class AssistantRuntime {
             turnCount = record.turn;
             this.deps.onTrace?.({ ...record, role: 'assistant', task: req.text });
           },
+          onUsage: noteUsage,
         });
         const executed = `${execute.text || ''}\n${content}`;
         if (executed.includes(SCOPE_CHANGE_MARK)) {
@@ -691,6 +711,7 @@ export class AssistantRuntime {
               turnCount = record.turn;
               this.deps.onTrace?.({ ...record, role: 'assistant', task });
             },
+            onUsage: noteUsage,
           });
           step.durationMs = Date.now() - stepStarted;
           step.status = result.cancelled || controller.signal.aborted ? 'failed' : result.ok ? 'done' : 'failed';
@@ -827,6 +848,7 @@ export class AssistantRuntime {
             turnCount = record.turn;
             this.deps.onTrace?.({ ...record, role: 'assistant', task: req.text });
           },
+          onUsage: noteUsage,
         });
         if (!content && result.text) delta(result.text);
         finalStatus = result.cancelled || controller.signal.aborted ? 'cancelled' : result.ok ? 'done' : 'error';
@@ -847,11 +869,16 @@ export class AssistantRuntime {
         turns: turnCount,
         toolCount,
         contextPercent: this.contextPercent(req.sessionId),
+        tokensPrompt: usageTotal.prompt,
+        tokensCompletion: usageTotal.completion,
+        tokensTotal: usageTotal.total,
+        tokensEstimated: Boolean(usageTotal.estimated),
+        tokensCached: usageTotal.cached ?? 0,
         status: finalStatus,
       });
       this.recordBudget(events);
       const settings = this.deps.store.getSettings();
-      this.deps.onRun({ ...base, type: 'run.finished', status: finalStatus, content });
+      this.deps.onRun({ ...base, type: 'run.finished', status: finalStatus, content, usage: usageTotal });
       this.deps.onChanged({ sessionId: req.sessionId });
       this.deps.onNotice?.(settings, finalStatus === 'done' ? 'AI 助手已完成任务' : finalStatus === 'cancelled' ? '任务已取消' : 'AI 助手执行失败');
     }
@@ -917,7 +944,11 @@ export class AssistantRuntime {
     const session = this.deps.store.get(sessionId);
     if (!session) return 0;
     const settings = this.deps.store.getSettings();
-    const used = estimateTokens(session.messages.map((message) => message.content).join('\n')) + estimateTokens(session.summary);
+    // 优先用接口返回的真实 prompt token 数；没有实测值时退回字符估算
+    const measured = this.measuredPrompt.get(sessionId);
+    const used = measured && measured > 0
+      ? measured
+      : estimateTokens(session.messages.map((message) => message.content).join('\n')) + estimateTokens(session.summary);
     return Math.min(100, Math.round((used / Math.max(1, settings.contextBudget)) * 100));
   }
 

@@ -90,7 +90,13 @@ export function commandAvailable(command: string): boolean {
 /** 用 where 查命令，取第一条命中的可执行文件 */
 function whereCommand(command: string): string {
   try {
-    const out = execFileSync('where', [command], { encoding: 'utf8', windowsHide: true, timeout: 4000 });
+    // where 查不到时会往 stderr 打 "INFO: Could not find files..."，对用户是噪音，吞掉
+    const out = execFileSync('where', [command], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 4000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
     const first = String(out || '').split(/\r?\n/).map((line) => line.trim()).find(Boolean);
     return resolveExecutable(first || '');
   } catch {

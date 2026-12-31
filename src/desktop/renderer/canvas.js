@@ -166,11 +166,13 @@
       ],
     },
     {
-      // 不需要选中节点：点一下或拖到画布就落一个新节点
+      // 不需要选中节点：点一下或拖到画布就落一个新节点。
+      // 子命令按 pippit-tool-cli --help 实测校准（v1.0.58），不是猜的
       group: '外部 CLI',
       items: [
-        { name: '小云雀 · 帮助', kind: 'cli', preset: 'xyq-help' },
-        { name: '小云雀 · 版本', kind: 'cli', preset: 'xyq-version' },
+        { name: '小云雀 · 出图', kind: 'cli', preset: 'xyq-image' },
+        { name: '小云雀 · 出视频', kind: 'cli', preset: 'xyq-video' },
+        { name: '小云雀 · 查余额', kind: 'cli', preset: 'xyq-credits' },
         { name: '通用命令节点', kind: 'cli', preset: 'custom' },
       ],
     },
@@ -1146,8 +1148,11 @@
      填了就走白名单内的命令（主进程侧会再校验一次）。{{input}} 会被替换成上游节点文本。
      预设只放已实测可用的子命令：原生二进制未装时其它子命令无从校准，不臆造。 */
   const CLI_PRESETS = {
+    'xyq-image': { title: '小云雀 · 出图', args: 'generate-image --prompt "{{input}}"' },
+    'xyq-video': { title: '小云雀 · 出视频', args: 'generate-video --prompt "{{input}}"' },
+    'xyq-credits': { title: '小云雀 · 查余额', args: 'get-credit-balance' },
+    'xyq-status': { title: '小云雀 · 登录状态', args: 'status' },
     'xyq-help': { title: '小云雀 · 帮助', args: '--help' },
-    'xyq-version': { title: '小云雀 · 版本', args: '--version' },
     custom: { title: '外部命令', args: '' },
   };
   const CLI_STATUS_TEXT = { idle: '待运行', running: '运行中', ok: '成功', error: '失败' };

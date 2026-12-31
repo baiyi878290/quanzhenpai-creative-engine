@@ -1097,8 +1097,8 @@ async function main() {
     const TOOL_ITEMS = ['画面裁切', '片段截图', '视频超分', '视频抠像', '创意片头', '逐帧拉片', '抽音轨',
       '变速', '自定义切分', '智能切分', '波形截取',
       '宫格切分', '标注', '人像质感', '打光', '扩图', '全景浏览',
-      '小云雀 · 帮助', '小云雀 · 版本', '通用命令节点'];
-    check('工具箱按视频/音频/图片/外部 CLI 聚合 20 个入口且 Agent 只作收尾',
+      '小云雀 · 出图', '小云雀 · 出视频', '小云雀 · 查余额', '通用命令节点'];
+    check('工具箱按视频/音频/图片/外部 CLI 聚合 21 个入口且 Agent 只作收尾',
       tbEntry && toolbox.open && toolbox.groups.length === 4
       && toolbox.groups[0] === '视频' && toolbox.groups[1] === '音频' && toolbox.groups[2] === '图片'
       && toolbox.groups[3] === '外部 CLI'
@@ -2542,7 +2542,7 @@ async function main() {
     check('工具面板出现外部 CLI 分组',
       Array.isArray(cliToolbox.names)
         && cliToolbox.names.includes('通用命令节点')
-        && cliToolbox.names.includes('小云雀 · 版本'),
+        && cliToolbox.names.includes('小云雀 · 出图'),
       JSON.stringify(cliToolbox.names).slice(0, 160));
     check('CLI 条目可拖拽且带添加提示',
       cliToolbox.draggable === true && /添加/.test(cliToolbox.title),

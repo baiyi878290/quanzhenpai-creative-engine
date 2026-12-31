@@ -109,6 +109,17 @@ try {
     JSON.stringify(status));
   const blocked = await cli.runCli('-rf /', { command: 'rm' });
   check('白名单外命令被拒绝执行', blocked.code === -1 && /白名单/.test(blocked.stderr), JSON.stringify(blocked).slice(0, 160));
+
+  // ── 7. 已安装原生二进制时，跑真实只读命令（查余额）；未安装则跳过而不是误报失败 ──
+  if (status.found) {
+    const version = await cli.runCli('--version', { timeoutMs: 30000 });
+    check('真实 CLI 版本可读', version.code === 0 && /\d+\.\d+\.\d+/.test(version.stdout), version.stdout.slice(0, 80));
+    const credits = await cli.runCli('get-credit-balance', { timeoutMs: 60000 });
+    check('真实命令 get-credit-balance 返回余额',
+      credits.code === 0 && /total_remain_amount/.test(credits.stdout), JSON.stringify(credits).slice(0, 200));
+  } else {
+    console.log('SKIP 未检测到小云雀 CLI，跳过真实命令用例');
+  }
 } finally {
   manager.shutdownAll();
 }

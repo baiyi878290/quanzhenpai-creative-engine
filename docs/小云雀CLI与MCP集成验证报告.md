@@ -11,11 +11,11 @@
 | MCP 失败原因不可见 | **已修复并验证** | stderr 尾部回流进 error 文案 |
 | MCP 常驻会话 → 工具调用全链路 | **已验证** | 夹具 server：握手 / tools/list / tools/call 全部通过 |
 | 小云雀 CLI 探测 | **已修复并验证** | 探测扩展到 5 路候选 + npx 回退 |
-| CLI 安装与版本校验 | **代码就绪，环境未装成** | 官方指令执行失败于 GitHub 下载超时，见第三节 |
+| CLI 安装与版本校验 | **已装成并验证** | 包本体走 registry + 原生二进制断点续传，sha256 与官方 checksums.txt 一致 |
 | 画布 CLI 节点 | **已实现，DOM 级验证** | 工具面板条目 / 拖拽 / 运行按钮 / 参数内联编辑 |
-| 真实小云雀子命令 | **未校准** | 原生二进制未装成，无法用 `--help` 取全集 |
+| 真实小云雀子命令 | **已校准** | `--help` 取到全集，预设按真实参数（`--prompt`）固化 |
 
-自动化验证：`npx tsx scripts/verify-mcp-cli.mjs` **10/10 通过**。
+自动化验证：`npx tsx scripts/verify-mcp-cli.mjs` **12/12 通过**。
 
 ## 二、修复内容与证据
 
@@ -55,7 +55,8 @@
 ### 2.5 画布 CLI 节点
 
 - 新节点类型 `type: 'cli'`，数据：`command / args / cwd / timeoutMs / preset / status / output / exitCode / lastRunAt`
-- 工具面板新增「外部 CLI」分组：小云雀 · 帮助、小云雀 · 版本、通用命令节点
+- 工具面板新增「外部 CLI」分组：小云雀 · 出图、小云雀 · 出视频、小云雀 · 查余额、通用命令节点
+- 预设子命令按 `pippit-tool-cli --help`（v1.0.58）实测校准：`generate-image --prompt`、`generate-video --prompt`、`get-credit-balance`、`status`
 - **拖拽添加**：条目 `draggable`，`dragstart` 写入 `application/x-cv-cli`，画布 `drop` 创建节点
 - **参数配置**：命令与参数输入框内联在节点上，改动即保存
 - **连线编排**：运行前按入边收集上游文本/路径，替换参数里的 `{{input}}`
@@ -89,7 +90,7 @@
 
 ## 五、功能测试用例
 
-### 5.1 MCP 与 CLI（`npx tsx scripts/verify-mcp-cli.mjs`，10/10）
+### 5.1 MCP 与 CLI（`npx tsx scripts/verify-mcp-cli.mjs`，12/12）
 
 | # | 用例 | 结果 |
 |---|---|---|
@@ -103,6 +104,8 @@
 | 8 | 命令不存在时返回可读错误 | PASS |
 | 9 | `cliStatus` 返回结构化状态 | PASS |
 | 10 | 白名单外命令被拒绝执行 | PASS |
+| 11 | 真实 CLI 版本可读（`--version` → 1.0.58） | PASS |
+| 12 | 真实命令 `get-credit-balance` 返回余额（`total_remain_amount`） | PASS |
 
 ### 5.2 画布（`npm run verify:canvas`）
 
@@ -123,8 +126,14 @@
 
 ## 六、未完成与受限项（如实记录）
 
-1. **原生二进制未装成**：`npx --yes @pippit-dev/cli@latest install` 需从 GitHub Releases 下载 `pippit-tool-cli-1.0.58-windows-amd64.zip`（5.3MB），实测 600s 只下到 2.73MB 即超时，安装失败。这与本机此前下载 NanoVSR 权重遇到的网络问题同源。安装器已能正确报出该失败（含 stderr 末行）。
-2. **真实子命令未校准**：CLI 在原生二进制缺失时只放行 `--help` / `install` 等命令。因此画布预设只固化了已实测可用的 `--help`、`--version`，未臆造 `generate-image`/`generate-video` 之类子命令。网络恢复后可先跑 `pippit-tool-cli --help` 再补预设。
+1. ~~原生二进制未装成~~ **已解决**：官方 `install` 脚本用 curl 直连 GitHub Releases 下 5.3MB 包，600s 只到 2.73MB 即超时。改为两步落地：
+   先用 `npm install -g @pippit-dev/cli@1.0.58 --ignore-scripts` 装包本体（走 registry，8s），
+   再用 Python urllib 带 `Range` 断点续传下载 zip（一次成功，5,347,751 字节），
+   sha256 `e6339e76…cf41362` 与包内 `checksums.txt` 完全一致，解压后把
+   `pippit-tool-cli.exe`（13,466,112 字节）放到 `<pkg>/bin/`，`--version` 返回 `1.0.58`。
+2. ~~真实子命令未校准~~ **已解决**：`pippit-tool-cli --help` 取到全集（generate-image / generate-video /
+   get-credit-balance / status / model / short-drama / video-super-resolution / upload-file 等），
+   画布预设已按真实参数固化，`{{input}}` 对应 `--prompt`。
 3. **CLI 节点渲染只做到 DOM 断言级**：未做截图级视觉验收。
 4. ~~MCP 页「测试连接」按钮未接入 UI~~ **已补齐**：MCP 页每个服务行新增「测试连接」按钮，
    按已保存的原始配置临时起会话做握手诊断，结果直接写回该行（成功显示工具数与前几个工具名，

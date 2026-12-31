@@ -274,6 +274,10 @@ async function main() {
       JSON.stringify({ content: basic.message.content, status: basic.message.status, runId: basic.message.runId, users: basic.session.messages.filter((item) => item.role === 'user').map((item) => item.content) }));
     const deltaCount = await cdp.evaluate(`window.__assistantEvents.filter((item) => item.type === 'message.delta').length`);
     check('SSE delta 到达渲染层', deltaCount >= 2, `delta=${deltaCount}`);
+    // 流式增量被合并到时间窗后渲染，界面文本仍必须是完整的两片内容
+    await sleep(140);
+    const streamText = await cdp.evaluate(`document.getElementById('assistantMessages')?.textContent || ''`);
+    check('流式合并后界面文本完整', streamText.includes('你好，mCodex'), streamText.slice(0, 80));
 
     await sendAndWait('记住代号蓝鲸');
     const context = await sendAndWait('代号是什么');

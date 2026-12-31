@@ -38,6 +38,24 @@ function parseRouter(text: string): Row[] {
   return rows;
 }
 
+/** 路由表与参考文档在连续对话里会被反复读取，按「大小+修改时间」缓存，内容变了自动失效 */
+const fileCache = new Map<string, { stamp: string; text: string }>();
+
+function readCached(file: string): string {
+  let stamp = '';
+  try {
+    const stat = fs.statSync(file);
+    stamp = `${stat.size}:${stat.mtimeMs}`;
+  } catch {
+    return '';
+  }
+  const hit = fileCache.get(file);
+  if (hit && hit.stamp === stamp) return hit.text;
+  const text = fs.readFileSync(file, 'utf8');
+  fileCache.set(file, { stamp, text });
+  return text;
+}
+
 /** 返回可直接拼进 task 的预读片段；无命中返回空串 */
 export function prefetchKnowledge(pack: Pack | null, task: string): string {
   if (!pack || !task) return '';
@@ -46,7 +64,7 @@ export function prefetchKnowledge(pack: Pack | null, task: string): string {
 
   let rows: Row[];
   try {
-    rows = parseRouter(fs.readFileSync(routerFile, 'utf8'));
+    rows = parseRouter(readCached(routerFile));
   } catch {
     return '';
   }
@@ -70,7 +88,7 @@ export function prefetchKnowledge(pack: Pack | null, task: string): string {
   const parts = picked.map((file) => {
     let lines: string[];
     try {
-      lines = fs.readFileSync(path.join(pack.root, 'references', file), 'utf8').split(/\r?\n/);
+      lines = readCached(path.join(pack.root, 'references', file)).split(/\r?\n/);
     } catch {
       return '';
     }

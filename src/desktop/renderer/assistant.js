@@ -678,6 +678,7 @@ import DOMPurify from 'dompurify';
   }
 
   function renderMessages(forceBottom = false) {
+    clearStreamUpdates();
     const box = $('assistantMessages');
     const stick = forceBottom || nearBottom();
     box.replaceChildren();
@@ -704,6 +705,46 @@ import DOMPurify from 'dompurify';
     else updateBackBottom();
   }
 
+  /**
+   * 流式增量合并：一个时间窗内的多个 delta 只重建一次消息 DOM。
+   * 每个 delta 都整条重建（markdown 重解析 + 全量替换节点）在长回答下是 O(n²)，
+   * 合并后文本仍按块渐进出现，最终内容与逐 delta 渲染完全一致。
+   */
+  const STREAM_MERGE_MS = 50;
+  const pendingStream = new Map();
+
+  function scheduleStreamUpdate(message) {
+    if (pendingStream.has(message.id)) return;
+    const timer = setTimeout(() => {
+      pendingStream.delete(message.id);
+      requestAnimationFrame(() => updateMessage(message));
+    }, STREAM_MERGE_MS);
+    pendingStream.set(message.id, { timer, message });
+  }
+
+  function flushStreamUpdate(message) {
+    const entry = message ? pendingStream.get(message.id) : null;
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    pendingStream.delete(message.id);
+    updateMessage(message);
+  }
+
+  /** 运行结束时把仍在合并窗口里的文本先画出来，避免最后一段内容等到下次刷新才出现 */
+  function flushAllStreams() {
+    const entries = [...pendingStream.values()];
+    pendingStream.clear();
+    entries.forEach((entry) => {
+      clearTimeout(entry.timer);
+      updateMessage(entry.message);
+    });
+  }
+
+  function clearStreamUpdates() {
+    pendingStream.forEach((entry) => clearTimeout(entry.timer));
+    pendingStream.clear();
+  }
+
   function updateMessage(message, forceBottom = false) {
     const previous = messageElement(message.id);
     if (!previous) {
@@ -721,9 +762,22 @@ import DOMPurify from 'dompurify';
     if (stick) requestAnimationFrame(() => scrollToBottom());
   }
 
+  /** 消息字节数缓存：流式时只有当前这条在变，其余历史不必每次更新上下文条都重新按 UTF-8 编码 */
+  const byteCache = new Map();
+
+  function messageBytes(message) {
+    const content = String(message.content || '');
+    const tail = content.slice(-16);
+    const cached = byteCache.get(message.id);
+    if (cached && cached.length === content.length && cached.tail === tail) return cached.bytes;
+    const bytes = new TextEncoder().encode(content).length;
+    byteCache.set(message.id, { length: content.length, tail, bytes });
+    return bytes;
+  }
+
   function tokenEstimate() {
     if (!state.active) return { tokens: 0, percent: 0 };
-    const bytes = state.active.messages.reduce((total, message) => total + new TextEncoder().encode(message.content).length, 0);
+    const bytes = state.active.messages.reduce((total, message) => total + messageBytes(message), 0);
     const tokens = Math.ceil(bytes / 4);
     const budget = Math.max(1, Number(state.settings.contextBudget) || 120000);
     return { tokens, percent: Math.max(0, Math.round((tokens / budget) * 100)) };
@@ -1194,6 +1248,7 @@ import DOMPurify from 'dompurify';
     const event = payload.event || (payload.data && payload.data.event) || (payload.type ? payload : {});
     if (!event.type) return;
     if (['run.finished', 'run.completed', 'run.failed', 'run.cancelled', 'done', 'error', 'cancelled'].includes(event.type)) {
+      flushAllStreams();
       finishRun(payload, event);
       return;
     }
@@ -1202,8 +1257,9 @@ import DOMPurify from 'dompurify';
     if (event.type === 'delta' || event.type === 'message.delta') {
       message.status = 'running';
       message.content += String(event.text || '');
-      updateMessage(message);
+      scheduleStreamUpdate(message);
     } else if (['tool.started', 'tool.finished', 'notice'].includes(event.type)) {
+      flushStreamUpdate(message);
       if (!message.events.some((item) => item === event)) message.events.push(event);
       updateMessage(message);
     } else if (typeof event.type === 'string' && event.type.startsWith('plan.')) {
@@ -1213,6 +1269,7 @@ import DOMPurify from 'dompurify';
       applyAgentEvent(message, event);
       updateMessage(message);
     } else if (event.type === 'message.status' && event.status) {
+      flushStreamUpdate(message);
       message.status = event.status;
       updateMessage(message);
       if (event.status !== 'running') finishRun(payload, { ...event, type: event.status === 'error' ? 'run.failed' : event.status === 'cancelled' ? 'run.cancelled' : 'run.finished' });

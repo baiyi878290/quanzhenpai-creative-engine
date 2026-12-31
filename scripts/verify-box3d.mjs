@@ -1110,6 +1110,70 @@ async function main() {
       Boolean(emptyRun.toast === '先描述要预演的场景或影片内容' && emptyRun.open === false),
       JSON.stringify(emptyRun));
 
+    // 小地图避让：把卡片移到小地图上方，小地图必须淡出并让出点击，卡片按钮才点得到
+    const miniYield = await cdp.evaluate(`(async () => {
+      const id = ${JSON.stringify(nodeCard.nodeId)};
+      const pick = () => document.querySelector('.cv-node[data-id="' + id + '"]');
+      const miniEl = document.getElementById('cvMini');
+      const press = (key) => document.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey: true, bubbles: true }));
+      const wait = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const target = miniEl.getBoundingClientRect();
+      // 上一步「空描述点生成」会把焦点留在输入框里，方向键会被输入框吃掉：
+      // 先失焦并选中卡片，再模拟用户用 Shift+方向键搬动节点
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+      const first = pick();
+      if (first) {
+        first.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+        first.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+      }
+      await wait();
+      let moves = 0;
+      for (let i = 0; i < 400; i += 1) {
+        const card = pick();
+        if (!card) break;
+        const rect = card.getBoundingClientRect();
+        const needRight = rect.right < target.left + 24;
+        const needDown = rect.bottom < target.top + 24;
+        if (!needRight && !needDown) break;
+        if (needRight) press('ArrowRight');
+        if (needDown) press('ArrowDown');
+        await wait();
+        moves += 1;
+      }
+      // 淡出是 160ms 过渡：等它跑完再读 opacity，否则读到的是中间值
+      await new Promise((r) => setTimeout(r, 320));
+      const card = pick();
+      const rect = card ? card.getBoundingClientRect() : { right: 0, bottom: 0 };
+      const style = getComputedStyle(miniEl);
+      const into = {
+        moves,
+        overlap: rect.right > target.left && rect.bottom > target.top && rect.left < target.right && rect.top < target.bottom,
+        yieldClass: miniEl.classList.contains('cv-mini-yield'),
+        pointerEvents: style.pointerEvents,
+        opacity: Number(style.opacity),
+      };
+      for (let i = 0; i < moves; i += 1) {
+        press('ArrowLeft');
+        press('ArrowUp');
+        await wait();
+      }
+      await wait();
+      return {
+        into,
+        back: {
+          yieldClass: miniEl.classList.contains('cv-mini-yield'),
+          pointerEvents: getComputedStyle(miniEl).pointerEvents,
+        },
+      };
+    })()`);
+    check('卡片压住小地图时小地图淡出并让出点击',
+      Boolean(miniYield.into.overlap && miniYield.into.yieldClass
+        && miniYield.into.pointerEvents === 'none' && miniYield.into.opacity < 0.3),
+      JSON.stringify(miniYield.into));
+    check('卡片移开后小地图恢复交互',
+      Boolean(!miniYield.back.yieldClass && miniYield.back.pointerEvents !== 'none'),
+      JSON.stringify(miniYield.back));
+
     const SUGGEST = SUGGESTIONS[1];
     const suggestion = await cdp.evaluate(`(() => {
       const box = document.querySelector('.cv-node .cv-box3d');

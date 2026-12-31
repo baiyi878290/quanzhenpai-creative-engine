@@ -1262,7 +1262,9 @@
   .palette .item .d{font-size: var(--fs-sm);color:#7d7d7d;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
   .composer{position:relative}
   /* 画布小地图 */
-  #cvMini{position:absolute;right:12px;bottom:14px;width:184px;height:116px;background:rgba(18,18,18,.92);border:1px solid var(--line);border-radius:8px;overflow:hidden;z-index:5;cursor:pointer}
+  #cvMini{position:absolute;right:12px;bottom:14px;width:184px;height:116px;background:rgba(18,18,18,.92);border:1px solid var(--line);border-radius:8px;overflow:hidden;z-index:5;cursor:pointer;transition:opacity var(--dur) var(--ease)}
+  /* 节点卡片压上来时让位：淡出并放掉点击，避免盖住卡片右下角的按钮 */
+  #cvMini.cv-mini-yield{opacity:.12;pointer-events:none}
   .cv-mini canvas{display:block;width:100%;height:100%}
   /* 资产表格 */
   .tbl{width:100%;border-collapse:collapse;font-size: var(--fs-base)}

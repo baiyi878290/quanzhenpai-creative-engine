@@ -530,6 +530,39 @@
     ctx.lineWidth = 1;
     ctx.strokeRect(t.view.x * t.scale + t.ox, t.view.y * t.scale + t.oy,
       Math.max(4, t.view.w * t.scale), Math.max(4, t.view.h * t.scale));
+    updateMiniAvoidance();
+  }
+
+  /**
+   * 小地图避让：节点卡片压在小地图上方时，小地图淡出并让出点击。
+   * 否则卡片右下角的按钮（例如 3D-BOX 创作条的「生成」）会被盖住点不到；
+   * 让位后小地图仍可看清大致位置，移开节点或用 M 关闭再打开即恢复交互。
+   */
+  let miniAvoidRaf = 0;
+  function updateMiniAvoidance() {
+    if (miniAvoidRaf) return;
+    miniAvoidRaf = requestAnimationFrame(() => {
+      miniAvoidRaf = 0;
+      const mini = $('cvMini');
+      if (!mini) return;
+      if (mini.style.display === 'none') {
+        mini.classList.remove('cv-mini-yield');
+        return;
+      }
+      const box = mini.getBoundingClientRect();
+      if (!box.width || !box.height) return;
+      const world = wd();
+      if (!world) return;
+      const hit = [...world.querySelectorAll('.cv-node')].some((el) => {
+        if (el.style.display === 'none') return false;
+        const rect = el.getBoundingClientRect();
+        if (!rect.width || !rect.height) return false;
+        // 4px 余量：贴边也算挡住
+        return rect.right > box.left - 4 && rect.left < box.right + 4
+          && rect.bottom > box.top - 4 && rect.top < box.bottom + 4;
+      });
+      mini.classList.toggle('cv-mini-yield', hit);
+    });
   }
 
   function zoomAt(px, py, factor) {
@@ -6793,6 +6826,8 @@
   }
 
   function drawEdges() {
+    // 节点位置/尺寸变化后重新判定小地图是否需要让位（内部已按帧合并）
+    updateMiniAvoidance();
     const g = layer();
     g.innerHTML = '';
     if (!canvasPrefs().showEdges) return;

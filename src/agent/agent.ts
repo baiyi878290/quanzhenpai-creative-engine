@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { Config } from '../config.js';
 import { chat, type ChatMessage, type TokenUsage } from '../llm.js';
@@ -17,35 +18,76 @@ export interface AgentResult {
   usage?: TokenUsage;
 }
 
-/** 超过这个字符数的工具输出不再整段进上下文，改为落盘 + 摘要 */
-const EXTERNALIZE_AT = 6000;
-/** 外置后仍内联的头部长度：保留足够线索让模型判断要不要去读原文件 */
-const EXTERNALIZE_KEEP = 1200;
+interface OutputPolicy {
+  /** 超过该字符数就外置，不再整段进上下文 */
+  externalizeAt: number;
+  /** 外置后仍内联的头部长度：留足够线索让模型判断要不要去读原文件 */
+  keepHead: number;
+  /** 尾部保留长度：命令输出/报错结论常在末尾，截掉会让模型误判 */
+  keepTail: number;
+}
+
+const DEFAULT_OUTPUT_POLICY: OutputPolicy = { externalizeAt: 6000, keepHead: 1200, keepTail: 0 };
 
 /**
- * 工具输出外置：大输出写进 <root>/.trae/tool-output/，上下文里只留摘要与路径。
+ * 按工具分档的外置策略。
+ * 依据是各工具输出的「有用部分在哪」：命令输出结论在末尾，网页/检索结论在开头，
+ * 文件读取通常只需要开头确认，所以阈值与保留位置都不同。
+ */
+const OUTPUT_POLICIES: Record<string, OutputPolicy> = {
+  read_file: { externalizeAt: 4000, keepHead: 1000, keepTail: 0 },
+  run_shell: { externalizeAt: 2000, keepHead: 800, keepTail: 800 },
+  web_fetch: { externalizeAt: 2500, keepHead: 1000, keepTail: 0 },
+  web_search: { externalizeAt: 2000, keepHead: 900, keepTail: 0 },
+  search: { externalizeAt: 3000, keepHead: 900, keepTail: 0 },
+  list_dir: { externalizeAt: 3000, keepHead: 900, keepTail: 0 },
+};
+
+export function outputPolicyOf(toolName: string): OutputPolicy {
+  return OUTPUT_POLICIES[toolName] ?? DEFAULT_OUTPUT_POLICY;
+}
+
+/**
+ * 工具输出外置：大输出写盘，上下文里只留摘要与路径。
  * 模型需要细节时用 read_file 取，信息不丢，但每轮不必重复付这份 token。
+ *
+ * 只读模式同样外置（此前只读会直接跳过外置，导致只读调研的上下文膨胀近 10 倍）：
+ * 外置文件落在工作区的 .trae/tool-output/（应用自己的暂存目录，不改动任何用户文件），
+ * 这样 read_file 仍能读到；工作区不可写时回退系统临时目录，并在摘要里标明路径。
  */
 function externalizeOutput(output: string, maxOutput: number, toolName: string, root: string, readOnly: boolean): string {
-  if (output.length <= EXTERNALIZE_AT) return truncate(output, maxOutput);
-  if (readOnly || !root) return truncate(output, maxOutput);
-  try {
-    const dir = path.join(root, '.trae', 'tool-output');
-    fs.mkdirSync(dir, { recursive: true });
-    const safe = toolName.replace(/[^\w.-]+/g, '_');
-    const file = path.join(dir, `${safe}-${Date.now()}.txt`);
-    fs.writeFileSync(file, output, 'utf8');
-    const head = output.slice(0, EXTERNALIZE_KEEP);
-    const rel = path.relative(root, file).replace(/\\/g, '/');
-    return [
-      `【输出已外置】共 ${output.length} 字符，完整内容保存在 ${rel}`,
-      `需要细节时用 read_file 读取该文件；以下是前 ${EXTERNALIZE_KEEP} 字符：`,
-      '',
-      head,
-    ].join('\n');
-  } catch {
-    return truncate(output, maxOutput);
+  const policy = outputPolicyOf(toolName);
+  if (output.length <= policy.externalizeAt) return truncate(output, maxOutput);
+
+  const workspaceDir = root ? path.join(root, '.trae', 'tool-output') : '';
+  const tempDir = path.join(os.tmpdir(), 'mcodex-tool-output');
+  const targets = workspaceDir ? [workspaceDir, tempDir] : [tempDir];
+
+  for (const dir of targets) {
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      const safe = toolName.replace(/[^\w.-]+/g, '_');
+      const file = path.join(dir, `${safe}-${Date.now()}.txt`);
+      fs.writeFileSync(file, output, 'utf8');
+      const inWorkspace = Boolean(root) && file.startsWith(path.resolve(root));
+      const shown = inWorkspace ? path.relative(root, file).replace(/\\/g, '/') : file;
+      const head = output.slice(0, policy.keepHead);
+      const tail = policy.keepTail > 0 ? output.slice(-policy.keepTail) : '';
+      const lines = [
+        `【输出已外置】共 ${output.length} 字符，完整内容保存在 ${shown}`,
+        inWorkspace ? '' : '（工作区不可写，已存到系统临时目录，可能被系统清理，需要时请重新执行）',
+        `需要细节时用 read_file 读取该文件；以下是前 ${policy.keepHead} 字符${tail ? `与末 ${policy.keepTail} 字符` : ''}：`,
+        '',
+        head,
+      ];
+      if (tail) lines.push('', '……（中间省略）……', '', tail);
+      if (readOnly) lines.push('', '（只读模式下同样外置，避免大输出撑爆上下文；本次没有修改任何用户文件）');
+      return lines.filter((line) => line !== '').join('\n');
+    } catch {
+      // 这个目录写不了就试下一个
+    }
   }
+  return truncate(output, maxOutput);
 }
 
 function addUsage(total: TokenUsage, next: TokenUsage | undefined): TokenUsage {
@@ -95,7 +137,8 @@ export interface AgentOptions {
  * 所以会话级的可变内容（角色名、工作区根目录、仓库地图）必须放在最后，前面的内容逐轮保持一致。
  */
 function systemPrompt(o: AgentOptions): string {
-  const items = o.tools.map((t) => `- ${t.schema.function.name}: ${t.schema.function.description}`);
+  // 清单只留「名称 + 一句用途」：完整说明在 tools schema 里已经发给模型，这里再抄一遍是纯重复开销
+  const items = o.tools.map((t) => `- ${t.schema.function.name}: ${briefPurpose(t.schema.function.description)}`);
   return [
     '工作原则：',
     '1. 先看清楚再动手：用 list_dir / search / read_file 确认现状，不要臆测文件内容。',
@@ -134,6 +177,14 @@ function systemPrompt(o: AgentOptions): string {
   ]
     .filter((line) => line !== '')
     .join('\n');
+}
+
+/** 工具用途的一句话摘要：取首个分句（中英文句号/换行都算），并限长 */
+function briefPurpose(description: unknown, limit = 36): string {
+  const text = String(description ?? '').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  const firstSentence = text.split(/[。；\n]/)[0]?.trim() || text;
+  return firstSentence.length > limit ? `${firstSentence.slice(0, limit)}…` : firstSentence;
 }
 
 function summarizeCall(args: Record<string, any>): string {

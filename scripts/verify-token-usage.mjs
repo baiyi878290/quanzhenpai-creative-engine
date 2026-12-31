@@ -190,7 +190,7 @@ try {
   const secondPrompt = String(requests[1]?.messages?.[0]?.content ?? '');
   const mark = '—— 本次会话 ——';
   const staticPrefix = firstPrompt.split(mark)[0];
-  check('系统提示词存在稳定前缀分界', firstPrompt.includes(mark) && staticPrefix.length > 1200, `${staticPrefix.length} 字符`);
+  check('系统提示词存在稳定前缀分界', firstPrompt.includes(mark) && staticPrefix.length > 500, `${staticPrefix.length} 字符`);
   check('静态前缀不含工作区路径等动态内容', !staticPrefix.includes(workRoot) && !staticPrefix.includes('README.md'));
   check('动态内容（角色/根目录/仓库地图）位于末尾', firstPrompt.split(mark)[1]?.includes(workRoot) && firstPrompt.trimEnd().endsWith(projectRepoMap.trimEnd()));
   check('逐轮系统提示词前缀保持一致', staticPrefix === secondPrompt.split(mark)[0]);
@@ -206,8 +206,16 @@ try {
     studioDesc.includes('project.list（查项目列表') && studioDesc.includes('export.video（导出成片）')
     && studioDesc.includes('用中文名说明'),
     studioDesc.slice(0, 60));
-  check('系统提示词要求面向用户用中文业务名',
-    firstPrompt.includes('面向用户的文字用简体中文') && firstPrompt.includes('查项目列表'));
+  // 工具清单只留一句用途（详述在 schema 里），避免同一份说明在提示词里再抄一遍
+  const studioLine = firstPrompt.split('\n').find((line) => line.startsWith('- studio_action:')) ?? '';
+  const briefLines = firstPrompt.split('\n').filter((line) => /^- [\w.]+: /.test(line));
+  check('工具清单只保留一句用途（完整说明仍在 schema）',
+    studioLine.length > 0 && studioLine.length <= 70 && studioDesc.length > 200,
+    `${studioLine.length} 字符 / schema ${studioDesc.length} 字符`);
+  check('清单条数与工具数一致且都很短',
+    briefLines.length === realTools.length && briefLines.every((line) => line.length <= 70),
+    `清单 ${briefLines.length} 条 / 工具 ${realTools.length} 个`);
+  check('系统提示词要求面向用户用中文业务名', firstPrompt.includes('面向用户的文字用简体中文'));
   const approvalText = studioSchema?.risk?.({ action: 'project.create' }) || '';
   check('动作审批文案用中文名而不是英文 id', approvalText.includes('新建项目') && !approvalText.includes('project.create'), approvalText);
 
@@ -297,6 +305,100 @@ try {
   const estimatePercent = Math.min(100, Math.round(((Math.ceil(Buffer.byteLength('这是回答', 'utf8') / 4) + 0) / budget) * 100));
   check('真实口径与纯字符估算不同（确实用上了实测值）', runtime.contextPercent(session.id) > estimatePercent);
   check('run.finished 事件带上本次用量', finished.some((item) => item.type === 'run.finished' && item.usage?.total === 4342));
+
+  // ---------- 7. P0 三项改造：输出分档 / 只读外置 / 仓库地图指纹 ----------
+  await section('7. P0 改造：输出分档、只读外置、仓库地图按需注入');
+
+  /** 造一个指定工具名与输出大小的测试工具，用来验证分档阈值 */
+  const namedTool = (name, size, tail = '') => ({
+    schema: { type: 'function', function: { name, description: `${name} 测试用`, parameters: { type: 'object', properties: {} } } },
+    risk: () => null,
+    run: async () => 'A'.repeat(Math.max(0, size - tail.length)) + tail,
+  });
+
+  const tierCases = [
+    { name: 'run_shell', size: 3000, tail: '\nFAIL 测试未通过', externalized: true },
+    { name: 'web_search', size: 2500, tail: '', externalized: true },
+    { name: 'read_file', size: 4500, tail: '', externalized: true },
+    { name: 'list_dir', size: 1200, tail: '', externalized: false },
+  ];
+  for (const item of tierCases) {
+    const tierRoot = path.join(tmpRoot, `tier-${item.name}`);
+    fs.mkdirSync(tierRoot, { recursive: true });
+    const requestsTier = mockLlm([
+      () => toolCallStream(`call-${item.name}`, item.name, '{}'),
+      () => textStream('ok'),
+    ]);
+    await runAgent({
+      cfg: cfgOf(tierRoot),
+      io,
+      ctx: { root: tierRoot, approval: new Approval('auto'), readOnly: false, maxOutput: 20000 },
+      tools: [namedTool(item.name, item.size, item.tail)],
+      role: '分档测试',
+      task: `调用 ${item.name}`,
+      repoMap: '',
+      verify: null,
+    });
+    const content = String((requestsTier[1]?.messages ?? []).find((message) => message.role === 'tool')?.content ?? '');
+    const isExternalized = content.startsWith('【输出已外置】');
+    check(`${item.name} 输出按分档策略处理`, isExternalized === item.externalized,
+      `${item.size} 字符 → ${isExternalized ? '外置' : '内联'} ${content.length} 字符`);
+    if (item.name === 'run_shell') {
+      check('命令输出外置后仍保留尾部报错', content.includes('FAIL 测试未通过') && content.includes('中间省略'));
+    }
+    if (item.name === 'list_dir') {
+      check('小输出不被外置（避免无意义落盘）', content.length === item.size);
+    }
+  }
+
+  // 只读模式：以前直接跳外置，现在照常外置且不写用户文件
+  const roRoot = path.join(tmpRoot, 'readonly-root');
+  fs.mkdirSync(roRoot, { recursive: true });
+  const roRequests = mockLlm([
+    () => toolCallStream('call-ro', 'big_output', '{}'),
+    () => textStream('只读完成'),
+  ]);
+  await runAgent({
+    cfg: cfgOf(roRoot),
+    io,
+    ctx: { root: roRoot, approval: new Approval('auto'), readOnly: true, maxOutput: 20000 },
+    tools: [bigTool(8000)],
+    role: '只读测试',
+    task: '调用 big_output 汇报结论',
+    repoMap: '',
+    verify: null,
+  });
+  const roContent = String((roRequests[1]?.messages ?? []).find((message) => message.role === 'tool')?.content ?? '');
+  const roMatch = roContent.match(/\.trae\/tool-output\/([\w.-]+\.txt)/);
+  check('只读模式的大输出同样外置', roContent.startsWith('【输出已外置】'), roContent.slice(0, 40));
+  check('只读外置文件落在工作区 .trae 内且可读', Boolean(roMatch) && fs.existsSync(path.join(roRoot, '.trae', 'tool-output', roMatch[1])));
+  check('只读外置不写用户文件（目录内无新增用户文件）',
+    fs.readdirSync(roRoot).filter((name) => !name.startsWith('.')).length === 0,
+    fs.readdirSync(roRoot).join(','));
+  check('只读外置的上下文开销与可写模式同一量级', roContent.length < 1600, `${roContent.length} 字符`);
+
+  // 仓库地图按需注入：同一会话第二次只给指纹摘要
+  // 用独立项目目录，避免撞上前面几次对空目录的 20 秒构建缓存
+  const mapWorkspace = path.join(runtimeRoot, 'projects', 'project-map');
+  fs.mkdirSync(mapWorkspace, { recursive: true });
+  fs.writeFileSync(path.join(mapWorkspace, 'README.md'), '# 地图测试\n', 'utf8');
+  const mapSession = store.create({ projectId: 'project-map' });
+  const mapRequests = mockLlm([() => textStream('第一轮回答'), () => textStream('第二轮回答')]);
+  for (const text of ['第一轮问题', '第二轮问题']) {
+    const started = runtime.send({ sessionId: mapSession.id, text, model: 'auto' });
+    let done = null;
+    for (let index = 0; index < 100 && !done; index += 1) {
+      await sleep(30);
+      const found = store.get(mapSession.id)?.messages.find((item) => item.id === started.messageId);
+      if (found && found.status !== 'running') done = found;
+    }
+  }
+  const systemOf = (body) => String((body?.messages ?? [])[0]?.content ?? '');
+  check('仓库地图首轮全量注入', systemOf(mapRequests[0]).includes('仓库结构（可能被截断）') && !systemOf(mapRequests[0]).includes('仓库结构未变化'));
+  const secondSystem = systemOf(mapRequests[1]);
+  check('仓库地图次轮改为指纹摘要', secondSystem.includes('仓库结构未变化（指纹'),
+    `首轮 → 次轮 system ${systemOf(mapRequests[0]).length} → ${secondSystem.length} 字符`);
+
 
   // ---------- 7. 优化前后对比（实测数据） ----------
   await section('7. 优化前后每轮 token 对比（实测）');

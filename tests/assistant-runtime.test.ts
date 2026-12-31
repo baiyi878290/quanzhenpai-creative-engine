@@ -98,7 +98,8 @@ test('多轮请求携带持久历史且项目上下文写入本轮引用文件',
   assert.match(bodies[1], /记住代号蓝鲸/);
   assert.match(bodies[1], /已记住蓝鲸/);
   assert.match(bodies[1], /shot-2/);
-  const context = fs.readdirSync(path.join(store.root, 'projects', 'project-a')).find((name) => name.startsWith('assistant-context-'));
+  // 引用清单放在 .trae 下（点目录不进仓库地图，否则每轮新增文件都会让地图指纹变化）
+  const context = fs.readdirSync(path.join(store.root, 'projects', 'project-a', '.trae')).find((name) => name.startsWith('assistant-context-'));
   assert.ok(context);
 });
 

@@ -29,6 +29,37 @@ export function buildRepoMap(root: string, limit = 200): string {
   return text;
 }
 
+/** 仓库地图指纹：用来判断「这轮的结构和上轮是不是同一份」 */
+export function repoMapFingerprint(text: string): string {
+  let hash = 2166136261;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * 结构未变化时的替代注入：只给顶层条目 + 指纹。
+ * 同一会话里第二次及以后不再重发整张地图（真实仓库约 2000 tokens），
+ * 需要具体路径时模型用 list_dir / search 现场取，避免每轮重复付这份固定开销。
+ */
+export function repoMapDigest(text: string, limit = 24): string {
+  const lines = text.split('\n').filter((line) => line && !line.startsWith('...('));
+  if (lines.length === 0) return '(空仓库)';
+  const tops = lines.filter((line) => line.replace(/\/$/, '').split('/').length === 1);
+  const shown = (tops.length > 0 ? tops : lines).slice(0, limit);
+  const more = tops.length > shown.length ? `\n…另有 ${tops.length - shown.length} 个顶层条目` : '';
+  return [
+    `仓库结构未变化（指纹 ${repoMapFingerprint(text)}，共 ${lines.length} 项，这里只列顶层 ${shown.length} 项）：`,
+    shown.join('\n'),
+    more,
+    '需要具体文件时用 list_dir / search 现场查看，不要臆测路径。',
+  ]
+    .filter((line) => line !== '')
+    .join('\n');
+}
+
 function buildRepoMapUncached(root: string, limit: number): string {
   const out: string[] = [];
 

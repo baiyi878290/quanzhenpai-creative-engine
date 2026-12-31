@@ -206,8 +206,9 @@ try {
       return item;
     });
     const totalPrompt = steps.reduce((sum, item) => sum + item.totalTokens, 0);
-    // 可变部分只有「本步任务卡」，repoMap 与 history 每步完全相同 → 可去重的就是这两块
-    const repeatedPerStep = repoMapTokens + (steps[0]?.historyTokens ?? 0);
+    // D2 上线后 repoMap 只在首步全量注入，其余步为指纹摘要；仍每步重复的是 history
+    const repoMapFullSteps = steps.filter((item) => item.systemEndsWithRepoMap).length;
+    const repeatedPerStep = steps.length > 1 ? (steps[1]?.historyTokens ?? 0) : 0;
     const savingTokens = (steps.length - 1) * repeatedPerStep;
     return {
       name,
@@ -217,6 +218,7 @@ try {
       steps,
       totalPrompt,
       repoMapTokens,
+      repoMapFullSteps,
       repeatedPerStep,
       savingTokens,
       savingPercent: totalPrompt ? Math.round((savingTokens / totalPrompt) * 100) : 0,
@@ -342,9 +344,10 @@ try {
     `| 冷启动 | ${agentCold.totalPrompt} | ${agentCold.repeatedPerStep} | **${agentCold.savingTokens}** | **${agentCold.savingPercent}%** | ${agentCold.planPromptTokens} |`,
     `| 有前序对话 | ${agentWarm.totalPrompt} | ${agentWarm.repeatedPerStep} | **${agentWarm.savingTokens}** | **${agentWarm.savingPercent}%** | ${agentWarm.planPromptTokens} |`,
     '',
-    `一致性断言：三步工具 schema 相同 = ${agentCold.toolsIdentical}/${agentWarm.toolsIdentical}，history 相同 = ${agentCold.historyIdentical}/${agentWarm.historyIdentical}，每步都带完整 repoMap = ${agentCold.repoMapEveryStep}/${agentWarm.repoMapEveryStep}，任务卡确有变化 = ${agentCold.taskVaries}/${agentWarm.taskVaries}。`,
+    `一致性断言：三步工具 schema 相同 = ${agentCold.toolsIdentical}/${agentWarm.toolsIdentical}，history 相同 = ${agentCold.historyIdentical}/${agentWarm.historyIdentical}，任务卡确有变化 = ${agentCold.taskVaries}/${agentWarm.taskVaries}。`,
+    `仓库地图注入：三步中带全量地图的步数 = ${agentCold.repoMapFullSteps}/${agentWarm.repoMapFullSteps}（D2 生效后应为 1，其余步为指纹摘要）。`,
     '',
-    '> 去重口径：repoMap 与 history 每步完全一致，可从「每步各带一份」收敛为「首步带一次」；系统提示词与工具 schema 是每次 API 调用的固定开销，不计入 D3（属 D5 前缀缓存范畴）。',
+    '> 去重口径：D2 上线后 repoMap 只在首步全量注入，因此「每步重复块」只剩 history；系统提示词与工具 schema 是每次 API 调用的固定开销，不计入 D3（属 D5 前缀缓存范畴）。',
     '',
     '## D4 历史压缩：真实 `prepareHistory()` 行为',
     '',
@@ -375,7 +378,9 @@ try {
   console.log(`输出：${mdFile}`);
 
   const problems = [];
-  if (!agentCold.repoMapEveryStep || !agentWarm.repoMapEveryStep) problems.push('并非每步都带完整 repoMap');
+  // D2 生效后：只有首步带全量地图，后续步必须是摘要
+  if (agentCold.repoMapFullSteps !== 1) problems.push(`冷启动应只有第 1 步带全量仓库地图，实测 ${agentCold.repoMapFullSteps} 步`);
+  if (agentWarm.repoMapFullSteps !== 1) problems.push(`有历史时应只有第 1 步带全量仓库地图，实测 ${agentWarm.repoMapFullSteps} 步`);
   if (!agentCold.toolsIdentical || !agentWarm.toolsIdentical) problems.push('三步工具 schema 不一致');
   if (!agentCold.taskVaries || !agentWarm.taskVaries) problems.push('三步任务卡未发生变化');
   if (!d4.compacted.summaryMessagePresent) problems.push('压缩后请求里没有摘要消息');

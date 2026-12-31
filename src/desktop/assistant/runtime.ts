@@ -4,7 +4,7 @@ import path from 'node:path';
 import { runAgent } from '../../agent/agent.js';
 import { planTask } from '../../agent/orchestrator.js';
 import { detectVerifyCommand, runVerification } from '../../agent/verify.js';
-import { buildRepoMap } from '../../context/repoMap.js';
+import { buildRepoMap, repoMapDigest, repoMapFingerprint } from '../../context/repoMap.js';
 import type { Config } from '../../config.js';
 import type { TokenUsage } from '../../llm.js';
 import type { Pack } from '../../pack/loader.js';
@@ -121,8 +121,21 @@ export class AssistantRuntime {
   private readonly measuredPrompt = new Map<string, number>();
   /** 记忆库实例：与 AssistantStore 同根（<dataDir>/memory），进程内共用一份 */
   private memoryStore: MemoryStore | null = null;
+  /** 每个会话最近一次注入的仓库地图指纹：结构没变就不再重发整张地图 */
+  private readonly repoMapSeen = new Map<string, string>();
 
   constructor(private deps: AssistantRuntimeDeps) {}
+
+  /**
+   * 按需注入仓库地图：同一会话第一次给全量，之后只要指纹没变就只给顶层摘要。
+   * 结构真的变了（增删文件）会自动回到全量，模型不会拿到过期地图。
+   */
+  private repoMapFor(sessionId: string, repoMap: string): string {
+    const fingerprint = repoMapFingerprint(repoMap);
+    const seen = this.repoMapSeen.get(sessionId);
+    this.repoMapSeen.set(sessionId, fingerprint);
+    return seen === fingerprint ? repoMapDigest(repoMap) : repoMap;
+  }
 
   /**
    * 取记忆库
@@ -258,7 +271,9 @@ export class AssistantRuntime {
       const projectId = req.projectId || this.deps.store.get(req.sessionId)?.projectId;
       const workspace = projectId ? path.join(this.deps.projectsRoot, projectId) : this.deps.projectsRoot;
       fs.mkdirSync(workspace, { recursive: true });
-      const contextFile = path.join(workspace, `assistant-context-${base.runId}.json`);
+      // 放 .trae 下：仓库地图会跳过点目录，否则每轮新增的引用清单文件都会让地图指纹变化
+      const contextFile = path.join(workspace, '.trae', `assistant-context-${base.runId}.json`);
+      fs.mkdirSync(path.dirname(contextFile), { recursive: true });
       fs.writeFileSync(contextFile, JSON.stringify({ projectId, attachments: req.attachments }, null, 2), 'utf8');
       /** 助手身份名：默认「全崽」，可在设置里改；仅影响提示词角色与卡片文案 */
       const personaName = this.deps.store.getSettings().assistantName?.trim() || '全崽';
@@ -362,7 +377,7 @@ export class AssistantRuntime {
               repair.length ? planRepairPrompt(repair) : '',
             ].filter(Boolean).join('\n\n'),
             history,
-            repoMap,
+            repoMap: this.repoMapFor(req.sessionId, repoMap),
             verify: null,
             skills: this.deps.skills().enabledText(),
             signal: controller.signal,
@@ -495,7 +510,7 @@ export class AssistantRuntime {
           role,
           task: planExecutePrompt(planPath, planExcerpt),
           history,
-          repoMap,
+          repoMap: this.repoMapFor(req.sessionId, repoMap),
           verify: null,
           skills: this.deps.skills().enabledText(),
           signal: controller.signal,
@@ -731,7 +746,7 @@ export class AssistantRuntime {
               .filter(Boolean)
               .join('\n'),
             history: this.prepareHistory(req.sessionId, assistant.runId),
-            repoMap,
+            repoMap: this.repoMapFor(req.sessionId, repoMap),
             verify: null,
             skills: this.deps.skills().enabledText(),
             signal: controller.signal,
@@ -892,7 +907,7 @@ export class AssistantRuntime {
           role: effectivePack ? `${personaName} · ${effectivePack.displayName} 创作助理` : `${personaName} 创作助理`,
           task: taskText,
           history,
-          repoMap: buildRepoMap(workspace),
+          repoMap: this.repoMapFor(req.sessionId, buildRepoMap(workspace)),
           verify: null,
           skills: this.deps.skills().enabledText(),
           signal: controller.signal,

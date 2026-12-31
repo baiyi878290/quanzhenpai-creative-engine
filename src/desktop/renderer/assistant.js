@@ -1306,9 +1306,7 @@ import DOMPurify from 'dompurify';
       return;
     }
     const value = String(path);
-    if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(value);
-    else if (window.studio && typeof window.studio.clipboardWrite === 'function') await window.studio.clipboardWrite(value);
-    else throw new Error('当前环境不支持剪贴板写入');
+    await writeClipboard(value);
     const previous = button.textContent;
     button.textContent = '已复制';
     setTimeout(() => { if (button.isConnected) button.textContent = previous; }, 1200);
@@ -1833,12 +1831,28 @@ import DOMPurify from 'dompurify';
     });
   }
 
+  /**
+   * 写系统剪贴板：优先浏览器 API；被权限拒绝或没有用户手势（如脚本触发）时回退主进程写入。
+   * 主进程 clipboard.writeText 不走渲染层权限，能保证按钮在任何情况下都有实际效果。
+   */
+  async function writeClipboard(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return;
+      }
+    } catch {
+      // 继续走宿主兜底
+    }
+    const host = window.studio;
+    if (!host || typeof host.clipboardWrite !== 'function') throw new Error('当前环境不支持剪贴板写入');
+    await host.clipboardWrite(text);
+  }
+
   async function copyMessage(id, button) {
     const message = state.active && state.active.messages.find((item) => item.id === id);
     if (!message) return;
-    if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(message.content);
-    else if (window.studio && typeof window.studio.clipboardWrite === 'function') await window.studio.clipboardWrite(message.content);
-    else throw new Error('当前环境不支持剪贴板写入');
+    await writeClipboard(message.content);
     const previous = button.textContent;
     button.textContent = '已复制';
     setTimeout(() => { if (button.isConnected) button.textContent = previous; }, 1200);

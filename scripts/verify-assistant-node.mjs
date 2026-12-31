@@ -261,6 +261,24 @@ async function main() {
     const copyButton = await cdp.evaluate(`document.querySelector('[data-copy-message]')?.textContent || ''`);
     check('消息复制', copied.length > 0 || copyButton.includes('已复制'), copied ? `chars=${copied.length}` : copyButton);
 
+    // 浏览器剪贴板被权限拒绝（无用户手势）时必须回退主进程写入，按钮仍要真正生效
+    const copyFallback = await cdp.evaluate(`(async () => {
+      Object.defineProperty(navigator.clipboard, 'writeText', {
+        configurable: true,
+        value: async () => { throw new Error('NotAllowedError'); },
+      });
+      let rejected = false;
+      try { await navigator.clipboard.writeText('probe'); } catch { rejected = true; }
+      document.querySelector('[data-copy-message]')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const label = document.querySelector('[data-copy-message]')?.textContent || '';
+      delete navigator.clipboard.writeText;
+      return { rejected, label, restored: typeof navigator.clipboard.writeText === 'function' };
+    })()`);
+    check('浏览器剪贴板被拒时回退主进程写入',
+      copyFallback.rejected && copyFallback.restored && copyFallback.label === '已复制',
+      JSON.stringify(copyFallback));
+
     const contextBar = await cdp.evaluate(`document.getElementById('assistantContext')?.textContent || ''`);
     check('上下文条展示接口真实 token 与百分比',
       /上次 [\d,]+ tokens/.test(contextBar) && !contextBar.includes('（估算）') && contextBar.includes('上下文 10%'),

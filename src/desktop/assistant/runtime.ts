@@ -10,7 +10,7 @@ import type { TokenUsage } from '../../llm.js';
 import type { Pack } from '../../pack/loader.js';
 import { Approval } from '../../safety.js';
 import { toolsFor } from '../../tools/index.js';
-import type { AgentTool, ToolContext } from '../../tools/types.js';
+import type { AgentTool, ToolContext, WebSearchConfig } from '../../tools/types.js';
 import type { CommandPolicy } from '../commandPolicy.js';
 import { prefetchKnowledge } from './prefetch.js';
 import { routeRole } from './route.js';
@@ -90,6 +90,8 @@ export interface AssistantRuntimeDeps {
   commandPolicy: CommandPolicy;
   /** 3D-BOX 指令桥；桌面端未接入时为空，box3d 工具会如实报「没有接入」 */
   box3d?: (op: string, params: Record<string, unknown>) => Promise<string>;
+  /** 联网检索配置（dataDir()/websearch.json）；缺失时工具回退 DuckDuckGo */
+  web?: () => WebSearchConfig;
   applyPermission: (permission: AssistantPermission) => void;
   integrations: () => IntegrationLike[];
   mcpServers: () => McpStateLike[];
@@ -340,6 +342,7 @@ export class AssistantRuntime {
           pack,
           commandGate: this.deps.commandPolicy,
           box3d: this.deps.box3d,
+          web: this.deps.web?.(),
           signal: controller.signal,
           app: appBridge,
         };
@@ -484,6 +487,7 @@ export class AssistantRuntime {
             pack,
             commandGate: this.deps.commandPolicy,
             box3d: this.deps.box3d,
+          web: this.deps.web?.(),
             signal: controller.signal,
             app: appBridge,
           },
@@ -633,6 +637,7 @@ export class AssistantRuntime {
           pack,
           commandGate: this.deps.commandPolicy,
           box3d: this.deps.box3d,
+          web: this.deps.web?.(),
           signal: controller.signal,
           app: async (action: string, params: Record<string, unknown>) => {
             const result = await this.deps.bus.run(action, params, this.deps.actionHost(() => {}));
@@ -860,6 +865,7 @@ export class AssistantRuntime {
           pack: effectivePack,
           commandGate: this.deps.commandPolicy,
           box3d: this.deps.box3d,
+          web: this.deps.web?.(),
           signal: controller.signal,
           app: async (action: string, params: Record<string, unknown>) => {
             const result = await this.deps.bus.run(action, params, this.deps.actionHost(() => {}));

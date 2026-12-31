@@ -10,6 +10,7 @@ import {
   searchKnowledgeTool,
 } from './pack.js';
 import { runShellTool } from './shell.js';
+import { webFetchTool, webSearchTool } from './web.js';
 import { skillsTools } from './skills.js';
 import { studioActionTool } from './studio.js';
 import type { AgentTool } from './types.js';
@@ -23,6 +24,8 @@ export const CORE_TOOLS: AgentTool[] = [
   editFileTool,
   writeFileTool,
   runShellTool,
+  webSearchTool,
+  webFetchTool,
 ];
 
 /** 挂载剧组专家包后才提供的工具 */

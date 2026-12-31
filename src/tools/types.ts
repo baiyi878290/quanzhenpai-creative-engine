@@ -17,6 +17,14 @@ export interface ToolContext {
   commandGate?: CommandGate;
   /** 3D-BOX 指令桥：op 由渲染层执行，返回可直接给模型看的文本；CLI 模式下没有 */
   box3d?: (op: string, params: Record<string, unknown>) => Promise<string>;
+  /** 联网检索配置：桌面端从 dataDir()/websearch.json 注入，CLI 走环境变量，缺失时回退 DuckDuckGo */
+  web?: WebSearchConfig;
+}
+
+/** 联网检索配置：provider 为空时按 apiKey 推断，都没有就回退 bing（国内可直连） */
+export interface WebSearchConfig {
+  provider?: 'tavily' | 'brave' | 'serper' | 'bing' | 'duckduckgo' | '';
+  apiKey?: string;
 }
 
 /** 命令提案闸门：由 desktop/commandPolicy.ts 实现 */

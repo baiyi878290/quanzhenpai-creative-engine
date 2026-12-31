@@ -4105,6 +4105,103 @@ $('sChatSaveTest').onclick = saveChatCard;
 $('sImageSaveTest').onclick = saveImageCard;
 $('sVideoSaveTest').onclick = () => saveSlotCard('video');
 
+/* 桌面操控权限：分级策略、白名单、急停热键都写进 settings.json，保存后即时生效 */
+function desktopPolicyApi() {
+  return window.studio && typeof window.studio.desktopPolicy === 'function' ? window.studio.desktopPolicy : null;
+}
+
+function splitProcessList(value) {
+  return String(value || '')
+    .split(/[,，\n;；]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function paintDesktopSafety(res) {
+  const badge = $('sDeskBadge');
+  const status = $('sDeskStatus');
+  if (!res) return;
+  const tripped = Boolean(res.killSwitch && res.killSwitch.tripped);
+  if (badge) {
+    badge.textContent = tripped ? '已急停' : (res.allowAll ? '全放行' : '仅白名单');
+    badge.className = 'settings-badge' + (tripped ? ' error' : (res.allowAll ? '' : ' ok'));
+  }
+  if ($('sDeskMode')) $('sDeskMode').value = res.allowAll ? 'allow' : 'strict';
+  if ($('sDeskHotkey') && document.activeElement !== $('sDeskHotkey')) $('sDeskHotkey').value = res.hotkey || '';
+  if ($('sDeskAllowlist') && document.activeElement !== $('sDeskAllowlist')) {
+    $('sDeskAllowlist').value = (res.allowlist || []).join(', ');
+  }
+  if ($('sDeskDeny') && document.activeElement !== $('sDeskDeny')) {
+    $('sDeskDeny').value = (res.denyProcesses || []).join(', ');
+  }
+  if ($('sDeskProtect')) $('sDeskProtect').value = res.protectSensitive === false ? 'off' : 'on';
+  if (status) {
+    const hotkeyState = res.hotkeyRegistered ? '热键已生效' : '热键未生效';
+    const auditWrites = res.audit && typeof res.audit.writes === 'number' ? res.audit.writes : 0;
+    status.textContent = tripped
+      ? `已急停：${res.killSwitch.reason || '手动触发'}`
+      : `${res.hotkey || '—'}（${hotkeyState}）· 审计 ${auditWrites} 条 · 通道 ${res.backend || '—'}`;
+    status.classList.toggle('error', tripped);
+  }
+}
+
+async function paintDesktopPolicy() {
+  const call = desktopPolicyApi();
+  const status = $('sDeskStatus');
+  if (!call) {
+    if (status) status.textContent = '桌面权限配置不可用（preload 未暴露 desktopPolicy）';
+    return null;
+  }
+  try {
+    const res = await call({ op: 'status' });
+    paintDesktopSafety(res);
+    return res;
+  } catch (err) {
+    if (status) status.textContent = '读取失败：' + (err && err.message ? err.message : String(err));
+    return null;
+  }
+}
+
+$('sDeskSave').onclick = async () => {
+  const call = desktopPolicyApi();
+  const status = $('sDeskStatus');
+  if (!call) return;
+  if (status) status.textContent = '正在保存…';
+  try {
+    const res = await call({
+      op: 'save',
+      allowAll: $('sDeskMode').value === 'allow',
+      allowlist: splitProcessList($('sDeskAllowlist').value),
+      denyProcesses: splitProcessList($('sDeskDeny').value),
+      protectSensitive: $('sDeskProtect').value === 'on',
+      hotkey: $('sDeskHotkey').value.trim(),
+    });
+    paintDesktopSafety(res);
+    if (status) {
+      status.textContent = res && res.hotkeyState && res.hotkeyState.ok === false
+        ? `已保存，但热键无效：${res.hotkeyState.error || '注册失败'}`
+        : '已保存，立即生效';
+      status.classList.toggle('error', Boolean(res && res.hotkeyState && res.hotkeyState.ok === false));
+    }
+  } catch (err) {
+    if (status) status.textContent = '保存失败：' + (err && err.message ? err.message : String(err));
+  }
+};
+
+$('sDeskTrip').onclick = async () => {
+  const call = desktopPolicyApi();
+  if (!call) return;
+  paintDesktopSafety(await call({ op: 'trip' }));
+};
+
+$('sDeskReset').onclick = async () => {
+  const call = desktopPolicyApi();
+  if (!call) return;
+  paintDesktopSafety(await call({ op: 'reset' }));
+};
+
+void paintDesktopPolicy();
+
 /* 联网检索：写进 dataDir/websearch.json，助手工具 web_search 直接读这份配置 */
 function webSearchApi() {
   return window.studio && typeof window.studio.webSearchConfig === 'function' ? window.studio.webSearchConfig : null;

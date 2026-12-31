@@ -320,6 +320,7 @@ export const CH_IPC = {
   settingsApiSave: 'settings:api:save',
   settingsApiTest: 'settings:api:test',
   settingsWebSearch: 'settings:websearch',
+  settingsDesktopPolicy: 'settings:desktop-policy',
   settingsClearProxies: 'settings:clearProxies',
   settingsProviders: 'settings:providers',
   settingsStats: 'settings:stats',

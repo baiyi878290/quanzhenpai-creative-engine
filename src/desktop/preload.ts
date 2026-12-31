@@ -28,6 +28,14 @@ contextBridge.exposeInMainWorld('studio', {
   settingsTest: (kind: 'chat' | 'image' | 'ollama' | 'comfy') => ipcRenderer.invoke(CH_IPC.settingsTest, { kind }),
   webSearchConfig: (payload: { op?: 'status' | 'save'; provider?: string; apiKey?: string; clearKey?: boolean }) =>
     ipcRenderer.invoke(CH_IPC.settingsWebSearch, payload),
+  desktopPolicy: (payload: {
+    op?: 'status' | 'save' | 'trip' | 'reset';
+    allowAll?: boolean;
+    allowlist?: string[];
+    denyProcesses?: string[];
+    protectSensitive?: boolean;
+    hotkey?: string;
+  } = {}) => ipcRenderer.invoke(CH_IPC.settingsDesktopPolicy, payload),
   apiConfigList: () => ipcRenderer.invoke(CH_IPC.settingsApiList),
   modelProviders: () => ipcRenderer.invoke(CH_IPC.settingsProviders),
   presets: () => ipcRenderer.invoke(CH_IPC.studioPresets),

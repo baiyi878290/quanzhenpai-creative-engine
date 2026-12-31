@@ -210,6 +210,8 @@ interface Settings {
   desktopDenyProcesses?: string[];
   /** 是否保护敏感窗口（密码/银行/支付），默认 true */
   desktopProtectSensitive?: boolean;
+  /** 急停热键（Electron accelerator 语法），默认 Control+Alt+Shift+Escape */
+  desktopHotkey?: string;
   presetBindings: Record<string, PresetBinding>;
   presetDefaults: PresetDefaults;
   canvasPrefs: CanvasPrefs;
@@ -275,6 +277,7 @@ function defaultSettings(): Settings {
     desktopAllowlist: [],
     desktopDenyProcesses: [],
     desktopProtectSensitive: true,
+    desktopHotkey: 'Control+Alt+Shift+Escape',
     presetBindings: {},
     recentVisualPresets: [],
     customVisualPresets: [],
@@ -642,6 +645,51 @@ function nativeEnabled(): boolean {
 /** 桌面审计与文件快照都放在数据根的 assistant 目录下，随数据根迁移 */
 const desktopAudit = new DesktopAudit(path.join(dataDir(), 'assistant', 'desktop-audit.jsonl'));
 const fileRollback = new FileRollback(path.join(dataDir(), 'assistant', 'backups'));
+
+const DEFAULT_DESKTOP_HOTKEY = 'Control+Alt+Shift+Escape';
+let registeredDesktopHotkey = '';
+
+/** 桌面权限与急停的当前状态：设置页展示用，避免前端各自猜默认值 */
+function desktopSafetyState(): Record<string, unknown> {
+  const settings = readSettings();
+  return {
+    allowAll: settings.desktopAllowAll !== false,
+    allowlist: Array.isArray(settings.desktopAllowlist) ? settings.desktopAllowlist : [],
+    denyProcesses: Array.isArray(settings.desktopDenyProcesses) ? settings.desktopDenyProcesses : [],
+    protectSensitive: settings.desktopProtectSensitive !== false,
+    hotkey: settings.desktopHotkey || DEFAULT_DESKTOP_HOTKEY,
+    hotkeyRegistered: registeredDesktopHotkey === (settings.desktopHotkey || DEFAULT_DESKTOP_HOTKEY),
+    killSwitch: desktopKillSwitch.detail,
+    audit: desktopAudit.stats(),
+    backend: desktopControl.backendName,
+  };
+}
+
+/** 重新注册急停热键：设置变更后可即时生效，不需要重启 */
+function applyDesktopHotkey(): { ok: boolean; hotkey: string; error?: string } {
+  const hotkey = (readSettings().desktopHotkey || DEFAULT_DESKTOP_HOTKEY).trim();
+  if (registeredDesktopHotkey) {
+    try {
+      globalShortcut.unregister(registeredDesktopHotkey);
+    } catch {
+      /* 旧热键注销失败不影响新注册 */
+    }
+    registeredDesktopHotkey = '';
+  }
+  let ok = false;
+  try {
+    ok = globalShortcut.register(hotkey, () => {
+      desktopKillSwitch.trip(`用户按下急停热键 ${hotkey}`);
+      desktopAudit.record({ action: 'killswitch.trip', ok: true, note: '全局热键' });
+      new Notification({ title: '全帧引擎：桌面操作已急停', body: '后续写操作被拒绝。确认安全后可在设置页或让助手调用 reset_killswitch 恢复。' }).show();
+    });
+  } catch (err) {
+    return { ok: false, hotkey, error: err instanceof Error ? err.message : String(err) };
+  }
+  if (ok) registeredDesktopHotkey = hotkey;
+  else console.warn(`[desktop] 急停热键注册失败（可能被其它程序占用）：${hotkey}`);
+  return ok ? { ok, hotkey } : { ok, hotkey, error: '注册失败，可能被其它程序占用' };
+}
 
 function nativeTools(): AgentTool[] {
   // 3D-BOX 与桌面能力同开关：都是「助手能直接操作本机」的能力面
@@ -1441,6 +1489,42 @@ ipcMain.handle(CH_IPC.settingsApiReset, (_event, payload: { slot: string }) => {
 ipcMain.handle(CH_IPC.settingsProviders, () => ({ presets: PROVIDER_PRESETS }));
 
 /** 联网检索配置：status 读当前生效方式，save 写 dataDir()/websearch.json 并回显脱敏 Key */
+ipcMain.handle(CH_IPC.settingsDesktopPolicy, (_event, payload: {
+  op?: 'status' | 'save' | 'trip' | 'reset';
+  allowAll?: boolean;
+  allowlist?: string[];
+  denyProcesses?: string[];
+  protectSensitive?: boolean;
+  hotkey?: string;
+} = {}) => {
+  if (payload.op === 'save') {
+    const patch: Partial<Settings> = {};
+    if (typeof payload.allowAll === 'boolean') patch.desktopAllowAll = payload.allowAll;
+    if (Array.isArray(payload.allowlist)) {
+      patch.desktopAllowlist = payload.allowlist.map((item) => String(item).trim()).filter(Boolean);
+    }
+    if (Array.isArray(payload.denyProcesses)) {
+      patch.desktopDenyProcesses = payload.denyProcesses.map((item) => String(item).trim()).filter(Boolean);
+    }
+    if (typeof payload.protectSensitive === 'boolean') patch.desktopProtectSensitive = payload.protectSensitive;
+    if (typeof payload.hotkey === 'string' && payload.hotkey.trim()) patch.desktopHotkey = payload.hotkey.trim();
+    writeSettings(patch);
+    const hotkey = applyDesktopHotkey();
+    return { ok: true, hotkeyState: hotkey, ...desktopSafetyState() };
+  }
+  if (payload.op === 'trip') {
+    desktopKillSwitch.trip('用户在设置页点击急停');
+    desktopAudit.record({ action: 'killswitch.trip', ok: true, note: '设置页' });
+    return { ok: true, ...desktopSafetyState() };
+  }
+  if (payload.op === 'reset') {
+    desktopKillSwitch.reset();
+    desktopAudit.record({ action: 'killswitch.reset', ok: true, note: '设置页' });
+    return { ok: true, ...desktopSafetyState() };
+  }
+  return { ok: true, ...desktopSafetyState() };
+});
+
 ipcMain.handle(CH_IPC.settingsWebSearch, (_event, payload: { op?: string; provider?: string; apiKey?: string; clearKey?: boolean } = {}) => {
   const dir = dataDir();
   if (payload.op === 'save') {
@@ -6650,12 +6734,7 @@ app.whenReady().then(async () => {
   // 后台预热 Edge-TTS 音色表，避免首次打开音频页等待
   void fetchEdgeVoices().catch(() => { /* 失败时使用内置音色表 */ });
   // 全局急停：桌面失控时按一次就停掉所有后续写操作（只读不受影响）
-  const killRegistered = globalShortcut.register('Control+Alt+Shift+Escape', () => {
-    desktopKillSwitch.trip('用户按下急停热键 Ctrl+Alt+Shift+Esc');
-    desktopAudit.record({ action: 'killswitch.trip', ok: true, note: '全局热键' });
-    new Notification({ title: '全帧引擎：桌面操作已急停', body: '后续写操作被拒绝。确认安全后可让助手调用 computer_app reset_killswitch 恢复。' }).show();
-  });
-  if (!killRegistered) console.warn('[desktop] 急停热键注册失败（可能被其它程序占用）：Ctrl+Alt+Shift+Esc');
+  applyDesktopHotkey();
   // 去掉 Electron 默认的 File/Edit/View/Window 菜单栏（浅色横条会破坏深色界面）
   Menu.setApplicationMenu(null);
   // 无边框浮窗自绘标题栏用：最小化发送方所在窗口
@@ -6672,7 +6751,14 @@ app.whenReady().then(async () => {
 });
 app.on('before-quit', () => {
   isQuitting = true;
-  globalShortcut.unregister('Control+Alt+Shift+Escape');
+  if (registeredDesktopHotkey) {
+    try {
+      globalShortcut.unregister(registeredDesktopHotkey);
+    } catch {
+      /* 退出阶段忽略 */
+    }
+    registeredDesktopHotkey = '';
+  }
   desktopControl.dispose();
   assistantWindows.dispose();
   if (assistantPowerBlocker !== null) {

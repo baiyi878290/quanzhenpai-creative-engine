@@ -4846,6 +4846,38 @@
             </div>
 
             <div class="settings-card padded" data-models-group="gen">
+              <div class="settings-card-head"><div class="settings-card-title">桌面操控权限</div><span class="settings-badge" id="sDeskBadge">全放行</span></div>
+              <div class="settings-desc" style="margin-bottom:10px">助手操作鼠标键盘与窗口前会先过策略：系统关键进程、以及密码/银行/支付类窗口里的输入始终拒绝；配置白名单后只放行名单内进程。急停热键按下后所有写操作立即拒绝，只读动作不受影响。</div>
+              <div class="settings-inline">
+                <label class="settings-field"><span>放行范围</span>
+                  <select class="settings-select" id="sDeskMode">
+                    <option value="allow">放行白名单之外的进程</option>
+                    <option value="strict">仅白名单内进程</option>
+                  </select>
+                </label>
+                <label class="settings-field"><span>急停热键</span><input class="settings-input" id="sDeskHotkey" placeholder="Control+Alt+Shift+Escape" autocomplete="off" /></label>
+              </div>
+              <label class="settings-field" style="margin-top:10px"><span>进程白名单（逗号或换行分隔，进程名可不带 .exe）</span>
+                <textarea class="settings-input" id="sDeskAllowlist" rows="3" placeholder="notepad, Code, QuanFrame"></textarea>
+              </label>
+              <label class="settings-field" style="margin-top:10px"><span>额外拒绝的进程（可选）</span>
+                <textarea class="settings-input" id="sDeskDeny" rows="2" placeholder="steam, game"></textarea>
+              </label>
+              <label class="settings-field" style="margin-top:10px"><span>敏感窗口保护</span>
+                <select class="settings-select" id="sDeskProtect">
+                  <option value="on">开启（推荐）</option>
+                  <option value="off">关闭</option>
+                </select>
+              </label>
+              <div class="settings-actions">
+                <button class="btn primary" id="sDeskSave">保存桌面权限</button>
+                <button class="btn" id="sDeskTrip">立即急停</button>
+                <button class="btn" id="sDeskReset">解除急停</button>
+                <span class="test-msg" id="sDeskStatus"></span>
+              </div>
+            </div>
+
+            <div class="settings-card padded" data-models-group="gen">
               <div class="settings-card-head"><div class="settings-card-title">语音与字幕</div><span class="settings-badge">本地优先</span></div>
               <div class="settings-desc" id="sSpeechState">正在读取本地音色…</div>
               <div class="speech-langs" id="sSpeechLangs"></div>

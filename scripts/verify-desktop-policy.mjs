@@ -79,6 +79,21 @@ try {
   const appTool = openTools.find((tool) => tool.schema.function.name === 'computer_app');
   const listed = await appTool.run({ op: 'list' }, {});
   check('computer_app list 不受策略影响', typeof listed === 'string' && !listed.startsWith('失败'), String(listed).split('\n')[0].slice(0, 40));
+
+  // 设置页接线：静态断言，防止卡片/通道/处理器三处漂移
+  const fs = await import('node:fs');
+  const html = fs.readFileSync(path.join(root, 'src', 'desktop', 'renderer', 'studio.html'), 'utf8');
+  const renderer = fs.readFileSync(path.join(root, 'src', 'desktop', 'renderer', 'studio.js'), 'utf8');
+  const preload = fs.readFileSync(path.join(root, 'src', 'desktop', 'preload.ts'), 'utf8');
+  const channels = fs.readFileSync(path.join(root, 'src', 'desktop', 'bridge', 'channels.ts'), 'utf8');
+  const main = fs.readFileSync(path.join(root, 'src', 'desktop', 'main.ts'), 'utf8');
+  check('设置页有桌面权限卡片', ['sDeskMode', 'sDeskAllowlist', 'sDeskDeny', 'sDeskHotkey', 'sDeskSave', 'sDeskTrip', 'sDeskReset']
+    .every((id) => html.includes(`id="${id}"`)));
+  check('渲染层绑定了保存/急停/解除', ['paintDesktopPolicy', "op: 'save'", "op: 'trip'", "op: 'reset'"]
+    .every((token) => renderer.includes(token)));
+  check('preload 暴露 desktopPolicy', preload.includes('desktopPolicy:') && preload.includes('CH_IPC.settingsDesktopPolicy'));
+  check('通道与主进程处理器已接线', channels.includes("settings:desktop-policy") && main.includes('ipcMain.handle(CH_IPC.settingsDesktopPolicy'));
+  check('主进程会按设置重新注册热键', main.includes('function applyDesktopHotkey') && main.includes('applyDesktopHotkey();'));
 } finally {
   control.dispose();
   try {

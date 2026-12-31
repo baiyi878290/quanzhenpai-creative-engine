@@ -1110,13 +1110,26 @@ async function main() {
       Boolean(emptyRun.toast === '先描述要预演的场景或影片内容' && emptyRun.open === false),
       JSON.stringify(emptyRun));
 
-    // 小地图避让：把卡片移到小地图上方，小地图必须淡出并让出点击，卡片按钮才点得到
-    const miniYield = await cdp.evaluate(`(async () => {
+    // 小地图避让：把卡片移到小地图上方，小地图必须整体收成 ▦ 小按钮，卡片按钮才点得到
+    const miniFold = await cdp.evaluate(`(async () => {
       const id = ${JSON.stringify(nodeCard.nodeId)};
       const pick = () => document.querySelector('.cv-node[data-id="' + id + '"]');
       const miniEl = document.getElementById('cvMini');
       const press = (key) => document.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey: true, bubbles: true }));
       const wait = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const read = () => {
+        const canvas = document.getElementById('cvMiniCanvas');
+        const fold = document.getElementById('cvMiniFold');
+        const rect = miniEl.getBoundingClientRect();
+        return {
+          w: Math.round(rect.width),
+          h: Math.round(rect.height),
+          folded: miniEl.classList.contains('cv-mini-folded'),
+          canvasShown: getComputedStyle(canvas).display !== 'none',
+          foldShown: getComputedStyle(fold).display !== 'none',
+          foldPointer: getComputedStyle(fold).pointerEvents,
+        };
+      };
       const target = miniEl.getBoundingClientRect();
       // 上一步「空描述点生成」会把焦点留在输入框里，方向键会被输入框吃掉：
       // 先失焦并选中卡片，再模拟用户用 Shift+方向键搬动节点
@@ -1140,39 +1153,40 @@ async function main() {
         await wait();
         moves += 1;
       }
-      // 淡出是 160ms 过渡：等它跑完再读 opacity，否则读到的是中间值
+      // 收起是 160ms 过渡：等它跑完再量尺寸
       await new Promise((r) => setTimeout(r, 320));
       const card = pick();
       const rect = card ? card.getBoundingClientRect() : { right: 0, bottom: 0 };
-      const style = getComputedStyle(miniEl);
-      const into = {
+      const folded = {
         moves,
         overlap: rect.right > target.left && rect.bottom > target.top && rect.left < target.right && rect.top < target.bottom,
-        yieldClass: miniEl.classList.contains('cv-mini-yield'),
-        pointerEvents: style.pointerEvents,
-        opacity: Number(style.opacity),
+        ...read(),
       };
+      // 点 ▦ 手动展开：本次遮挡期间不再自动收起
+      document.getElementById('cvMiniFold').click();
+      await new Promise((r) => setTimeout(r, 320));
+      const expanded = read();
+      // 再点 ✕ 收回
+      document.getElementById('cvMiniClose').click();
+      await new Promise((r) => setTimeout(r, 220));
       for (let i = 0; i < moves; i += 1) {
         press('ArrowLeft');
         press('ArrowUp');
         await wait();
       }
-      await wait();
-      return {
-        into,
-        back: {
-          yieldClass: miniEl.classList.contains('cv-mini-yield'),
-          pointerEvents: getComputedStyle(miniEl).pointerEvents,
-        },
-      };
+      await new Promise((r) => setTimeout(r, 320));
+      return { folded, expanded, back: read() };
     })()`);
-    check('卡片压住小地图时小地图淡出并让出点击',
-      Boolean(miniYield.into.overlap && miniYield.into.yieldClass
-        && miniYield.into.pointerEvents === 'none' && miniYield.into.opacity < 0.3),
-      JSON.stringify(miniYield.into));
-    check('卡片移开后小地图恢复交互',
-      Boolean(!miniYield.back.yieldClass && miniYield.back.pointerEvents !== 'none'),
-      JSON.stringify(miniYield.back));
+    check('卡片压住小地图时整体收成 ▦ 小按钮',
+      Boolean(miniFold.folded.overlap && miniFold.folded.folded && miniFold.folded.w <= 34
+        && !miniFold.folded.canvasShown && miniFold.folded.foldShown),
+      JSON.stringify(miniFold.folded));
+    check('点 ▦ 手动展开后不再被自动收起',
+      Boolean(!miniFold.expanded.folded && miniFold.expanded.w >= 180 && miniFold.expanded.canvasShown),
+      JSON.stringify(miniFold.expanded));
+    check('卡片移开后小地图恢复完整展开态',
+      Boolean(!miniFold.back.folded && miniFold.back.w >= 180 && miniFold.back.canvasShown),
+      JSON.stringify(miniFold.back));
 
     const SUGGEST = SUGGESTIONS[1];
     const suggestion = await cdp.evaluate(`(() => {

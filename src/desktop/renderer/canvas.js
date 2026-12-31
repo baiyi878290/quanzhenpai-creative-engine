@@ -533,35 +533,51 @@
     updateMiniAvoidance();
   }
 
-  /**
-   * 小地图避让：节点卡片压在小地图上方时，小地图淡出并让出点击。
-   * 否则卡片右下角的按钮（例如 3D-BOX 创作条的「生成」）会被盖住点不到；
-   * 让位后小地图仍可看清大致位置，移开节点或用 M 关闭再打开即恢复交互。
-   */
+  /* 小地图展开态尺寸（与 #cvMini 的 CSS 一致）：折叠后仍按展开足迹判定遮挡，
+     否则一收起来就判定「没挡住」又弹开，会来回跳。 */
+  const MINI_W = 184;
+  const MINI_H = 116;
+
   let miniAvoidRaf = 0;
+  function setMiniFolded(folded) {
+    const mini = $('cvMini');
+    if (!mini) return;
+    mini.classList.toggle('cv-mini-folded', Boolean(folded));
+    cv.miniFolded = Boolean(folded);
+  }
+
+  /**
+   * 小地图避让：节点卡片压在小地图上时，整体收成一个 ▦ 小按钮（点开才展开），
+   * 避免盖住卡片右下角的按钮（例如 3D-BOX 创作条的「生成」）。
+   * 用户手动展开后置 pin，直到遮挡消失才恢复自动避让。
+   */
   function updateMiniAvoidance() {
     if (miniAvoidRaf) return;
     miniAvoidRaf = requestAnimationFrame(() => {
       miniAvoidRaf = 0;
       const mini = $('cvMini');
       if (!mini) return;
-      if (mini.style.display === 'none') {
-        mini.classList.remove('cv-mini-yield');
-        return;
-      }
+      if (mini.style.display === 'none') return;
       const box = mini.getBoundingClientRect();
-      if (!box.width || !box.height) return;
+      if (!box.width) return;
       const world = wd();
       if (!world) return;
+      const footprint = {
+        left: box.right - MINI_W,
+        top: box.bottom - MINI_H,
+        right: box.right,
+        bottom: box.bottom,
+      };
       const hit = [...world.querySelectorAll('.cv-node')].some((el) => {
         if (el.style.display === 'none') return false;
         const rect = el.getBoundingClientRect();
         if (!rect.width || !rect.height) return false;
         // 4px 余量：贴边也算挡住
-        return rect.right > box.left - 4 && rect.left < box.right + 4
-          && rect.bottom > box.top - 4 && rect.top < box.bottom + 4;
+        return rect.right > footprint.left - 4 && rect.left < footprint.right + 4
+          && rect.bottom > footprint.top - 4 && rect.top < footprint.bottom + 4;
       });
-      mini.classList.toggle('cv-mini-yield', hit);
+      if (!hit) cv.miniPinned = false;
+      setMiniFolded(hit && !cv.miniPinned);
     });
   }
 
@@ -17228,8 +17244,9 @@
     });
 
     $('cvMini').addEventListener('mousedown', (e) => {
-      // 小地图只响应左键/中键，右键留给画布菜单
+      // 小地图只响应左键/中键，右键留给画布菜单；折叠态由 ▦ 按钮接管
       if (e.button !== 0 && e.button !== 1) return;
+      if (cv.miniFolded) return;
       e.stopPropagation();
       const t = cv.miniT;
       if (!t) return;
@@ -17244,6 +17261,28 @@
       applyView();
       scheduleSave();
     });
+
+    // 折叠态 ▦：手动展开（本次遮挡期间不再自动收起）
+    const foldBtn = $('cvMiniFold');
+    if (foldBtn) {
+      foldBtn.addEventListener('mousedown', (e) => e.stopPropagation());
+      foldBtn.onclick = (e) => {
+        e.stopPropagation();
+        cv.miniPinned = true;
+        setMiniFolded(false);
+        drawMini();
+      };
+    }
+    // 展开态 ✕：手动收起
+    const closeBtn = $('cvMiniClose');
+    if (closeBtn) {
+      closeBtn.addEventListener('mousedown', (e) => e.stopPropagation());
+      closeBtn.onclick = (e) => {
+        e.stopPropagation();
+        cv.miniPinned = false;
+        setMiniFolded(true);
+      };
+    }
 
     applyView();
     renderAll();

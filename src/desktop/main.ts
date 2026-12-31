@@ -3969,7 +3969,7 @@ ipcMain.handle(
           ok: true,
           name,
           path: `file:///${target.replace(/\\/g, '/')}`,
-          upscale: { provider: 'interpolate', factor, fallback: true },
+          upscale: { provider: 'interpolate', factor, fallback: true, route: 'interpolate' },
         };
       }
       // 发丝级抠像：RMBG-1.4 逐帧推理 alpha，输出带 Alpha 的 ProRes 4444（权重缺失时明确报错并要求放置权重）

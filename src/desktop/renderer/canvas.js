@@ -9730,11 +9730,22 @@
     });
   }
 
+  // 超分链路的中文名：分档后同一个入口可能落到三条不同的引擎，状态栏必须说清这次用的是哪条
+  const UPSCALE_ROUTE_LABEL = {
+    'nanovsr-quality': 'NanoVSR 时序画质档',
+    'nanovsr-highres': 'NanoVSR 时序分辨率档',
+    realesrgan: 'Real-ESRGAN 逐帧',
+    interpolate: '插值放大（权重缺失已降级）',
+  };
+
   async function runVideoOp(action, title, options) {
     // sourceNode：运动笔刷的输入是图片节点，不依赖「当前选中的视频节点」
     const node = (options && options.sourceNode) || currentVideoTarget();
-    if (!node || videoRunning) return;
-    if (!projectId()) return videoInputError('先打开或新建一个项目');
+    if (!node || videoRunning) return { ok: false, error: '当前没有可处理的视频节点' };
+    if (!projectId()) {
+      videoInputError('先打开或新建一个项目');
+      return { ok: false, error: '先打开或新建一个项目' };
+    }
     videoRunning = true;
     updateVideoRunButtons();
     $('vdStatus').textContent = 'FFmpeg 处理中…';
@@ -9748,9 +9759,15 @@
       const created = addVideoResultNode(res, title, action === 'extractAudio' ? 'audio' : 'video', node);
       if (!created) throw new Error('结果文件已生成，但画布节点已达上限，未加入画布');
       refreshVideoSecondList();
-      $('vdStatus').textContent = '已完成，已生成新节点';
+      // 超分走哪条引擎由后端按分辨率分档决定，这里如实回显，避免用户以为每次都是同一个模型
+      const upscale = res.upscale || null;
+      const routeLabel = upscale && upscale.route ? (UPSCALE_ROUTE_LABEL[upscale.route] || upscale.route) : '';
+      $('vdStatus').textContent = routeLabel ? `已完成，已生成新节点（${routeLabel}）` : '已完成，已生成新节点';
+      return { ok: true, res, node: created, upscale };
     } catch (err) {
-      $('vdStatus').textContent = '失败：' + (err && err.message ? err.message : String(err));
+      const message = err && err.message ? err.message : String(err);
+      $('vdStatus').textContent = '失败：' + message;
+      return { ok: false, error: message };
     } finally {
       videoRunning = false;
       updateVideoRunButtons();

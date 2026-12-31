@@ -1745,6 +1745,17 @@ async function main() {
     const upStatus = await waitText('#vdStatus', /已完成|失败/, 60);
     check('视频超分真实执行并回报尺寸变化', /已完成/.test(upStatus) && /160x90 → 320x180/.test(upStatus), upStatus.slice(0, 90));
 
+    // AI 超分按分辨率分档选择引擎，状态栏必须回显这次实际用到的链路
+    // （权重缺失时会降级插值，同样要能看出是降级而不是 AI 超分）
+    await cdp.evaluate(`(() => {
+      document.getElementById('vdUpscaleFactor').value = '4';
+      document.getElementById('vdRunUpscaleAI').click();
+      return true;
+    })()`);
+    const aiUpStatus = await waitText('#vdStatus', /已完成|失败/, 180);
+    check('AI 超分回报实际链路',
+      /已完成/.test(aiUpStatus) && /（(NanoVSR|Real-ESRGAN|插值放大)/.test(aiUpStatus), aiUpStatus.slice(0, 90));
+
     await cdp.evaluate(`(() => {
       document.getElementById('vdChromaColor').value = '#00ff00';
       document.getElementById('vdChromaSim').value = '0.25';
@@ -1774,8 +1785,9 @@ async function main() {
       ? Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0',
         String(cardNode.src).replace(/^file:\/\/\//, '')], { encoding: 'utf8' }).trim())
       : 0;
-    check('三组视频能力各落成新节点且片头 mp4 时长有效',
-      /已完成/.test(cardStatus) && afterMedia === beforeMedia + 3 && mediaNodes.length === 3 && cardSeconds > 2.5,
+    // 四组：本地超分 / AI 超分 / 抠像 / 片头，各自都要落成独立视频节点
+    check('四组视频能力各落成新节点且片头 mp4 时长有效',
+      /已完成/.test(cardStatus) && afterMedia === beforeMedia + 4 && mediaNodes.length === 4 && cardSeconds > 2.5,
       JSON.stringify({
         status: cardStatus.slice(0, 60), nodes: `${beforeMedia}→${afterMedia}`,
         titles: mediaNodes.map((node) => node.title), cardSeconds,

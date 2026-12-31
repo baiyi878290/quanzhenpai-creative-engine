@@ -761,7 +761,9 @@ export async function videoSuperRes(options: VideoSuperResOptions): Promise<Vide
   const limitFrames = options.maxFrames ? Math.min(options.maxFrames, totalFrames) : totalFrames;
   fs.mkdirSync(path.dirname(output), { recursive: true });
 
-  const decoder = spawn('ffmpeg', ['-v', 'error', '-i', input, '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'], {
+  // fps_mode=passthrough：屏幕录制类素材是变帧率，默认的帧率转换会按时间戳补帧，
+  // 会让「输出帧数 == 源帧数」的承诺失效（10 帧解出 19 帧），并拖长时长
+  const decoder = spawn('ffmpeg', ['-v', 'error', '-i', input, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'], {
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });

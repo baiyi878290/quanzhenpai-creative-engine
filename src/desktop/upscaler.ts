@@ -7,6 +7,7 @@
  *  - 权重缺失或推理失败时由调用方回退到原有 lanczos 路径，绝不产出"假超分"。
  */
 import { spawn, execFile } from 'node:child_process';
+import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -19,8 +20,16 @@ const OVERLAP = 8;
 let ortCache: OrtModule | null = null;
 let sessionCache: { key: string; session: import('onnxruntime-node').InferenceSession; provider: string } | null = null;
 
+/**
+ * 原生模块加载器：CJS 打包环境用 require，ESM 环境（tsx / 单测）没有 require，
+ * 退到 createRequire，避免「本机跑得通、测试环境一加载就崩」。
+ */
+const nodeRequire: NodeRequire = typeof require === 'function'
+  ? require
+  : (createRequire(path.join(process.cwd(), 'index.js')) as NodeRequire);
+
 function ort(): OrtModule {
-  if (!ortCache) ortCache = require('onnxruntime-node') as OrtModule;
+  if (!ortCache) ortCache = nodeRequire('onnxruntime-node') as OrtModule;
   return ortCache;
 }
 
@@ -177,7 +186,9 @@ export async function upscaleVideo(
   const totalFrames = Math.max(1, Math.round(duration * fps));
   fs.mkdirSync(path.dirname(output), { recursive: true });
 
-  const decoder = spawn('ffmpeg', ['-v', 'error', '-i', input, '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'], {
+  // fps_mode=passthrough：屏幕录制类素材是变帧率，默认的帧率转换会按时间戳补帧，
+  // 10 帧的片段会被解出 19 帧，既让耗时虚高，又让输出时长和画面帧数对不上
+  const decoder = spawn('ffmpeg', ['-v', 'error', '-i', input, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'], {
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });

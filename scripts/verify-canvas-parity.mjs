@@ -2281,6 +2281,37 @@ async function main() {
         && item.portH === '18px' && item.portDisplay === 'grid')),
       JSON.stringify(nodeStyle.map((item) => [item.type, item.portW, item.portH, item.portDisplay])));
 
+    // 浅色主题对齐参考稿：近白画布 + 纯白卡片 + 几乎无阴影
+    const lightSkin = await cdp.evaluate(`(async () => {
+      const root = document.documentElement;
+      const prev = root.getAttribute('data-theme') || '';
+      root.setAttribute('data-theme', 'light');
+      await new Promise((r) => setTimeout(r, 260));
+      const vp = document.querySelector('.cv-viewport');
+      const node = document.querySelector('.cv-node');
+      const ns = getComputedStyle(node);
+      const out = {
+        prev,
+        viewportBg: getComputedStyle(vp).backgroundColor,
+        nodeBg: ns.backgroundColor,
+        nodeShadow: ns.boxShadow,
+        nodeBorder: ns.borderBottomColor,
+      };
+      root.setAttribute('data-theme', prev || 'dark');
+      await new Promise((r) => setTimeout(r, 120));
+      return out;
+    })()`);
+    const viewportLum = (() => {
+      const matched = String(lightSkin.viewportBg || '').match(/(\d+),\s*(\d+),\s*(\d+)/);
+      if (!matched) return 0;
+      return (Number(matched[1]) * 0.299 + Number(matched[2]) * 0.587 + Number(matched[3]) * 0.114) / 255;
+    })();
+    check('浅色主题画布为近白底色（对齐参考稿）',
+      viewportLum > 0.85, `${lightSkin.viewportBg} 亮度 ${viewportLum.toFixed(2)}`);
+    check('浅色主题卡片为纯白且无重阴影',
+      Boolean(lightSkin.nodeBg === 'rgb(255, 255, 255)' && !/\b([3-9]\d|1\d\d)px\b/.test(lightSkin.nodeShadow)),
+      `${lightSkin.nodeBg} / ${lightSkin.nodeShadow}`);
+
     check('无渲染脚本异常', cdp.errors.length === 0, cdp.errors.slice(0, 2).join(' / '));
   } finally {
     if (cdp) {

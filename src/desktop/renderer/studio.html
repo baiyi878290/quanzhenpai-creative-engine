@@ -335,7 +335,8 @@
     :root[data-theme="light"] .app-titlebar{background:rgba(247,247,248,.94)}
   }
   .app-titlebar-brand{display:flex;align-items:center;gap:8px;pointer-events:none}
-  .app-titlebar-icon{width:16px;height:16px;border-radius:4px;object-fit:contain}
+  /* 图标按方块居中显示：asset 本身已留白，这里只保证不拉伸、不被压扁 */
+  .app-titlebar-icon{width:16px;height:16px;flex:none;border-radius:3px;object-fit:contain;object-position:center;background:#0d0d0d}
   .app-titlebar-title{font-size:12px;font-weight:500;color:var(--text);letter-spacing:.2px}
   .app-titlebar-actions{margin-left:auto;display:flex;height:100%;-webkit-app-region:no-drag}
   .app-titlebar-btn{width:46px;height:100%;display:grid;place-items:center;color:var(--sub);transition:background .12s,color .12s}

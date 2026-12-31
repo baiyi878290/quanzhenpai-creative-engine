@@ -2425,6 +2425,90 @@ async function main() {
     check('删除节点时关联连线自动断开', edgeNodeSel === 1 && edgeLinked.edges === 0 && edgeLinked.nodes === 2,
       JSON.stringify({ selected: edgeNodeSel, ...edgeLinked }));
 
+    /* ── 自绘玻璃标题栏：结构、玻璃参数、浮层留白、主题稳定性 ── */
+    const titlebar = await cdp.evaluate(`(() => {
+      const bar = document.getElementById('appTitlebar');
+      if (!bar) return { missing: true };
+      const cs = getComputedStyle(bar);
+      const alphaOf = (color) => {
+        const m = String(color).match(/rgba?\\(([^)]+)\\)/);
+        if (!m) return null;
+        const parts = m[1].split(',').map((v) => parseFloat(v));
+        return parts.length === 4 ? parts[3] : 1;
+      };
+      const regionOf = (el) => {
+        const s = getComputedStyle(el);
+        return s.getPropertyValue('-webkit-app-region').trim() || String(s.appRegion || '');
+      };
+      const actions = bar.querySelector('.app-titlebar-actions');
+      const aside = document.querySelector('aside');
+      const main = document.querySelector('main');
+      return {
+        missing: false,
+        height: Math.round(bar.getBoundingClientRect().height),
+        backdrop: cs.backdropFilter || cs.webkitBackdropFilter || '',
+        alpha: alphaOf(cs.backgroundColor),
+        region: regionOf(bar),
+        actionsRegion: actions ? regionOf(actions) : '',
+        buttons: ['winMin', 'winMax', 'winClose'].filter((id) => document.getElementById(id)).length,
+        mainPad: Math.round(parseFloat(getComputedStyle(main).paddingTop) || 0),
+        asidePad: Math.round(parseFloat(getComputedStyle(aside).paddingTop) || 0),
+        shadow: cs.boxShadow,
+        borderWidth: cs.borderBottomWidth,
+        borderColor: cs.borderBottomColor,
+      };
+    })()`);
+    check('玻璃标题栏存在且高度为 36px', !titlebar.missing && titlebar.height === 36,
+      JSON.stringify({ height: titlebar.height }));
+    check('玻璃标题栏启用毛玻璃模糊',
+      /blur\(20px\)/.test(titlebar.backdrop) && /saturate/.test(titlebar.backdrop), titlebar.backdrop);
+    check('玻璃底色透明度落在 15%-25%',
+      typeof titlebar.alpha === 'number' && titlebar.alpha >= 0.15 && titlebar.alpha <= 0.25, `alpha=${titlebar.alpha}`);
+    check('标题栏可拖动且按钮区不参与拖动',
+      /drag/.test(titlebar.region) && /no-drag/.test(titlebar.actionsRegion),
+      JSON.stringify({ bar: titlebar.region, actions: titlebar.actionsRegion }));
+    check('窗口三键齐全', titlebar.buttons === 3, `buttons=${titlebar.buttons}`);
+    check('浮层穿透留白生效（主区 36px / 侧栏 46px）',
+      titlebar.mainPad === 36 && titlebar.asidePad === 46,
+      JSON.stringify({ main: titlebar.mainPad, aside: titlebar.asidePad }));
+    check('玻璃层同时带内高光与外投影',
+      (titlebar.shadow.match(/inset/g) || []).length === 2, titlebar.shadow.slice(0, 70));
+    // 描边要「细 + 低透明度」：深色主题是白色 12%，浅色主题是近黑 10%，都算发丝级
+    const borderAlpha = Number(String(titlebar.borderColor).match(/,\s*([0-9.]+)\)$/)?.[1] ?? 1);
+    check('玻璃边缘为发丝高亮描边',
+      titlebar.borderWidth === '1px' && /^rgba\(/.test(titlebar.borderColor) && borderAlpha <= 0.15,
+      `${titlebar.borderWidth} ${titlebar.borderColor}`);
+
+    // 浅色主题下玻璃透明度不变，验证「不同背景色下表现稳定」
+    const lightAlpha = await cdp.evaluate(`(() => {
+      const root = document.documentElement;
+      const prev = root.getAttribute('data-theme');
+      root.setAttribute('data-theme', 'light');
+      const cs = getComputedStyle(document.getElementById('appTitlebar'));
+      const m = String(cs.backgroundColor).match(/rgba?\\(([^)]+)\\)/);
+      const parts = m ? m[1].split(',').map((v) => parseFloat(v)) : [];
+      const alpha = parts.length === 4 ? parts[3] : 1;
+      if (prev === null) root.removeAttribute('data-theme');
+      else root.setAttribute('data-theme', prev);
+      return alpha;
+    })()`);
+    check('浅色主题玻璃透明度仍在 15%-25%',
+      typeof lightAlpha === 'number' && lightAlpha >= 0.15 && lightAlpha <= 0.25, `alpha=${lightAlpha}`);
+
+    // 自绘标题栏的窗口控制必须真的可用：最大化往返一次，验证 IPC 与主进程窗口状态同步
+    const winCtrl = await cdp.evaluate(`(async () => {
+      const api = window.studio.appWindow;
+      if (!api) return { missing: true };
+      const before = await api.isMaximized();
+      const maxed = await api.toggleMaximize();
+      const restoredState = await api.toggleMaximize();
+      return { before, maxed, restoredState, hasClose: typeof api.close === 'function', hasMin: typeof api.minimize === 'function' };
+    })()`);
+    check('窗口控制 IPC 可用且最大化可往返',
+      !winCtrl.missing && winCtrl.before === false && winCtrl.maxed === true && winCtrl.restoredState === false
+        && winCtrl.hasClose && winCtrl.hasMin,
+      JSON.stringify(winCtrl));
+
     check('无渲染脚本异常', cdp.errors.length === 0, cdp.errors.slice(0, 2).join(' / '));
   } finally {
     if (cdp) {

@@ -495,6 +495,18 @@ contextBridge.exposeInMainWorld('studio', {
   },
   // 无边框浮窗的自绘标题栏用：最小化当前窗口
   selfMinimize: () => ipcRenderer.send('window:self-minimize'),
+  // 主窗口的自绘玻璃标题栏：最小化复用 selfMinimize 同一条通道，其余走独立通道
+  appWindow: {
+    minimize: () => ipcRenderer.send('window:self-minimize'),
+    close: () => ipcRenderer.send('window:close'),
+    toggleMaximize: () => ipcRenderer.invoke('window:toggle-maximize'),
+    isMaximized: () => ipcRenderer.invoke('window:is-maximized'),
+    onMaximizedChange: (cb: (maximized: boolean) => void) => {
+      const fn = (_event: unknown, maximized: boolean) => cb(maximized);
+      ipcRenderer.on('window:maximized-changed', fn as never);
+      return () => ipcRenderer.removeListener('window:maximized-changed', fn as never);
+    },
+  },
   // 桌面精灵窗口专用：拖拽、右键菜单、尺寸同步
   pet: {
     dragStart: () => ipcRenderer.send('pet:drag-start'),

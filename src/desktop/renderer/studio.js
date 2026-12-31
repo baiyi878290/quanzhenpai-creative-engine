@@ -1,6 +1,42 @@
 const $ = (id) => document.getElementById(id);
 const api = window.studio;
 
+/* ── 自绘玻璃标题栏 ──
+   titleBarStyle:hidden 移除了系统标题栏：拖动由 CSS 的 app-region 提供，
+   这里补上三键、双击最大化与还原态图标；关闭走 close()，复用主进程原有的托盘/退出询问。 */
+(function setupTitlebar() {
+  const bar = $('appTitlebar');
+  const controls = api && api.appWindow;
+  if (!bar || !controls) return;
+  const maxBtn = $('winMax');
+  // 最大化态同步：按钮图标切成「还原」，同时给 body 打标记便于样式微调
+  const syncMax = (maximized) => {
+    document.body.classList.toggle('is-maximized', Boolean(maximized));
+    if (!maxBtn) return;
+    maxBtn.title = maximized ? '还原' : '最大化';
+    maxBtn.setAttribute('aria-label', maxBtn.title);
+    maxBtn.innerHTML = maximized
+      ? '<svg viewBox="0 0 10 10" aria-hidden="true"><rect x=".5" y="2.5" width="7" height="7" rx="1"/><path d="M2.5 2.5V.5h7v7h-2"/></svg>'
+      : '<svg viewBox="0 0 10 10" aria-hidden="true"><rect x=".5" y=".5" width="9" height="9" rx="1"/></svg>';
+  };
+  Promise.resolve(controls.isMaximized()).then(syncMax).catch(() => {});
+  if (typeof controls.onMaximizedChange === 'function') controls.onMaximizedChange(syncMax);
+  const minBtn = $('winMin');
+  if (minBtn) minBtn.addEventListener('click', () => controls.minimize());
+  if (maxBtn) {
+    maxBtn.addEventListener('click', () => {
+      Promise.resolve(controls.toggleMaximize()).then(syncMax).catch(() => {});
+    });
+  }
+  const closeBtn = $('winClose');
+  if (closeBtn) closeBtn.addEventListener('click', () => controls.close());
+  // 原生标题栏本就支持双击最大化，自绘后必须补回来（点在按钮上时不算）
+  bar.addEventListener('dblclick', (event) => {
+    if (event.target.closest('.app-titlebar-actions')) return;
+    Promise.resolve(controls.toggleMaximize()).then(syncMax).catch(() => {});
+  });
+})();
+
 const state = {
   info: null,
   projects: [],

@@ -295,6 +295,58 @@
 
   /* ── 主区 ── */
   main{background:var(--main);overflow:auto;min-width:0;min-height:0;height:100%}
+
+  /* ── 自绘玻璃标题栏 ──
+     浮层穿透：固定在窗口顶部，侧栏与主区各留出 --tb-h 的顶部空间，
+     主区滚动时内容会从玻璃下方穿过，模糊才有可折射的对象。
+     玻璃底色透明度 20%，落在 15%-25% 区间；内高光 + 外投影造悬浮层次；
+     发丝描边模拟玻璃边缘反光。 */
+  :root{
+    --tb-h:36px;
+    /* 略亮于页面底色（#0a0a0c），玻璃板才从内容里"浮"得出来，同时透明度仍锁在 15%-25% */
+    --tb-bg:rgba(26,26,32,.22);
+    --tb-border:rgba(255,255,255,.14);
+    --tb-inner:inset 0 1px 0 rgba(255,255,255,.20), inset 0 -1px 0 rgba(255,255,255,.04);
+    --tb-outer:0 12px 32px rgba(0,0,0,.45);
+    --tb-hover:rgba(255,255,255,.10);
+  }
+  :root[data-theme="light"]{
+    --tb-bg:rgba(255,255,255,.22);
+    --tb-border:rgba(20,20,25,.12);
+    --tb-inner:inset 0 1px 0 rgba(255,255,255,.85), inset 0 -1px 0 rgba(20,20,25,.05);
+    --tb-outer:0 10px 26px rgba(20,20,25,.14);
+    --tb-hover:rgba(20,20,25,.07);
+  }
+  .app-titlebar{
+    position:fixed; inset:0 0 auto 0; height:var(--tb-h); z-index:60;
+    display:flex; align-items:center; gap:8px; padding-left:14px;
+    background:var(--tb-bg);
+    backdrop-filter:blur(20px) saturate(1.4);
+    -webkit-backdrop-filter:blur(20px) saturate(1.4);
+    border-bottom:1px solid var(--tb-border);
+    box-shadow:var(--tb-inner), var(--tb-outer);
+    -webkit-app-region:drag; user-select:none;
+    /* 把重绘范围锁在标题栏内，避免模糊影响主区滚动合成 */
+    contain:layout paint style;
+  }
+  /* 不支持 backdrop-filter 时退化成接近不透明底色：宁可少一层质感，也不要半透明糊成一片 */
+  @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+    .app-titlebar{background:rgba(18,18,22,.92)}
+    :root[data-theme="light"] .app-titlebar{background:rgba(247,247,248,.94)}
+  }
+  .app-titlebar-brand{display:flex;align-items:center;gap:8px;pointer-events:none}
+  .app-titlebar-icon{width:16px;height:16px;border-radius:4px;object-fit:contain}
+  .app-titlebar-title{font-size:12px;font-weight:500;color:var(--text);letter-spacing:.2px}
+  .app-titlebar-actions{margin-left:auto;display:flex;height:100%;-webkit-app-region:no-drag}
+  .app-titlebar-btn{width:46px;height:100%;display:grid;place-items:center;color:var(--sub);transition:background .12s,color .12s}
+  .app-titlebar-btn svg{width:10px;height:10px;fill:none;stroke:currentColor;stroke-width:1.2}
+  .app-titlebar-btn:hover{background:var(--tb-hover);color:var(--text)}
+  .app-titlebar-btn.is-close:hover{background:#c42b1c;color:#fff}
+  /* 浮层留白：让玻璃背后真的有内容可穿过 */
+  aside{padding-top:calc(10px + var(--tb-h))}
+  main{padding-top:var(--tb-h)}
+  /* 窄窗口只留图标，避免标题与按钮挤在一起 */
+  @media (max-width:1100px){ .app-titlebar-title{display:none} }
   .page{display:none;padding:22px 26px 30px}
   .page.active{display:block}
   .page-head{display:flex;align-items:center;gap: var(--space-6);margin-bottom:18px;flex-wrap:nowrap}
@@ -2215,6 +2267,24 @@
 <link rel="stylesheet" href="./assistant.css" />
 </head>
 <body>
+  <!-- 自绘玻璃标题栏：系统标题栏已由 titleBarStyle:hidden 移除，拖动与窗口控制都在这里 -->
+  <header class="app-titlebar" id="appTitlebar">
+    <div class="app-titlebar-brand">
+      <img class="app-titlebar-icon" src="./assets/emblem.png" alt="" />
+      <span class="app-titlebar-title">全帧引擎</span>
+    </div>
+    <div class="app-titlebar-actions">
+      <button class="app-titlebar-btn" id="winMin" title="最小化" aria-label="最小化">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10" /></svg>
+      </button>
+      <button class="app-titlebar-btn" id="winMax" title="最大化" aria-label="最大化">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" rx="1" /></svg>
+      </button>
+      <button class="app-titlebar-btn is-close" id="winClose" title="关闭" aria-label="关闭">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M.5.5l9 9M9.5.5l-9 9" /></svg>
+      </button>
+    </div>
+  </header>
   <aside>
     <div class="brand">
       <div>

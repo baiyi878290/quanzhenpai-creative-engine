@@ -190,6 +190,7 @@ function startMock(port) {
       }
       if (lastUser.includes('代号是什么')) { sse(res, ['代号是', '蓝鲸']); return; }
       if (lastUser.includes('排版样例')) { sse(res, [MARKDOWN_SAMPLE]); return; }
+      if (lastUser.includes('工作台动作测试')) { sse(res, [], { id: 'call-studio', name: 'studio_action', arguments: JSON.stringify({ action: 'project.list', params: {} }) }); return; }
       if (lastUser.includes('记住代号蓝鲸')) { sse(res, ['已记住', '蓝鲸']); return; }
       if (lastUser.includes('XSS测试')) { sse(res, ['<strong>安全</strong><script>window.__xss=1<\/script><img src="x" onerror="window.__xss=1">']); return; }
       sse(res, ['你好，', 'mCodex']);
@@ -280,11 +281,30 @@ async function main() {
     check('工具事件含参数输出耗时', toolEvents.some((item) => item.type === 'tool.started' && item.name === 'list_dir')
       && toolEvents.some((item) => item.type === 'tool.finished' && typeof item.durationMs === 'number' && item.output.length > 0));
     await sleep(250);
-    const execution = await cdp.evaluate(`(() => { const roots = [...document.querySelectorAll('.assistant-execution')]; const root = roots.find((el) => el.textContent.includes('list_dir')) || roots.at(-1); if (!root) return { text: '', nested: 0 }; root.querySelectorAll('details').forEach((el) => { el.open = true; }); return { text: root.textContent, nested: root.querySelectorAll('details').length + (root.tagName === 'DETAILS' ? 1 : 0) }; })()`);
-    check('执行过程两级折叠与命令输出', execution.text.includes('查看执行过程') && execution.text.includes('已执行命令') && execution.text.includes('durationMs') && execution.nested >= 2, JSON.stringify(execution));
+    const execution = await cdp.evaluate(`(() => { const roots = [...document.querySelectorAll('.assistant-execution')]; const root = roots.find((el) => el.textContent.includes('列目录')) || roots.at(-1); if (!root) return { text: '', titles: [], nested: 0 }; root.querySelectorAll('details').forEach((el) => { el.open = true; }); return { text: root.textContent, titles: [...root.querySelectorAll('.assistant-tool-title')].map((el) => ({ text: el.textContent, hint: el.title })), nested: root.querySelectorAll('details').length + (root.tagName === 'DETAILS' ? 1 : 0) }; })()`);
+    check('执行过程两级折叠与输出/耗时',
+      execution.text.includes('查看执行过程') && execution.text.includes('已执行 · 列目录')
+      && execution.text.includes('耗时') && execution.text.includes('输出') && execution.nested >= 2,
+      JSON.stringify(execution.titles));
+    check('执行卡片标题用中文而不是英文工具名',
+      execution.titles.length > 0 && execution.titles.every((item) => !/list_dir|read_file|studio_action|run_shell/.test(item.text))
+      && execution.titles.some((item) => item.text === '已执行 · 列目录' && /list_dir/.test(item.hint)),
+      JSON.stringify(execution.titles));
 
-    oldClipboard = await cdp.evaluate(`navigator.clipboard ? navigator.clipboard.readText().catch(() => '') : ''`);
-    await cdp.evaluate(`document.querySelector('[data-copy-message]')?.click()`);
+    // studio_action 的卡片标题要显示中文动作名，而不是 project.list 这样的英文 id
+    await sendAndWait('工作台动作测试', { permission: 'auto' });
+    await sleep(250);
+    const studioCard = await cdp.evaluate(`(() => {
+      const root = [...document.querySelectorAll('.assistant-execution')].at(-1);
+      if (!root) return null;
+      const el = root.querySelector('.assistant-tool-title');
+      return el ? { text: el.textContent, hint: el.title } : null;
+    })()`);
+    check('工作台动作卡片显示中文动作名',
+      Boolean(studioCard && studioCard.text === '已执行 · 工作台 · 查项目列表' && /project\.list/.test(studioCard.hint)),
+      JSON.stringify(studioCard));
+
+    oldClipboard = await cdp.evaluate(`navigator.clipboard ? navigator.clipboard.readText().catch(() => '') : ''`);    await cdp.evaluate(`document.querySelector('[data-copy-message]')?.click()`);
     await sleep(100);
     const copied = await cdp.evaluate(`navigator.clipboard ? navigator.clipboard.readText().catch(() => '') : ''`);
     const copyButton = await cdp.evaluate(`document.querySelector('[data-copy-message]')?.textContent || ''`);

@@ -12,6 +12,7 @@ import { runAgent } from '../src/agent/agent.ts';
 import { buildRepoMap } from '../src/context/repoMap.ts';
 import { toolsFor } from '../src/tools/index.ts';
 import { box3dTool } from '../src/tools/box3d.ts';
+import { STUDIO_ACTION_LABELS } from '../src/tools/studio.ts';
 import { Approval } from '../src/safety.ts';
 import { AssistantStore } from '../src/desktop/assistant/store.ts';
 import { AssistantRuntime } from '../src/desktop/assistant/runtime.ts';
@@ -209,6 +210,17 @@ try {
     firstPrompt.includes('面向用户的文字用简体中文') && firstPrompt.includes('查项目列表'));
   const approvalText = studioSchema?.risk?.({ action: 'project.create' }) || '';
   check('动作审批文案用中文名而不是英文 id', approvalText.includes('新建项目') && !approvalText.includes('project.create'), approvalText);
+
+  // 渲染层执行卡片有一份独立的动作中文名映射，必须与后端保持一致，避免两边漂移
+  const rendererSource = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'src', 'desktop', 'renderer', 'assistant.js'), 'utf8');
+  const rendererLabels = {};
+  for (const match of rendererSource.matchAll(/'([\w.]+\.[\w.]+|[\w.]+)':\s*'([^']+)'/g)) {
+    if (match[1] in STUDIO_ACTION_LABELS) rendererLabels[match[1]] = match[2];
+  }
+  const drift = Object.keys(STUDIO_ACTION_LABELS).filter((key) => rendererLabels[key] !== STUDIO_ACTION_LABELS[key]);
+  check('执行卡片的中文动作名与后端映射一致',
+    drift.length === 0 && Object.keys(rendererLabels).length === Object.keys(STUDIO_ACTION_LABELS).length,
+    drift.length ? `不一致：${drift.join(',')}` : `${Object.keys(rendererLabels).length} 个动作一致`);
 
   // ---------- 5. repoMap 缓存 ----------
   await section('5. repoMap 缓存');

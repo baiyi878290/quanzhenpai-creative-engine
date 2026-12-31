@@ -292,6 +292,49 @@ import DOMPurify from 'dompurify';
     return { tools: [...tools.values()], notices };
   }
 
+  /** 工具名 ↔ 中文名：执行卡片标题对用户只显示中文，原始工具名放在悬停提示里备查 */
+  const TOOL_LABELS = {
+    list_dir: '列目录',
+    read_file: '读文件',
+    search: '搜索',
+    edit_file: '改文件',
+    write_file: '写文件',
+    run_shell: '执行命令',
+    studio_action: '工作台动作',
+    box3d: '3D 盒子',
+    list_roles: '列角色',
+    load_role: '读角色',
+    search_knowledge: '搜知识库',
+    read_knowledge: '读知识库',
+    run_pack_script: '跑专家脚本',
+  };
+
+  /** 工作台动作中文名，必须与 src/tools/studio.ts 的 STUDIO_ACTION_LABELS 一致（门禁会比对） */
+  const STUDIO_ACTION_LABELS = {
+    'project.list': '查项目列表',
+    'project.create': '新建项目',
+    'script.write': '写剧本',
+    'board.split': 'AI 拆分镜',
+    'board.read': '读分镜',
+    'board.images': '批量生分镜图',
+    'board.shotImage': '重拍单镜图',
+    'timeline.build': '生成时间线',
+    'timeline.get': '读时间线',
+    'timeline.addTransition': '加转场',
+    'timeline.moveClip': '移动片段',
+    'timeline.setClipDuration': '改片段时长',
+    'timeline.addSubtitle': '加字幕',
+    'export.video': '导出成片',
+  };
+
+  function toolLabel(tool) {
+    const name = String((tool && tool.name) || '');
+    if (!name) return '未命名工具';
+    const action = String((tool.args && tool.args.action) || '');
+    if (name === 'studio_action' && STUDIO_ACTION_LABELS[action]) return `工作台 · ${STUDIO_ACTION_LABELS[action]}`;
+    return TOOL_LABELS[name] || name;
+  }
+
   function buildExecution(message) {
     const tree = executionTree(message.events);
     const root = element('details', 'assistant-execution');
@@ -307,19 +350,23 @@ import DOMPurify from 'dompurify';
       const details = element('details', 'assistant-tool-call');
       details.dataset.callId = tool.callId;
       const toolSummary = element('summary');
-      const title = element('strong', 'assistant-tool-title', `已执行命令 · ${tool.name || '未命名工具'}`);
-      title.title = tool.name || '未命名工具';
+      const label = toolLabel(tool);
+      const title = element('strong', 'assistant-tool-title', `已执行 · ${label}`);
+      const action = String((tool.args && tool.args.action) || '');
+      title.title = tool.name && tool.name !== label
+        ? `${label}（${tool.name}${action ? ` action=${action}` : ''}）`
+        : label;
       const result = element('span', `assistant-tool-result ${tool.finished ? (tool.ok ? 'ok' : 'failed') : ''}`,
         tool.finished ? (tool.ok ? '成功' : '失败') : '运行中');
-      const duration = element('span', 'assistant-tool-duration', tool.finished ? `durationMs: ${tool.durationMs}` : '等待返回');
+      const duration = element('span', 'assistant-tool-duration', tool.finished ? `耗时 ${tool.durationMs} ms` : '等待返回');
       toolSummary.append(title, result, duration);
       const detail = element('div', 'assistant-tool-detail');
       detail.appendChild(element('label', '', '参数（apiKey / token / authorization / password 已脱敏）'));
       detail.appendChild(element('pre', '', printable(tool.args)));
       if (tool.finished) {
-        detail.appendChild(element('label', '', 'output'));
+        detail.appendChild(element('label', '', '输出'));
         detail.appendChild(element('pre', '', tool.output || '(无输出)'));
-        detail.appendChild(element('label', '', `durationMs: ${tool.durationMs}`));
+        detail.appendChild(element('label', '', `耗时 ${tool.durationMs} ms`));
       }
       details.append(toolSummary, detail);
       body.appendChild(details);
@@ -645,7 +692,7 @@ import DOMPurify from 'dompurify';
         const empty = element('div', 'assistant-empty');
         empty.append(
           element('strong', '', state.active ? state.active.title : '开始一个新会话'),
-          document.createTextNode('询问问题、描述创作任务，或输入 @ 引用当前项目节点与素材。工具运行后，可通过“查看执行过程”展开“已执行命令”核对参数、输出与耗时。'),
+          document.createTextNode('询问问题、描述创作任务，或输入 @ 引用当前项目节点与素材。工具运行后，可通过“查看执行过程”展开每次调用核对参数、输出与耗时。'),
         );
         box.appendChild(empty);
       }

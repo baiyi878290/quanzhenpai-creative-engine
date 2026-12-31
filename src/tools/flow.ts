@@ -15,17 +15,26 @@ import type { DesktopAudit } from '../desktop/audit.js';
 import type { DesktopKillSwitch } from '../desktop/killSwitch.js';
 import { executeOne, resolveTarget } from './computer.js';
 import type { AgentTool, ToolContext } from './types.js';
+import type { DesktopInteractionMode } from '../desktop/backends/types.js';
+import { backgroundSafeFlowStep } from '../desktop/backgroundGuard.js';
+import { BudgetExceeded, DesktopBudget, type BudgetLimits } from '../desktop/budget.js';
 
 export interface FlowToolDeps {
   policy: DesktopPolicy;
   audit?: DesktopAudit;
   killSwitch?: DesktopKillSwitch;
+  mode?: DesktopInteractionMode;
+  budget?: Partial<BudgetLimits>;
 }
 
 /** 步骤之间的稳定等待：真实 UI 的反应时间，省掉它会在快捷键连发时丢键 */
 const STEP_SETTLE_MS = 140;
+/** 后台模式只跑 UIA 调用，界面响应快得多，等待缩短以减少占用 */
+const BACKGROUND_SETTLE_MS = 60;
 
 export function createFlowTools(control: DesktopControl, registry: AdapterRegistry, deps: FlowToolDeps): AgentTool[] {
+  const mode: DesktopInteractionMode = deps.mode ?? control.interactionMode;
+  const settleMs = mode === 'background' ? BACKGROUND_SETTLE_MS : STEP_SETTLE_MS;
   const tool: AgentTool = {
     schema: {
       type: 'function',
@@ -106,9 +115,21 @@ export function createFlowTools(control: DesktopControl, registry: AdapterRegist
         }
       }
       const windowArgs = hwnd > 0 ? { hwnd } : {};
+      const budget = new DesktopBudget(deps.budget);
       const log: string[] = [`适配器 ${adapterId}.${actionName}：共 ${steps.length} 步`];
       for (let index = 0; index < steps.length; index += 1) {
         let step = steps[index];
+        // 后台静默：依赖快捷键/真实点击的适配器在后台跑不了，执行前就说清楚
+        const background = backgroundSafeFlowStep(String(step.type), mode);
+        if (!background.allowed) {
+          log.push(`第 ${index + 1}/${steps.length} 步 ${step.type} 被拒绝：${background.reason}。建议：${background.suggestion}（已停止）`);
+          return log.join('\n');
+        }
+        try {
+          budget.spend('action');
+        } catch (err) {
+          return `失败：${err instanceof BudgetExceeded ? err.detail : String(err)}`;
+        }
         // 按语义找元素：适配器只声明 role/name，elementId 在运行时解析（树每次渲染都会变）
         if (step.find && !step.elementId) {
           const located = await control.run('uia.find', {
@@ -150,7 +171,7 @@ export function createFlowTools(control: DesktopControl, registry: AdapterRegist
           return log.join('\n');
         }
         // UI 需要时间响应上一步：连续发 ctrl+l → ctrl+a → 输入时，地址栏还没进编辑态就会丢键
-        await new Promise((resolve) => setTimeout(resolve, STEP_SETTLE_MS));
+        await new Promise((resolve) => setTimeout(resolve, settleMs));
         // 适配器声明的 expect 必须真正参与判定，否则「步骤都 ok 但界面没反应」会被当成成功
         if (step.expect?.changed) {
           await new Promise((resolve) => setTimeout(resolve, 240));

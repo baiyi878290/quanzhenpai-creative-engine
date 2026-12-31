@@ -23,6 +23,9 @@ internal static class Program
     private const string DefaultPipe = "qframe-desktop";
     private static string _pipeName = DefaultPipe;
     private static int _parentPid;
+    private static bool _background;
+    private static int _idleExitSeconds = 30;
+    private static long _lastRequestTicks = Stopwatch.GetTimestamp();
 
     [STAThread]
     private static int Main(string[] args)
@@ -38,11 +41,19 @@ internal static class Program
                 case "--parent-pid":
                     if (i + 1 < args.Length) int.TryParse(args[++i], out _parentPid);
                     break;
+                case "--background":
+                    _background = true;
+                    break;
+                case "--idle-exit":
+                    if (i + 1 < args.Length) int.TryParse(args[++i], out _idleExitSeconds);
+                    break;
                 case "--selftest":
                     selftest = true;
                     break;
             }
         }
+
+        Actions.BackgroundMode = _background;
 
         try
         {
@@ -53,11 +64,35 @@ internal static class Program
             // DPI 感知失败不致命，坐标可能在高缩放下偏移
         }
 
+        // 后台常驻进程不该和用户程序抢 CPU：降到 BelowNormal，靠配额与空闲退出兜底
+        try
+        {
+            Native.SetPriorityClass(Native.GetCurrentProcess(), Native.BELOW_NORMAL_PRIORITY_CLASS);
+        }
+        catch
+        {
+            // 优先级设置失败不影响功能
+        }
+
         if (selftest) return SelfTest();
 
         WatchParent();
+        WatchIdle();
         RunPipeLoop();
         return 0;
+    }
+
+    /** 空闲太久就退出，避免常驻进程白占内存；下次调用由 TS 侧重新拉起 */
+    private static void WatchIdle()
+    {
+        if (_idleExitSeconds <= 0) return;
+        var timer = new System.Timers.Timer(1000) { AutoReset = true };
+        timer.Elapsed += (_, _) =>
+        {
+            var idle = Stopwatch.GetElapsedTime(_lastRequestTicks).TotalSeconds;
+            if (idle >= _idleExitSeconds) Environment.Exit(0);
+        };
+        timer.Start();
     }
 
     /** 父进程退出时自杀，避免 Electron 崩了留下孤儿宿主 */
@@ -101,6 +136,7 @@ internal static class Program
     private static string Handle(string line)
     {
         var started = Stopwatch.GetTimestamp();
+        _lastRequestTicks = started;
         JsonObject request;
         JsonObject response;
         string? id = null;
@@ -157,6 +193,8 @@ internal static class Program
                 var targets = observed["targets"]?.AsArray().Count ?? 0;
                 return $"前景窗口「{observed["title"]}」节点 {observed["count"]}，可定位目标 {targets}";
             }),
+            ("sys.idle", () => $"idleMs={Actions.Execute("sys.idle", new JsonObject())["idleMs"]}"),
+            ("sys.capabilities", () => Actions.Execute("sys.capabilities", new JsonObject()).ToJsonString()),
             ("clipboard", () =>
             {
                 var token = "QFRAME-" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();

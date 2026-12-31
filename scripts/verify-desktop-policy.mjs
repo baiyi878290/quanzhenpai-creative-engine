@@ -63,6 +63,8 @@ const control = new DesktopControl(path.join(root, 'scripts', 'desktop', 'deskto
   mode: 'auto',
   hostPath: path.join(root, 'resources', 'native', 'QFrame.DesktopHost.exe'),
   pipeName: `qframe-policy-${Date.now()}`,
+  // 这里测的是分级策略本身（含真实点击链路），用前台模式；后台静默的拦截另由 verify:desktop-bg 覆盖
+  interactionMode: 'foreground',
 });
 try {
   const blockedTools = createComputerTools(control, new DesktopPolicy({ allowAll: false, allowlist: ['__none__'] }));

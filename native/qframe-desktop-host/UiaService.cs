@@ -16,6 +16,7 @@ internal sealed class UiaService
     // COM 侧稳定的模式/控件类型常量，手写常量避免依赖 interop 的封装命名
     private const int InvokePatternId = 10000;
     private const int ValuePatternId = 10002;
+    private const int ScrollPatternId = 10004;
     private const int ExpandCollapsePatternId = 10005;
     private const int SelectionItemPatternId = 10010;
     private const int TextPatternId = 10014;
@@ -168,7 +169,19 @@ internal sealed class UiaService
                     break;
                 case "setvalue":
                 case "set":
-                    ((IUIAutomationValuePattern)element.GetCurrentPattern(ValuePatternId)).SetValue(Str(args, "value") ?? string.Empty);
+                    var value = Str(args, "value") ?? string.Empty;
+                    try
+                    {
+                        ((IUIAutomationValuePattern)element.GetCurrentPattern(ValuePatternId)).SetValue(value);
+                    }
+                    catch (Exception)
+                    {
+                        // 没有 ValuePattern 的经典控件（Edit/RichEdit）可以走 WM_SETTEXT 直接改内容，
+                        // 同样不需要焦点，也不会进系统输入队列
+                        var hWnd = NativeHandleOf(args);
+                        if (hWnd == IntPtr.Zero) throw;
+                        Native.SendMessage(hWnd, Native.WM_SETTEXT, IntPtr.Zero, value);
+                    }
                     break;
                 case "focus":
                     element.SetFocus();
@@ -201,6 +214,57 @@ internal sealed class UiaService
             throw new ActionException("PATTERN_UNAVAILABLE", $"控件不支持 {op}：{err.Message}");
         }
         return new JsonObject { ["ok"] = true, ["id"] = info.Id, ["role"] = info.Role, ["name"] = info.Name, ["op"] = op };
+    }
+
+    /** 后台滚动：走 UIA ScrollPattern，不移动光标也不滚动鼠标滚轮 */
+    public JsonObject Scroll(JsonObject args)
+    {
+        var element = ResolveElement(args, 0);
+        var info = Describe(element);
+        var direction = (Str(args, "direction") ?? "vertical").ToLowerInvariant();
+        var amount = (int)Number(args, "amount", 1);
+        try
+        {
+            var pattern = (IUIAutomationScrollPattern)element.GetCurrentPattern(ScrollPatternId);
+            var before = direction == "horizontal" ? pattern.CurrentHorizontalScrollPercent : pattern.CurrentVerticalScrollPercent;
+            var step = (ScrollAmount)(amount > 0 ? 2 : amount < 0 ? 1 : 0);
+            pattern.Scroll(direction == "horizontal" ? step : 0, direction == "horizontal" ? 0 : step);
+            var after = direction == "horizontal" ? pattern.CurrentHorizontalScrollPercent : pattern.CurrentVerticalScrollPercent;
+            return new JsonObject
+            {
+                ["ok"] = true,
+                ["id"] = info.Id,
+                ["role"] = info.Role,
+                ["name"] = info.Name,
+                ["direction"] = direction,
+                ["percentBefore"] = before,
+                ["percentAfter"] = after,
+                ["changed"] = Math.Abs(after - before) > 0.5,
+                ["background"] = true,
+            };
+        }
+        catch (ActionException)
+        {
+            throw;
+        }
+        catch (Exception err)
+        {
+            throw new ActionException("PATTERN_UNAVAILABLE", $"该控件不支持滚动：{err.Message}");
+        }
+    }
+
+    /** 取控件的原生窗口句柄：后台投递按键要用，取不到返回 IntPtr.Zero */
+    public IntPtr NativeHandleOf(JsonObject args, long hwnd = 0)
+    {
+        var element = ResolveElement(args, hwnd);
+        try
+        {
+            return new IntPtr(element.CurrentNativeWindowHandle);
+        }
+        catch
+        {
+            return IntPtr.Zero;
+        }
     }
 
     /** 供 input.click / input.type 用 elementId 定位：返回元素中心坐标 */

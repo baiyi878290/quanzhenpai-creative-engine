@@ -37,6 +37,8 @@ export class PipeBackend implements DesktopBackend {
   constructor(
     private readonly hostPath: string,
     private readonly pipeName = 'qframe-desktop',
+    /** 后台静默模式：宿主会硬拒绝前台动作，并降优先级、空闲自动退出 */
+    private readonly options: { background?: boolean; idleExitSeconds?: number } = {},
   ) {}
 
   get available(): boolean {
@@ -178,7 +180,10 @@ export class PipeBackend implements DesktopBackend {
   private launch(): void {
     if (this.child && !this.child.killed) return;
     try {
-      this.child = spawn(this.hostPath, ['--pipe', this.pipeName, '--parent-pid', String(process.pid)], {
+      const hostArgs = ['--pipe', this.pipeName, '--parent-pid', String(process.pid)];
+      if (this.options.background) hostArgs.push('--background');
+      if (this.options.idleExitSeconds !== undefined) hostArgs.push('--idle-exit', String(this.options.idleExitSeconds));
+      this.child = spawn(this.hostPath, hostArgs, {
         windowsHide: true,
         stdio: ['ignore', 'ignore', 'ignore'],
       });

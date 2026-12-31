@@ -4954,6 +4954,12 @@
               <div class="settings-card-head"><div class="settings-card-title">桌面操控权限</div><span class="settings-badge" id="sDeskBadge">全放行</span></div>
               <div class="settings-desc" style="margin-bottom:10px">助手操作鼠标键盘与窗口前会先过策略：系统关键进程、以及密码/银行/支付类窗口里的输入始终拒绝；配置白名单后只放行名单内进程。急停热键按下后所有写操作立即拒绝，只读动作不受影响。</div>
               <div class="settings-inline">
+                <label class="settings-field"><span>运行模式</span>
+                  <select class="settings-select" id="sDeskInteract">
+                    <option value="background">后台静默（推荐，不抢焦点）</option>
+                    <option value="foreground">允许前台操作（会动真实鼠标键盘）</option>
+                  </select>
+                </label>
                 <label class="settings-field"><span>放行范围</span>
                   <select class="settings-select" id="sDeskMode">
                     <option value="allow">放行白名单之外的进程</option>
@@ -4961,6 +4967,16 @@
                   </select>
                 </label>
                 <label class="settings-field"><span>急停热键</span><input class="settings-input" id="sDeskHotkey" placeholder="Control+Alt+Shift+Escape" autocomplete="off" /></label>
+              </div>
+              <div class="settings-inline" style="margin-top:10px">
+                <label class="settings-field"><span>单任务最多动作数</span><input class="settings-input" id="sDeskMaxActions" type="number" min="1" max="200" step="1" placeholder="20" /></label>
+                <label class="settings-field"><span>单任务最长秒数</span><input class="settings-input" id="sDeskMaxWall" type="number" min="5" max="600" step="1" placeholder="60" /></label>
+                <label class="settings-field"><span>用户正在输入时让路</span>
+                  <select class="settings-select" id="sDeskYield">
+                    <option value="on">开启</option>
+                    <option value="off">关闭</option>
+                  </select>
+                </label>
               </div>
               <label class="settings-field" style="margin-top:10px"><span>进程白名单（逗号或换行分隔，进程名可不带 .exe）</span>
                 <textarea class="settings-input" id="sDeskAllowlist" rows="3" placeholder="notepad, Code, QuanFrame"></textarea>

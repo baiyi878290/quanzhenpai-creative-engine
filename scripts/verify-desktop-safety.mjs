@@ -74,6 +74,8 @@ const control = new DesktopControl(path.join(root, 'scripts', 'desktop', 'deskto
   mode: 'auto',
   hostPath: path.join(root, 'resources', 'native', 'QFrame.DesktopHost.exe'),
   pipeName: `qframe-safety-${Date.now()}`,
+  // 急停验证要走到真实写动作才看得懂拒绝原因，用前台模式
+  interactionMode: 'foreground',
 });
 try {
   const tools = createComputerTools(control, new DesktopPolicy(), { audit, killSwitch });

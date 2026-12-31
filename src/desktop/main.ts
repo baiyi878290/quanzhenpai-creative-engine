@@ -214,6 +214,14 @@ interface Settings {
   desktopProtectSensitive?: boolean;
   /** 急停热键（Electron accelerator 语法），默认 Control+Alt+Shift+Escape */
   desktopHotkey?: string;
+  /** 交互模式：background＝后台静默（默认，不抢焦点、不动真实键鼠）；foreground＝允许真实注入 */
+  desktopInteractionMode?: 'background' | 'foreground';
+  /** 单任务资源配额：动作数 / 时长 / 界面查询次数 */
+  desktopBudget?: { maxActions: number; maxWallMs: number; maxUiaCalls: number };
+  /** 用户正在输入时，后台任务是否让路 */
+  desktopYieldToUser?: boolean;
+  /** 宿主空闲多少秒自动退出（0＝常驻） */
+  desktopIdleExitSeconds?: number;
   presetBindings: Record<string, PresetBinding>;
   presetDefaults: PresetDefaults;
   canvasPrefs: CanvasPrefs;
@@ -280,6 +288,11 @@ function defaultSettings(): Settings {
     desktopDenyProcesses: [],
     desktopProtectSensitive: true,
     desktopHotkey: 'Control+Alt+Shift+Escape',
+    // 默认后台静默：AI 在后台用 UIA 语义动作干活，不抢焦点、不碰真实鼠标键盘
+    desktopInteractionMode: 'background',
+    desktopBudget: { maxActions: 20, maxWallMs: 60000, maxUiaCalls: 120 },
+    desktopYieldToUser: true,
+    desktopIdleExitSeconds: 30,
     presetBindings: {},
     recentVisualPresets: [],
     customVisualPresets: [],
@@ -631,14 +644,21 @@ function resolveAsset(candidates: string[]): string {
 }
 
 /** 原生桌面能力：脚本随仓库/安装包分发，缺失时自检会直接报出来 */
-const desktopControl = new DesktopControl(
-  resolveAsset(['desktop-scripts/desktop-control.ps1', 'scripts/desktop/desktop-control.ps1']),
-  {
-    // 默认自动：宿主存在就优先常驻宿主，缺失或连不上时回落 PowerShell 通道
-    mode: (process.env.MCODEX_DESKTOP_BACKEND as 'auto' | 'pipe' | 'powershell' | undefined) ?? 'auto',
-    hostPath: resolveAsset(['native/QFrame.DesktopHost.exe', 'resources/native/QFrame.DesktopHost.exe']),
-  },
-);
+function createDesktopControl(): DesktopControl {
+  const settings = readSettings();
+  return new DesktopControl(
+    resolveAsset(['desktop-scripts/desktop-control.ps1', 'scripts/desktop/desktop-control.ps1']),
+    {
+      // 默认自动：宿主存在就优先常驻宿主，缺失或连不上时回落 PowerShell 通道
+      mode: (process.env.MCODEX_DESKTOP_BACKEND as 'auto' | 'pipe' | 'powershell' | undefined) ?? 'auto',
+      hostPath: resolveAsset(['native/QFrame.DesktopHost.exe', 'resources/native/QFrame.DesktopHost.exe']),
+      // 默认后台静默：只走 UIA 语义动作，不抢焦点、不动真实鼠标键盘
+      interactionMode: settings.desktopInteractionMode === 'foreground' ? 'foreground' : 'background',
+      idleExitSeconds: Number.isFinite(Number(settings.desktopIdleExitSeconds)) ? Number(settings.desktopIdleExitSeconds) : 30,
+    },
+  );
+}
+let desktopControl = createDesktopControl();
 
 function nativeEnabled(): boolean {
   return readSettings().nativeEnabled === true && desktopControl.available;
@@ -671,6 +691,14 @@ function desktopSafetyState(): Record<string, unknown> {
     killSwitch: desktopKillSwitch.detail,
     audit: desktopAudit.stats(),
     backend: desktopControl.backendName,
+    interactionMode: desktopControl.interactionMode,
+    budget: {
+      maxActions: Number(settings.desktopBudget?.maxActions ?? 20),
+      maxWallMs: Number(settings.desktopBudget?.maxWallMs ?? 60000),
+      maxUiaCalls: Number(settings.desktopBudget?.maxUiaCalls ?? 120),
+    },
+    yieldToUser: settings.desktopYieldToUser !== false,
+    idleExitSeconds: Number(settings.desktopIdleExitSeconds ?? 30),
   };
 }
 
@@ -706,8 +734,18 @@ function nativeTools(): AgentTool[] {
   // 默认下线旧的 desktop_*（坐标式），避免和语义工具面同时出现在模型面前；
   // legacyDesktopTools 开关用于快速回到旧行为
   const policy = new DesktopPolicy(policyFromSettings(readSettings() as unknown as Record<string, unknown>));
-  const tools = createComputerTools(desktopControl, policy, { audit: desktopAudit, killSwitch: desktopKillSwitch });
-  const flow = createFlowTools(desktopControl, adapterRegistry, { policy, audit: desktopAudit, killSwitch: desktopKillSwitch });
+  const settings = readSettings();
+  const shared = {
+    audit: desktopAudit,
+    killSwitch: desktopKillSwitch,
+    mode: desktopControl.interactionMode,
+    budget: settings.desktopBudget,
+  };
+  const tools = createComputerTools(desktopControl, policy, {
+    ...shared,
+    yieldOptions: { enabled: settings.desktopYieldToUser !== false },
+  });
+  const flow = createFlowTools(desktopControl, adapterRegistry, { policy, ...shared });
   const legacy = readSettings().legacyDesktopTools === true ? createDesktopTools(desktopControl) : [];
   return [...tools, ...flow, ...createFileTools(fileRollback, desktopAudit), ...legacy, ...BOX3D_TOOLS];
 }
@@ -1514,6 +1552,10 @@ ipcMain.handle(CH_IPC.settingsDesktopPolicy, (_event, payload: {
   denyProcesses?: string[];
   protectSensitive?: boolean;
   hotkey?: string;
+  interactionMode?: 'background' | 'foreground';
+  maxActions?: number;
+  maxWallSeconds?: number;
+  yieldToUser?: boolean;
 } = {}) => {
   if (payload.op === 'save') {
     const patch: Partial<Settings> = {};
@@ -1526,7 +1568,28 @@ ipcMain.handle(CH_IPC.settingsDesktopPolicy, (_event, payload: {
     }
     if (typeof payload.protectSensitive === 'boolean') patch.desktopProtectSensitive = payload.protectSensitive;
     if (typeof payload.hotkey === 'string' && payload.hotkey.trim()) patch.desktopHotkey = payload.hotkey.trim();
+    if (payload.interactionMode === 'background' || payload.interactionMode === 'foreground') {
+      patch.desktopInteractionMode = payload.interactionMode;
+    }
+    if (typeof payload.maxActions === 'number' && Number.isFinite(payload.maxActions)) {
+      const current = readSettings().desktopBudget ?? { maxActions: 20, maxWallMs: 60000, maxUiaCalls: 120 };
+      patch.desktopBudget = { ...current, maxActions: Math.max(1, Math.round(payload.maxActions)) };
+    }
+    if (typeof payload.maxWallSeconds === 'number' && Number.isFinite(payload.maxWallSeconds)) {
+      const current = readSettings().desktopBudget ?? { maxActions: 20, maxWallMs: 60000, maxUiaCalls: 120 };
+      patch.desktopBudget = { ...(patch.desktopBudget ?? current), maxWallMs: Math.max(5, Math.round(payload.maxWallSeconds)) * 1000 };
+    }
+    if (typeof payload.yieldToUser === 'boolean') patch.desktopYieldToUser = payload.yieldToUser;
     writeSettings(patch);
+    // 交互模式变化需要重建门面：宿主启动参数（--background）只在建进程时给一次
+    if (patch.desktopInteractionMode && patch.desktopInteractionMode !== desktopControl.interactionMode) {
+      try {
+        desktopControl.dispose();
+      } catch {
+        /* 旧门面释放失败不影响重建 */
+      }
+      desktopControl = createDesktopControl();
+    }
     const hotkey = applyDesktopHotkey();
     return { ok: true, hotkeyState: hotkey, ...desktopSafetyState() };
   }

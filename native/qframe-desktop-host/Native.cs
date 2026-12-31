@@ -158,6 +158,12 @@ internal static class Native
     [DllImport("user32.dll")]
     public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, string l);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+
     [DllImport("kernel32.dll")]
     public static extern uint GetCurrentThreadId();
 
@@ -220,6 +226,37 @@ internal static class Native
             type = INPUT_KEYBOARD,
             u = new INPUTUNION { ki = new KEYBDINPUT { wScan = ch, dwFlags = KEYEVENTF_UNICODE | (up ? KEYEVENTF_KEYUP : 0) } },
         };
+    }
+
+    // ── 后台静默模式相关 ────────────────────────────────────
+    public const uint WM_KEYDOWN = 0x0100;
+    public const uint WM_KEYUP = 0x0101;
+    public const uint WM_CHAR = 0x0102;
+    public const uint WM_SETTEXT = 0x000C;
+    public const uint BELOW_NORMAL_PRIORITY_CLASS = 0x00004000;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct LASTINPUTINFO
+    {
+        public uint cbSize;
+        public uint dwTime;
+    }
+
+    [DllImport("user32.dll")]
+    public static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
+
+    [DllImport("kernel32.dll")]
+    public static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SetPriorityClass(IntPtr process, uint priorityClass);
+
+    /** 用户最近一次真实键鼠输入距今多少毫秒：后台任务靠它决定要不要让路 */
+    public static int IdleMs()
+    {
+        var info = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
+        if (!GetLastInputInfo(ref info)) return 0;
+        return unchecked((int)((uint)Environment.TickCount - info.dwTime));
     }
 }
 

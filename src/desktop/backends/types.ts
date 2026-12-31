@@ -40,6 +40,7 @@ export interface DesktopBackend {
 export const ACTION_SPEC: Record<string, { args: string[]; locked: boolean; timeout: number }> = {
   'sys.info': { args: [], locked: false, timeout: 15000 },
   'sys.capabilities': { args: [], locked: false, timeout: 15000 },
+  'sys.idle': { args: [], locked: false, timeout: 10000 },
   'screen.capture': { args: ['path', 'x', 'y', 'w', 'h'], locked: false, timeout: 25000 },
   'input.move': { args: ['x', 'y'], locked: true, timeout: 15000 },
   'input.click': { args: ['x', 'y', 'button', 'count'], locked: true, timeout: 20000 },
@@ -53,9 +54,32 @@ export const ACTION_SPEC: Record<string, { args: string[]; locked: boolean; time
   'uia.tree': { args: ['hwnd', 'title', 'depth'], locked: false, timeout: 20000 },
   'uia.find': { args: ['hwnd', 'title', 'name', 'automationId', 'type'], locked: false, timeout: 20000 },
   'uia.invoke': { args: ['hwnd', 'title', 'name', 'automationId', 'type', 'op', 'value'], locked: true, timeout: 20000 },
+  'uia.scroll': { args: ['hwnd', 'elementId', 'direction', 'amount'], locked: false, timeout: 15000 },
+  'uia.postkey': { args: ['hwnd', 'elementId', 'keys'], locked: true, timeout: 15000 },
   'clipboard.read': { args: [], locked: false, timeout: 15000 },
   'clipboard.write': { args: ['text'], locked: true, timeout: 15000 },
 };
+
+/**
+ * 会抢占焦点或注入真实鼠标键盘的动作：后台静默模式下必须拒绝。
+ * 这份集合与宿主 Actions.cs 里的 ForegroundOnly 必须保持一致（门禁有断言）。
+ */
+export const FOREGROUND_ACTIONS = new Set([
+  'input.move',
+  'input.click',
+  'input.drag',
+  'input.scroll',
+  'input.type',
+  'input.hotkey',
+  'window.focus',
+]);
+
+export function needsForeground(action: string): boolean {
+  return FOREGROUND_ACTIONS.has(action);
+}
+
+export type DesktopInteractionMode = 'background' | 'foreground';
+
 
 export function isLockedAction(action: string): boolean {
   return ACTION_SPEC[action]?.locked === true;

@@ -30,6 +30,8 @@ const control = new DesktopControl(path.join(root, 'scripts', 'desktop', 'deskto
   mode: 'auto',
   hostPath: path.join(root, 'resources', 'native', 'QFrame.DesktopHost.exe'),
   pipeName: `qframe-live-${Date.now()}`,
+  // 这条门禁要验证真实点击/键盘注入，显式开前台模式
+  interactionMode: 'foreground',
 });
 
 /** 只认标题里带 scratchName 的窗口；找不到就返回 null，绝不复用其它记事本窗口 */

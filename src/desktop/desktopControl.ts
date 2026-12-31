@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PipeBackend } from './backends/pipe.js';
 import { PowerShellBackend } from './backends/powershell.js';
-import { ACTION_SPEC, isLockedAction, type DesktopBackend, type DesktopResult, type DesktopStats } from './backends/types.js';
+import { ACTION_SPEC, isLockedAction, needsForeground, type DesktopBackend, type DesktopInteractionMode, type DesktopResult, type DesktopStats } from './backends/types.js';
 
 export type { DesktopResult, DesktopStats } from './backends/types.js';
 export { isLockedAction } from './backends/types.js';
@@ -32,6 +32,10 @@ export interface DesktopControlOptions {
   /** 宿主可执行文件路径（resources/native/QFrame.DesktopHost.exe） */
   hostPath?: string;
   pipeName?: string;
+  /** 交互模式：background＝绝不抢焦点/注入真实键鼠（默认）；foreground＝允许真实注入 */
+  interactionMode?: DesktopInteractionMode;
+  /** 宿主空闲多久自动退出（秒），0 表示常驻 */
+  idleExitSeconds?: number;
 }
 
 /** 这些错误说明「当前通道做不了」，可以换另一条通道再试一次 */
@@ -41,11 +45,28 @@ export class DesktopControl {
   private readonly powershell: PowerShellBackend;
   private readonly pipe: PipeBackend | null;
   private readonly mode: 'auto' | 'pipe' | 'powershell';
+  readonly interactionMode: DesktopInteractionMode;
 
   constructor(scriptPath: string, options: DesktopControlOptions = {}) {
     this.powershell = new PowerShellBackend(scriptPath);
-    this.pipe = options.hostPath ? new PipeBackend(options.hostPath, options.pipeName) : null;
+    this.interactionMode = options.interactionMode ?? (process.env.MCODEX_DESKTOP_MODE === 'foreground' ? 'foreground' : 'background');
+    this.pipe = options.hostPath
+      ? new PipeBackend(options.hostPath, options.pipeName, {
+          background: this.interactionMode === 'background',
+          idleExitSeconds: options.idleExitSeconds,
+        })
+      : null;
     this.mode = options.mode ?? 'auto';
+  }
+
+  /** 后台静默模式下，凡是需要前台/真实注入的动作在执行前就挡掉，绝不发往宿主 */
+  private blockedByMode(action: string): DesktopResult | null {
+    if (this.interactionMode !== 'background' || !needsForeground(action)) return null;
+    return {
+      ok: false,
+      errorCode: 'NEEDS_FOREGROUND',
+      error: `后台静默模式不允许 ${action}（会抢占焦点或注入真实鼠标键盘）；请改用 uia.invoke / uia.scroll / uia.postkey，或在设置里临时切到「允许前台」`,
+    };
   }
 
   get available(): boolean {
@@ -58,11 +79,15 @@ export class DesktopControl {
   }
 
   run(action: string, args: Record<string, unknown> = {}): Promise<DesktopResult> {
+    const blocked = this.blockedByMode(action);
+    if (blocked) return Promise.resolve(blocked);
     if (isLockedAction(action)) return this.runLocked(action, args);
     return this.dispatch(action, args, false);
   }
 
   runLocked(action: string, args: Record<string, unknown> = {}): Promise<DesktopResult> {
+    const blocked = this.blockedByMode(action);
+    if (blocked) return Promise.resolve(blocked);
     return this.dispatch(action, args, true);
   }
 

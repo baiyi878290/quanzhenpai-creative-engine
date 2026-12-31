@@ -54,6 +54,8 @@ const control = new DesktopControl(path.join(root, 'scripts', 'desktop', 'deskto
   mode: 'auto',
   hostPath: path.join(root, 'resources', 'native', 'QFrame.DesktopHost.exe'),
   pipeName: `qframe-sample-${token}`,
+  // 采样测的是真实点击与键盘注入，必须显式开前台模式（默认是后台静默）
+  interactionMode: 'foreground',
 });
 const registry = new AdapterRegistry(path.join(root, 'adapters'));
 registry.load();

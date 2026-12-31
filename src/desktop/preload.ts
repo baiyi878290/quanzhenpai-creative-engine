@@ -35,6 +35,10 @@ contextBridge.exposeInMainWorld('studio', {
     denyProcesses?: string[];
     protectSensitive?: boolean;
     hotkey?: string;
+    interactionMode?: 'background' | 'foreground';
+    maxActions?: number;
+    maxWallSeconds?: number;
+    yieldToUser?: boolean;
   } = {}) => ipcRenderer.invoke(CH_IPC.settingsDesktopPolicy, payload),
   apiConfigList: () => ipcRenderer.invoke(CH_IPC.settingsApiList),
   modelProviders: () => ipcRenderer.invoke(CH_IPC.settingsProviders),

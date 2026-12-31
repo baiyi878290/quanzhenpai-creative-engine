@@ -4229,9 +4229,13 @@ function paintDesktopSafety(res) {
   if (status) {
     const hotkeyState = res.hotkeyRegistered ? '热键已生效' : '热键未生效';
     const auditWrites = res.audit && typeof res.audit.writes === 'number' ? res.audit.writes : 0;
+    const modeLabel = res.interactionMode === 'foreground' ? '前台模式' : '后台静默';
+    const budget = res.budget || {};
+    const quota = `${budget.maxActions ?? 20} 动作 / ${Math.round((budget.maxWallMs ?? 60000) / 1000)}s`;
+    const idle = res.idleExitSeconds ?? 30;
     status.textContent = tripped
       ? `已急停：${res.killSwitch.reason || '手动触发'}`
-      : `${res.hotkey || '—'}（${hotkeyState}）· 审计 ${auditWrites} 条 · 通道 ${res.backend || '—'}`;
+      : `${res.hotkey || '—'}（${hotkeyState}）· ${modeLabel} · 配额 ${quota} · 审计 ${auditWrites} 条 · 通道 ${res.backend || '—'} · 宿主空闲 ${idle}s 退出`;
     status.classList.toggle('error', tripped);
   }
 }
@@ -4246,6 +4250,15 @@ async function paintDesktopPolicy() {
   try {
     const res = await call({ op: 'status' });
     paintDesktopSafety(res);
+    // 运行模式与配额：让用户能直接看到「现在是后台静默还是前台」
+    const interact = $('sDeskInteract');
+    if (interact && res && res.interactionMode) interact.value = res.interactionMode;
+    const maxActions = $('sDeskMaxActions');
+    if (maxActions && res && res.budget) maxActions.value = String(res.budget.maxActions ?? '');
+    const maxWall = $('sDeskMaxWall');
+    if (maxWall && res && res.budget) maxWall.value = String(Math.round((res.budget.maxWallMs ?? 60000) / 1000));
+    const yieldSel = $('sDeskYield');
+    if (yieldSel && res && typeof res.yieldToUser === 'boolean') yieldSel.value = res.yieldToUser ? 'on' : 'off';
     return res;
   } catch (err) {
     if (status) status.textContent = '读取失败：' + (err && err.message ? err.message : String(err));
@@ -4266,6 +4279,10 @@ $('sDeskSave').onclick = async () => {
       denyProcesses: splitProcessList($('sDeskDeny').value),
       protectSensitive: $('sDeskProtect').value === 'on',
       hotkey: $('sDeskHotkey').value.trim(),
+      interactionMode: $('sDeskInteract').value === 'foreground' ? 'foreground' : 'background',
+      maxActions: Number($('sDeskMaxActions').value) || undefined,
+      maxWallSeconds: Number($('sDeskMaxWall').value) || undefined,
+      yieldToUser: $('sDeskYield').value !== 'off',
     });
     paintDesktopSafety(res);
     if (status) {

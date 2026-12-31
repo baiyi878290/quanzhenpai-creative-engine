@@ -15,6 +15,10 @@ import type { DesktopControl } from '../desktop/desktopControl.js';
 import { DesktopPolicy, type PolicyDecision, type TargetInfo } from '../desktop/desktopPolicy.js';
 import { hashText, type DesktopAudit } from '../desktop/audit.js';
 import type { DesktopKillSwitch } from '../desktop/killSwitch.js';
+import type { DesktopInteractionMode } from '../desktop/backends/types.js';
+import { backgroundSafeActionType, countActionable, isUiaPoor, uiaPoorReason } from '../desktop/backgroundGuard.js';
+import { BudgetExceeded, DesktopBudget, type BudgetLimits } from '../desktop/budget.js';
+import { yieldToUser, type YieldOptions } from '../desktop/presence.js';
 import type { AgentTool, ToolContext } from './types.js';
 
 const SHOT_DIR = path.join(os.tmpdir(), 'mcodex-shots');
@@ -73,6 +77,12 @@ export async function resolveTarget(control: DesktopControl, hwnd: number): Prom
 export interface ComputerToolDeps {
   audit?: DesktopAudit;
   killSwitch?: DesktopKillSwitch;
+  /** 交互模式：默认跟随门面（background＝绝不抢焦点/注入真实键鼠） */
+  mode?: DesktopInteractionMode;
+  /** 单任务配额，默认 20 动作 / 60 秒 / 120 次界面查询 */
+  budget?: Partial<BudgetLimits>;
+  /** 用户正在输入时让路的参数 */
+  yieldOptions?: Partial<YieldOptions>;
 }
 
 export function createComputerTools(
@@ -80,6 +90,7 @@ export function createComputerTools(
   policy = new DesktopPolicy(),
   deps: ComputerToolDeps = {},
 ): AgentTool[] {
+  const mode: DesktopInteractionMode = deps.mode ?? control.interactionMode;
   const observeTool: AgentTool = {
     schema: {
       type: 'function',
@@ -196,12 +207,41 @@ export function createComputerTools(
       // 急停优先于一切：拒绝期间连只写的动作都不下发
       const guarded = deps.killSwitch?.guard();
       if (guarded) return guarded;
+      const budget = new DesktopBudget(deps.budget);
+      // 后台模式先确认目标窗口有没有可用语义树：没有就直接说明原因，绝不降级去点坐标
+      if (mode === 'background') {
+        const probe = await control.run('uia.observe', { ...windowArgs, depth: 5, diff: false, maxNodes: 160 });
+        if (probe.ok) {
+          const targets = Array.isArray(probe.targets) ? probe.targets : [];
+          const actionable = countActionable(targets);
+          if (isUiaPoor(actionable)) return uiaPoorReason(targets.length, actionable);
+        }
+      }
       for (let index = 0; index < actions.length; index += 1) {
         if (cancelled(ctx)) {
           log.push(`第 ${index + 1}/${actions.length} 步被取消`);
           break;
         }
         const action = actions[index];
+        // 后台静默：需要真实鼠标键盘的动作在执行前拒绝，并给出替代方案
+        const background = backgroundSafeActionType(String(action.type), mode);
+        if (!background.allowed) {
+          deps.audit?.record({
+            action: String(action.type), risk: 'write-high', decision: 'deny', ok: false,
+            hwnd: target.hwnd, title: target.title, process: target.process, note: `background:${background.reason}`,
+          });
+          log.push(`第 ${index + 1}/${actions.length} 步 ${action.type} 被拒绝：${background.reason}。建议：${background.suggestion}（后续未执行）`);
+          return log.join('\n');
+        }
+        try {
+          budget.spend('action');
+        } catch (err) {
+          deps.audit?.record({
+            action: String(action.type), risk: 'write-low', decision: 'deny', ok: false,
+            hwnd: target.hwnd, title: target.title, process: target.process, note: 'aborted:budget',
+          });
+          return `失败：${err instanceof BudgetExceeded ? err.detail : String(err)}`;
+        }
         // 分级策略：系统进程与敏感窗口的写操作在执行前拦下，白名单外的目标同样拒绝
         const decision: PolicyDecision = policy.evaluate(String(action.type), {
           ...target,
@@ -216,6 +256,8 @@ export function createComputerTools(
           log.push(`第 ${index + 1}/${actions.length} 步 ${action.type} 被拦截：${decision.reason}（后续未执行）`);
           return log.join('\n');
         }
+        // 后台模式给用户让路：用户刚动过键鼠就先等一会儿，避免和手头操作抢同一个界面
+        if (mode === 'background') await yieldToUser(control, deps.yieldOptions);
         const started = Date.now();
         const result = await executeOne(control, action, windowArgs);
         const elapsed = Date.now() - started;
@@ -276,6 +318,10 @@ export function createComputerTools(
     run: async (args, ctx) => {
       if (cancelled(ctx)) return '已取消';
       const op = String(args.op ?? '');
+      // 后台静默：focus 会把窗口顶到前台、launch 会弹出新窗口抢焦点，两者都拒绝
+      if (mode === 'background' && (op === 'focus' || op === 'launch')) {
+        return `失败：后台静默模式不允许 ${op}（${op === 'focus' ? '会把目标窗口顶到前台' : '新窗口会抢走焦点'}）；需要时请在设置 →「桌面操控权限」里临时切到「允许前台」`;
+      }
       if (op === 'reset_killswitch') {
         deps.killSwitch?.reset();
         deps.audit?.record({ action: 'killswitch.reset', ok: true });

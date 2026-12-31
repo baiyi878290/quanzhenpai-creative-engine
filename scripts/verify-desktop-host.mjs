@@ -42,8 +42,9 @@ async function bench(control, action, rounds) {
 
 check('宿主可执行文件存在', fs.existsSync(hostPath), hostPath);
 
-const pipeControl = new DesktopControl(script, { mode: 'pipe', hostPath, pipeName: `qframe-gate-${Date.now()}` });
-const psControl = new DesktopControl(script, { mode: 'powershell' });
+// 这两个门面测的是「通道本身」，必须显式用前台模式：默认已改为后台静默
+const pipeControl = new DesktopControl(script, { mode: 'pipe', hostPath, pipeName: `qframe-gate-${Date.now()}`, interactionMode: 'foreground' });
+const psControl = new DesktopControl(script, { mode: 'powershell', interactionMode: 'foreground' });
 
 try {
   const caps = await pipeControl.capabilities();

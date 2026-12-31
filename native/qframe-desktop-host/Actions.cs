@@ -13,12 +13,26 @@ internal static class Actions
     /** UIA 服务：宿主常驻，元素句柄与快照都留在本进程内 */
     private static readonly UiaService Uia = new();
 
+    /** 后台静默模式：为 true 时任何需要前台/真实注入的动作都直接拒绝（跨层硬保险） */
+    public static bool BackgroundMode { get; set; }
+
+    private static readonly HashSet<string> ForegroundOnly = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "input.move", "input.click", "input.drag", "input.scroll", "input.type", "input.hotkey", "window.focus",
+    };
+
     public static JsonObject Execute(string action, JsonObject args)
     {
+        if (BackgroundMode && ForegroundOnly.Contains(action))
+        {
+            throw new ActionException("NEEDS_FOREGROUND",
+                $"当前为后台静默模式，{action} 会抢占焦点或注入真实鼠标键盘，已拒绝；后台请改用 uia.invoke / uia.scroll / uia.postkey");
+        }
         return action switch
         {
             "sys.capabilities" => Capabilities(),
             "sys.info" => Info(),
+            "sys.idle" => new JsonObject { ["ok"] = true, ["idleMs"] = Native.IdleMs(), ["background"] = BackgroundMode },
             "screen.capture" => Capture(args),
             "input.move" => Move(args),
             "input.click" => Click(args),
@@ -34,6 +48,8 @@ internal static class Actions
             "uia.tree" => Uia.Tree(args),
             "uia.find" => Uia.Find(args),
             "uia.invoke" => Uia.Invoke(args),
+            "uia.scroll" => Uia.Scroll(args),
+            "uia.postkey" => PostKey(args),
             "clipboard.read" => new JsonObject { ["text"] = Clipboard.ContainsText() ? Clipboard.GetText() : string.Empty },
             "clipboard.write" => ClipboardWrite(args),
             _ => throw new ActionException("UNKNOWN_ACTION", $"未知动作：{action}"),
@@ -47,8 +63,33 @@ internal static class Actions
         ["ocr"] = false,
         ["sendinput"] = true,
         ["clipboard"] = true,
-        ["hostVersion"] = "1.0.0",
+        ["background"] = BackgroundMode,
+        ["hostVersion"] = "1.1.0",
     };
+
+    /** 后台投递按键：进步到控件原生 hwnd，不进系统输入队列，理论上不干扰用户 */
+    private static JsonObject PostKey(JsonObject args)
+    {
+        var spec = Str(args, "keys") ?? throw new ActionException("BAD_ARGS", "缺少 keys");
+        var target = Uia.NativeHandleOf(args, Int(args, "hwnd", 0));
+        if (target == IntPtr.Zero)
+        {
+            throw new ActionException("UNSUPPORTED_IN_HOST",
+                "控件没有原生窗口句柄，无法后台投递按键（UWP / Chromium 系应用常见）");
+        }
+        var (modifiers, key) = ParseHotkey(spec);
+        foreach (var vk in modifiers) Native.PostMessage(target, Native.WM_KEYDOWN, (IntPtr)vk, IntPtr.Zero);
+        Native.PostMessage(target, Native.WM_KEYDOWN, (IntPtr)key, IntPtr.Zero);
+        Native.PostMessage(target, Native.WM_KEYUP, (IntPtr)key, IntPtr.Zero);
+        for (var i = modifiers.Count - 1; i >= 0; i--) Native.PostMessage(target, Native.WM_KEYUP, (IntPtr)modifiers[i], IntPtr.Zero);
+        return new JsonObject
+        {
+            ["ok"] = true,
+            ["keys"] = spec,
+            ["target"] = target.ToInt64(),
+            ["background"] = true,
+        };
+    }
 
     /** 启动应用：只接受可执行文件路径或已注册的应用名（shell 解析） */
     private static JsonObject Launch(JsonObject args)

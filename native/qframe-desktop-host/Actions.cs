@@ -10,18 +10,11 @@ namespace QFrame.DesktopHost;
 
 internal static class Actions
 {
-    private static readonly HashSet<string> UiaActions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "uia.tree", "uia.find", "uia.invoke",
-    };
+    /** UIA 服务：宿主常驻，元素句柄与快照都留在本进程内 */
+    private static readonly UiaService Uia = new();
 
     public static JsonObject Execute(string action, JsonObject args)
     {
-        if (UiaActions.Contains(action))
-        {
-            throw new ActionException("UNSUPPORTED_IN_HOST", "UIA 动作尚未迁入宿主，请走 PowerShell 通道");
-        }
-
         return action switch
         {
             "sys.capabilities" => Capabilities(),
@@ -36,6 +29,11 @@ internal static class Actions
             "window.list" => WindowList(),
             "window.focus" => WindowFocus(args),
             "window.close" => WindowClose(args),
+            "app.launch" => Launch(args),
+            "uia.observe" => Uia.Observe(args),
+            "uia.tree" => Uia.Tree(args),
+            "uia.find" => Uia.Find(args),
+            "uia.invoke" => Uia.Invoke(args),
             "clipboard.read" => new JsonObject { ["text"] = Clipboard.ContainsText() ? Clipboard.GetText() : string.Empty },
             "clipboard.write" => ClipboardWrite(args),
             _ => throw new ActionException("UNKNOWN_ACTION", $"未知动作：{action}"),
@@ -45,12 +43,31 @@ internal static class Actions
     private static JsonObject Capabilities() => new()
     {
         ["platform"] = "win32",
-        ["uia"] = false,
+        ["uia"] = true,
         ["ocr"] = false,
         ["sendinput"] = true,
         ["clipboard"] = true,
         ["hostVersion"] = "1.0.0",
     };
+
+    /** 启动应用：只接受可执行文件路径或已注册的应用名（shell 解析） */
+    private static JsonObject Launch(JsonObject args)
+    {
+        var target = Str(args, "path") ?? Str(args, "app");
+        if (string.IsNullOrWhiteSpace(target)) throw new ActionException("BAD_ARGS", "缺少 path 或 app");
+        var arguments = Str(args, "args") ?? string.Empty;
+        try
+        {
+            var info = arguments.Length > 0
+                ? Process.Start(new ProcessStartInfo(target, arguments) { UseShellExecute = true })
+                : Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+            return new JsonObject { ["ok"] = true, ["pid"] = info?.Id ?? 0, ["target"] = target };
+        }
+        catch (Exception err)
+        {
+            throw new ActionException("LAUNCH_FAILED", err.Message);
+        }
+    }
 
     private static JsonObject Info()
     {
@@ -104,10 +121,24 @@ internal static class Actions
     private static JsonObject Capture(JsonObject args)
     {
         var path = Str(args, "path") ?? throw new ActionException("BAD_ARGS", "缺少 path");
-        int x = Int(args, "x", Native.GetSystemMetrics(Native.SM_XVIRTUALSCREEN));
-        int y = Int(args, "y", Native.GetSystemMetrics(Native.SM_YVIRTUALSCREEN));
-        int w = Int(args, "w", Native.GetSystemMetrics(Native.SM_CXVIRTUALSCREEN));
-        int h = Int(args, "h", Native.GetSystemMetrics(Native.SM_CYVIRTUALSCREEN));
+        var windowHwnd = Int(args, "hwnd", 0);
+        int x, y, w, h;
+        if (windowHwnd != 0)
+        {
+            // 指定窗口时只截它的矩形，图更小也更贴合"看这个界面"
+            if (!Native.GetWindowRect(new IntPtr(windowHwnd), out var rect)) throw new ActionException("WINDOW_NOT_FOUND", "窗口不存在");
+            x = rect.Left;
+            y = rect.Top;
+            w = rect.Right - rect.Left;
+            h = rect.Bottom - rect.Top;
+        }
+        else
+        {
+            x = Int(args, "x", Native.GetSystemMetrics(Native.SM_XVIRTUALSCREEN));
+            y = Int(args, "y", Native.GetSystemMetrics(Native.SM_YVIRTUALSCREEN));
+            w = Int(args, "w", Native.GetSystemMetrics(Native.SM_CXVIRTUALSCREEN));
+            h = Int(args, "h", Native.GetSystemMetrics(Native.SM_CYVIRTUALSCREEN));
+        }
         if (w <= 0 || h <= 0) throw new ActionException("BAD_ARGS", "截图区域尺寸非法");
         using var bitmap = new Bitmap(w, h);
         using (var graphics = Graphics.FromImage(bitmap))
@@ -138,7 +169,23 @@ internal static class Actions
     {
         var (down, up) = ButtonFlags(Str(args, "button") ?? "left");
         var count = Math.Clamp(Int(args, "count", 1), 1, 3);
-        Native.SetCursorPos(Int(args, "x", 0), Int(args, "y", 0));
+        int x, y;
+        if (args["elementId"] is not null)
+        {
+            // 语义点击：坐标由宿主按控件的可见矩形算，模型不用猜像素
+            (x, y) = Uia.CenterOf(args, Int(args, "hwnd", 0));
+        }
+        else
+        {
+            x = Int(args, "x", 0);
+            y = Int(args, "y", 0);
+        }
+        if (Bool(args, "dryRun", false))
+        {
+            // 只解析语义目标，不移动光标也不点击：门禁与排查用它验证定位是否正确
+            return new JsonObject { ["ok"] = true, ["x"] = x, ["y"] = y, ["dryRun"] = true };
+        }
+        Native.SetCursorPos(x, y);
         for (var i = 0; i < count; i++)
         {
             Native.mouse_event(down, 0, 0, 0, IntPtr.Zero);
@@ -170,7 +217,17 @@ internal static class Actions
 
     private static JsonObject Scroll(JsonObject args)
     {
-        Native.SetCursorPos(Int(args, "x", 0), Int(args, "y", 0));
+        int x, y;
+        if (args["elementId"] is not null)
+        {
+            (x, y) = Uia.CenterOf(args, Int(args, "hwnd", 0));
+        }
+        else
+        {
+            x = Int(args, "x", 0);
+            y = Int(args, "y", 0);
+        }
+        Native.SetCursorPos(x, y);
         var delta = Int(args, "delta", 120);
         Native.mouse_event(Native.MOUSEEVENTF_WHEEL, 0, 0, unchecked((uint)delta), IntPtr.Zero);
         return new JsonObject { ["ok"] = true, ["delta"] = delta };
@@ -179,6 +236,12 @@ internal static class Actions
     private static JsonObject TypeText(JsonObject args)
     {
         var text = Str(args, "text") ?? throw new ActionException("BAD_ARGS", "缺少 text");
+        if (args["elementId"] is not null)
+        {
+            // 先聚焦目标控件，再注入文本，避免打到上一个前台窗口
+            Uia.FocusById(args, Int(args, "hwnd", 0));
+            Thread.Sleep(60);
+        }
         foreach (var ch in text)
         {
             if (ch == '\n')
@@ -375,5 +438,12 @@ internal static class Actions
         var node = args[key];
         if (node is null) return fallback;
         return int.TryParse(node.ToString(), out var value) ? value : fallback;
+    }
+
+    private static bool Bool(JsonObject args, string key, bool fallback)
+    {
+        var node = args[key];
+        if (node is null) return fallback;
+        return bool.TryParse(node.ToString(), out var value) ? value : fallback;
     }
 }

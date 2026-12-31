@@ -47,7 +47,7 @@ const psControl = new DesktopControl(script, { mode: 'powershell' });
 
 try {
   const caps = await pipeControl.capabilities();
-  check('宿主返回能力清单', caps.platform === 'win32' && caps.uia === false, JSON.stringify(caps));
+  check('宿主返回能力清单', caps.platform === 'win32' && caps.uia === true, JSON.stringify(caps));
 
   const pipeInfo = await bench(pipeControl, 'sys.info', 100);
   check('宿主通道 sys.info 全部成功', !pipeInfo.failed, pipeInfo.failed ?? `${pipeInfo.times.length} 次`);
@@ -77,14 +77,53 @@ try {
   check('写动作串行（最大并发 1）', stats.maxConcurrent === 1, `maxConcurrent=${stats.maxConcurrent}`);
   check('stats 报出当前通道', stats.backend === 'pipe', stats.backend);
 
-  // UIA 尚未迁入宿主：必须自动回退到 PowerShell，而不是直接失败
-  const target = (pipeWindows.windows ?? []).find((item) => item.title);
-  if (target?.hwnd) {
-    const tree = await pipeControl.run('uia.tree', { hwnd: target.hwnd, depth: 1 });
-    check('宿主不支持的动作自动回退 PowerShell', Boolean(tree.ok) && Number(tree.count) >= 0,
-      tree.ok ? `节点 ${String(tree.count)}` : String(tree.error));
+  // UIA 已迁入宿主（P1）：观察 → 语义定位 → 增量 diff
+  check('宿主声明 UIA 能力', caps.uia === true, `uia=${String(caps.uia)}`);
+  const observed = await pipeControl.run('uia.observe', { depth: 4, diff: true });
+  const targets = Array.isArray(observed.targets) ? observed.targets : [];
+  check('uia.observe 返回语义树与可定位目标', Boolean(observed.ok) && Number(observed.count) > 0 && targets.length > 0,
+    `节点 ${String(observed.count)} / 目标 ${targets.length}`);
+  check('首轮观察标记为首次（不发增量）', observed.diff?.first === true, JSON.stringify(observed.diff));
+  const second = await pipeControl.run('uia.observe', { depth: 4, diff: true });
+  check('二次观察返回增量而非全量', second.diff?.first === false && Array.isArray(second.diff?.changed), JSON.stringify(second.diff));
+
+  // 语义定位：拿到的元素坐标必须落在窗口矩形内（不做任何输入注入）
+  const windowTarget = (pipeWindows.windows ?? []).find((item) => item.title);
+  if (windowTarget) {
+    const found = await pipeControl.run('uia.find', { hwnd: windowTarget.hwnd, name: String(windowTarget.title).slice(0, 24), depth: 3 });
+    const inside = found.ok && found.x >= windowTarget.x - 2 && found.y >= windowTarget.y - 2
+      && found.x + found.w <= windowTarget.x + windowTarget.w + 2 && found.y + found.h <= windowTarget.y + windowTarget.h + 2;
+    check('uia.find 定位到的元素在窗口矩形内', inside,
+      found.ok ? `元素 ${found.x},${found.y} ${found.w}×${found.h} / 窗口 ${windowTarget.x},${windowTarget.y} ${windowTarget.w}×${windowTarget.h}` : String(found.error));
+
+    // 语义点击解析（dryRun，不移动光标、不真正点击）：坐标必须落在元素中心附近
+    const resolved = await pipeControl.run('input.click', { elementId: found.id, hwnd: windowTarget.hwnd, dryRun: true });
+    const centerX = found.x + found.w / 2;
+    const centerY = found.y + found.h / 2;
+    check('按 elementId 解析出的点击坐标在元素中心', Boolean(resolved.ok) && Math.abs(resolved.x - centerX) <= 2 && Math.abs(resolved.y - centerY) <= 2,
+      resolved.ok ? `解析 ${resolved.x},${resolved.y} / 中心 ${centerX},${centerY}` : String(resolved.error));
   } else {
-    console.log('SKIP  没有可用窗口，跳过 UIA 回退检查');
+    console.log('SKIP  没有窗口，跳过语义定位检查');
+  }
+
+  // 新工具面：语义三件套必须存在，且只读路径能跑通
+  const { createComputerTools } = await import('../src/tools/computer.ts');
+  const computerTools = createComputerTools(pipeControl);
+  check('语义工具面包含 observe/act/app', computerTools.map((tool) => tool.schema.function.name).join(',') === 'computer_observe,computer_act,computer_app',
+    computerTools.map((tool) => tool.schema.function.name).join(','));
+  const observeTool = computerTools.find((tool) => tool.schema.function.name === 'computer_observe');
+  const observable = await observeTool.run({ depth: 3, diff: false }, {});
+  check('computer_observe 输出可读语义树', typeof observable === 'string' && observable.includes('节点') && !observable.startsWith('失败'),
+    String(observable).split('\n')[0].slice(0, 60));
+  const appTool = computerTools.find((tool) => tool.schema.function.name === 'computer_app');
+  const listed = await appTool.run({ op: 'list' }, {});
+  check('computer_app list 返回窗口清单', typeof listed === 'string' && /^\d+/.test(listed.trim()), String(listed).split('\n')[0].slice(0, 50));
+
+  // UIA 动作不再触发跨通道回退（宿主自己就能做）
+  if (windowTarget) {
+    const tree = await pipeControl.run('uia.tree', { hwnd: windowTarget.hwnd, depth: 1 });
+    check('UIA 动作由宿主直接完成', Boolean(tree.ok) && Number(tree.count) >= 0 && pipeControl.stats().backend === 'pipe',
+      `节点 ${String(tree.count)}`);
   }
 
   // 宿主缺失时必须仍可用（纯 PowerShell 兜底）

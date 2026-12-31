@@ -52,18 +52,25 @@ JSON Lines over `\\.\pipe\<name>`，一行一请求、一行一响应，写动�
 
 | 动作 | 说明 |
 |---|---|
-| `sys.capabilities` | 能力协商（当前 `uia:false`，UIA 仍走 PowerShell） |
+| `sys.capabilities` | 能力协商（`uia:true`、`ocr:false`） |
 | `sys.info` | 光标、虚拟屏幕、前台窗口、显示器列表 |
-| `screen.capture` | GDI 截屏存 PNG（可指定区域） |
+| `screen.capture` | GDI 截屏存 PNG（可指定区域，或传 `hwnd` 只截该窗口） |
 | `input.move/click/drag/scroll/type/hotkey` | SendInput + mouse_event 系统级注入 |
+| `input.click` / `input.scroll` / `input.type` | 支持 `elementId`：按控件矩形定位（`dryRun:true` 只解析坐标不动作） |
 | `window.list/focus/close` | 按进程主窗口枚举，与 PowerShell 通道口径一致 |
+| `app.launch` | 用 shell 启动可执行文件/应用名/URI（不做命令拼接） |
+| `uia.observe` | 语义树 + 可定位目标（`elementId`）+ 相对上次的增量 diff |
+| `uia.tree/find/invoke` | 兼容旧接口；`invoke` 支持 invoke/setvalue/focus/gettext/toggle/expand/collapse/select |
 | `clipboard.read/write` | .NET 剪贴板 |
 
-UIA（`uia.tree/find/invoke`）按计划在 P1 迁入，当前由 PowerShell 通道提供；
-客户端遇到 `UNSUPPORTED_IN_HOST` 会自动切换，不需要调用方感知。
+`element_id` 由图元身份（RuntimeId 或 automationId+name+controlType）哈希得到，窗口移动不会失效；
+元素句柄保留在宿主内存里，模型只传 id。
 
 ## 注意
 
 - 进程以 `PER_MONITOR_AWARE_V2` 启动，多屏不同缩放下坐标与真实像素一致。
 - `window.list` 每个进程只报主窗口（`MainWindowHandle`），与旧通道同口径。
 - 宿主被结束或崩溃时，客户端 30 秒内自动降级到 PowerShell，之后自动重连。
+- **Chromium 系窗口默认只暴露很少节点**（未开无障碍时通常 5–8 个），需要完整控件树时
+  要目标应用开启 accessibility；这是 UIA 的固有限制，不是宿主缺陷。
+- UIA 调用全部在宿主主线程（STA）执行，与输入注入同一线程，避免跨线程 COM 封送。

@@ -73,6 +73,7 @@ import { DesktopControl } from './desktopControl.js';
 import type { DesktopSelfTestKind } from './desktopControl.js';
 import { MCP_CATALOG } from './mcpCatalog.js';
 import { createDesktopTools } from '../tools/desktop.js';
+import { createComputerTools } from '../tools/computer.js';
 import { BOX3D_TOOLS } from '../tools/box3d.js';
 import type { AssistantPermission, AssistantSettings } from './assistant/types.js';
 import { DesktopPet, DEFAULT_PET_SETTINGS, PET_SIZES, type PetSettings } from './pet.js';
@@ -193,6 +194,8 @@ interface Settings {
   hardwareAcceleration: boolean;
   /** 原生桌面能力（截屏/鼠标/键盘/窗口/UIA）总开关，默认开启 */
   nativeEnabled: boolean;
+  /** 兼容开关：恢复旧的坐标式 desktop_* 工具（默认关闭，语义工具面优先） */
+  legacyDesktopTools?: boolean;
   presetBindings: Record<string, PresetBinding>;
   presetDefaults: PresetDefaults;
   canvasPrefs: CanvasPrefs;
@@ -619,7 +622,12 @@ function nativeEnabled(): boolean {
 
 function nativeTools(): AgentTool[] {
   // 3D-BOX 与桌面能力同开关：都是「助手能直接操作本机」的能力面
-  return nativeEnabled() ? [...createDesktopTools(desktopControl), ...BOX3D_TOOLS] : [];
+  if (!nativeEnabled()) return [];
+  // 默认下线旧的 desktop_*（坐标式），避免和语义工具面同时出现在模型面前；
+  // legacyDesktopTools 开关用于快速回到旧行为
+  const tools = createComputerTools(desktopControl);
+  const legacy = readSettings().legacyDesktopTools === true ? createDesktopTools(desktopControl) : [];
+  return [...tools, ...legacy, ...BOX3D_TOOLS];
 }
 
 /** 设置页与 info() 用的能力清单：只报脚本是否存在 + 总开关，具体可用性靠自检 */

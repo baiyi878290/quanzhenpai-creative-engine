@@ -151,6 +151,12 @@ internal static class Program
         {
             ("sys.info", () => Actions.Execute("sys.info", new JsonObject()).ToJsonString()),
             ("window.list", () => $"windows={Actions.Execute("window.list", new JsonObject())["windows"]?.AsArray().Count ?? 0}"),
+            ("uia.observe", () =>
+            {
+                var observed = Actions.Execute("uia.observe", new JsonObject { ["depth"] = 4, ["diff"] = false, ["maxNodes"] = 120 });
+                var targets = observed["targets"]?.AsArray().Count ?? 0;
+                return $"前景窗口「{observed["title"]}」节点 {observed["count"]}，可定位目标 {targets}";
+            }),
             ("clipboard", () =>
             {
                 var token = "QFRAME-" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();

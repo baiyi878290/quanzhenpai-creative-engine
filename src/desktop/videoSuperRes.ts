@@ -772,6 +772,9 @@ export async function videoSuperRes(options: VideoSuperResOptions): Promise<Vide
       '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${outW}x${outH}`, '-r', String(info.fps), '-i', 'pipe:0',
       '-i', input,
       '-map', '0:v:0', '-map', '1:a?',
+      // 只处理部分帧（maxFrames）时必须按视频实际时长裁掉音轨，
+      // 否则容器时长会由完整音轨决定，产出一个「0.5 秒画面 + 42 秒声音」的坏文件
+      '-t', (limitFrames / info.fps).toFixed(3),
       '-c:v', 'libx264', '-crf', '16', '-preset', 'veryfast', '-pix_fmt', 'yuv420p',
       '-c:a', 'copy', '-movflags', '+faststart',
       output,

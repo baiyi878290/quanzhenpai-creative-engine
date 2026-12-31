@@ -2312,6 +2312,107 @@ async function main() {
       Boolean(lightSkin.nodeBg === 'rgb(255, 255, 255)' && !/\b([3-9]\d|1\d\d)px\b/.test(lightSkin.nodeShadow)),
       `${lightSkin.nodeBg} / ${lightSkin.nodeShadow}`);
 
+    // ── 断开连线：单条 / 批量 / 节点删除联动 ──
+    const edgeSeed = { ...SEED, edges: [{ id: 'e1', from: 'n1', to: 'n2' }, { id: 'e2', from: 'n2', to: 'n3' }] };
+    const loadEdges = async () => {
+      // 前面的用例可能切换过当前画布（新建/保存到其他画布），这里先绑回本项目再写入
+      await cdp.evaluate(`(() => {
+        try { state.current = { id: ${JSON.stringify(project.id)}, name: 'verify_canvas_parity' }; } catch {}
+        return true;
+      })()`);
+      await cdp.evaluate(`api.canvasSave(${JSON.stringify(project.id)}, ${JSON.stringify(edgeSeed)})`);
+      // 前面的用例可能通过「连线」菜单把连线显示关掉，断开测试前确保是开启状态
+      await cdp.evaluate(`(async () => {
+        await window.mcodexCanvas.reload();
+        state.info = state.info || {};
+        state.info.canvasPrefs = Object.assign({}, state.info.canvasPrefs || {}, { showEdges: true });
+        window.mcodexCanvas.applyPrefs();
+        return true;
+      })()`);
+      await sleep(650);
+      return cdp.evaluate(`(() => {
+        const svg = document.getElementById('cvEdges');
+        return {
+          dom: document.querySelectorAll('#cvEdgeLayer path.cv-edge').length,
+          groups: document.querySelectorAll('#cvEdgeLayer > g').length,
+          anyPath: document.querySelectorAll('#cvEdgeLayer path').length,
+          svgDisplay: svg ? getComputedStyle(svg).display : 'missing',
+          nodes: document.querySelectorAll('.cv-node').length,
+          showEdges: Boolean(state.info && state.info.canvasPrefs && state.info.canvasPrefs.showEdges),
+        };
+      })()`);
+    };
+
+    const edgeRendered = await loadEdges();
+    check('连线渲染为可交互元素', edgeRendered.dom === 2, JSON.stringify(edgeRendered));
+
+    // 1) 点选单条 + Delete 键断开
+    const edgePicked = await cdp.evaluate(`(() => {
+      const paths = [...document.querySelectorAll('#cvEdgeLayer path.cv-edge')];
+      paths[0].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      return document.querySelectorAll('#cvEdgeLayer path.cv-edge.selected').length;
+    })()`);
+    await cdp.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))`);
+    await sleep(340);
+    const edgeLeft = await cdp.evaluate(`document.querySelectorAll('#cvEdgeLayer path.cv-edge').length`);
+    check('点选连线后 Delete 断开单条', edgePicked === 1 && edgeLeft === 1, JSON.stringify({ picked: edgePicked, left: edgeLeft }));
+
+    // 数据同步：等自动保存落盘后重新读盘，渲染与磁盘数据必须一致
+    await sleep(1800);
+    await cdp.evaluate(`(async () => { await window.mcodexCanvas.reload(); return true; })()`);
+    await sleep(650);
+    const edgePersisted = await cdp.evaluate(`document.querySelectorAll('#cvEdgeLayer path.cv-edge').length`);
+    check('断开结果已写入画布数据（重载后仍为 1 条）', edgePersisted === 1, `edges=${edgePersisted}`);
+
+    // 2) Shift 多选后一次断开
+    await loadEdges();
+    const edgeMulti = await cdp.evaluate(`(() => {
+      const paths = [...document.querySelectorAll('#cvEdgeLayer path.cv-edge')];
+      paths[0].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      paths[1].dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
+      return document.querySelectorAll('#cvEdgeLayer path.cv-edge.selected').length;
+    })()`);
+    await cdp.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))`);
+    await sleep(340);
+    const edgeBatch = await cdp.evaluate(`({
+      edges: document.querySelectorAll('#cvEdgeLayer path.cv-edge').length,
+      tip: (document.body.textContent || '').includes('已断开 2 条连线'),
+    })`);
+    check('批量选中多条后一次断开并同步数据', edgeMulti === 2 && edgeBatch.edges === 0 && edgeBatch.tip, JSON.stringify({ multi: edgeMulti, batch: edgeBatch }));
+
+    // 3) 端点断开入口：hover 两端浮现的按钮点击后断开该条
+    await loadEdges();
+    await cdp.evaluate(`(() => {
+      const endpoint = document.querySelector('#cvEdgeLayer .cv-edge-endpoint');
+      endpoint.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      return true;
+    })()`);
+    await sleep(340);
+    const edgeByEndpoint = await cdp.evaluate(`document.querySelectorAll('#cvEdgeLayer path.cv-edge').length`);
+    check('端点断开入口可断开单条', edgeByEndpoint === 1, `edges=${edgeByEndpoint}`);
+
+    // 4) 节点删除时关联连线自动断开
+    await loadEdges();
+    const edgeNodeSel = await cdp.evaluate(`(() => {
+      const node = document.querySelector('.cv-node[data-id="n2"]');
+      const box = node.getBoundingClientRect();
+      const opts = { bubbles: true, button: 0, clientX: box.left + 24, clientY: box.top + 14 };
+      node.dispatchEvent(new PointerEvent('pointerdown', opts));
+      node.dispatchEvent(new MouseEvent('mousedown', opts));
+      node.dispatchEvent(new MouseEvent('mouseup', opts));
+      node.dispatchEvent(new MouseEvent('click', opts));
+      return document.querySelectorAll('.cv-node.sel').length;
+    })()`);
+    await sleep(180);
+    await cdp.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))`);
+    await sleep(340);
+    const edgeLinked = await cdp.evaluate(`({
+      edges: document.querySelectorAll('#cvEdgeLayer path.cv-edge').length,
+      nodes: document.querySelectorAll('.cv-node').length,
+    })`);
+    check('删除节点时关联连线自动断开', edgeNodeSel === 1 && edgeLinked.edges === 0 && edgeLinked.nodes === 2,
+      JSON.stringify({ selected: edgeNodeSel, ...edgeLinked }));
+
     check('无渲染脚本异常', cdp.errors.length === 0, cdp.errors.slice(0, 2).join(' / '));
   } finally {
     if (cdp) {

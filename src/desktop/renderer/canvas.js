@@ -317,6 +317,8 @@
     edges: [],
     sizes: {},
     sel: new Set(),
+    /* 选中的连线：与节点选中互斥，支持多选后统一断开 */
+    edgeSel: new Set(),
     loadedFor: null,
     clipboard: null,
     history: [],
@@ -5978,6 +5980,8 @@
     document.querySelectorAll('.cv-node').forEach((el) => {
       el.classList.toggle('sel', cv.sel.has(el.dataset.id));
     });
+    // 节点与连线选中互斥：选中节点时放弃连线选中，避免删除键删错对象
+    if (cv.sel.size) cv.edgeSel.clear();
     updateSelbar();
     drawGroups();
     updateGroupPanel();
@@ -6892,11 +6896,72 @@
     return `M ${a.x + o} ${a.y + o} C ${a.x + o + dx} ${a.y + o}, ${b.x + o - dx} ${b.y + o}, ${b.x + o} ${b.y + o}`;
   }
 
+  /** 清理已不存在的连线选中项（节点被删、撤销、载入新画布后都会发生） */
+  function pruneEdgeSel() {
+    if (!cv.edgeSel.size) return;
+    const alive = new Set(cv.edges.map((edge) => edge.id));
+    [...cv.edgeSel].forEach((id) => {
+      if (!alive.has(id)) cv.edgeSel.delete(id);
+    });
+  }
+
+  /** 点选连线：普通点击单选，Shift/Ctrl/⌘ 点击追加或取消；与节点选中互斥 */
+  function toggleEdgeSelection(edgeId, additive) {
+    if (!additive) {
+      const only = cv.edgeSel.size === 1 && cv.edgeSel.has(edgeId);
+      cv.edgeSel.clear();
+      if (!only) cv.edgeSel.add(edgeId);
+    } else if (cv.edgeSel.has(edgeId)) {
+      cv.edgeSel.delete(edgeId);
+    } else {
+      cv.edgeSel.add(edgeId);
+    }
+    if (cv.edgeSel.size) cv.sel.clear();
+    applySelection();
+    drawEdges();
+    updateSelbar();
+  }
+
+  /**
+   * 断开连线：先播淡出动画再改数据，保证画面与数据同时收敛。
+   * 批量传入多个 id 时统一提交，只触发一次历史快照与一次保存。
+   */
+  function detachEdges(ids) {
+    const set = new Set(ids);
+    const removed = cv.edges.filter((edge) => set.has(edge.id));
+    if (!removed.length) return 0;
+    const paths = [...layer().querySelectorAll('path.cv-edge')].filter((path) => set.has(path.dataset.edgeId));
+    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const commit = () => {
+      cv.edges = cv.edges.filter((edge) => !set.has(edge.id));
+      set.forEach((id) => cv.edgeSel.delete(id));
+      drawEdges();
+      pushHistory();
+      scheduleSave();
+      applySelection();
+      updateSelbar();
+      toast(removed.length > 1 ? `已断开 ${removed.length} 条连线` : '已断开连线');
+      // 断开后画布可能已空，此时回到初始视图，避免停留在空白区域
+      if (!cv.nodes.length && !cv.edges.length) {
+        cv.view = { x: 40, y: 40, k: 1 };
+        applyView();
+      }
+    };
+    if (reduceMotion || !paths.length) {
+      commit();
+      return removed.length;
+    }
+    paths.forEach((path) => path.classList.add('cv-edge-out'));
+    setTimeout(commit, 180);
+    return removed.length;
+  }
+
   function drawEdges() {
     // 节点位置/尺寸变化后重新判定小地图是否需要让位（内部已按帧合并）
     updateMiniAvoidance();
     const g = layer();
     g.innerHTML = '';
+    pruneEdgeSel();
     if (!canvasPrefs().showEdges) return;
     if (ensureSettings().edges === 'hidden') return;
     cv.edges.forEach((edge) => {
@@ -6905,16 +6970,65 @@
       if (!from || !to) return;
       // 任一端被隐藏时，连线一起隐藏
       if (!isNodeVisible(from) || !isNodeVisible(to)) return;
+      const start = portPos(from, 'out');
+      const end = portPos(to, 'in');
+      const selected = cv.edgeSel.has(edge.id);
+      const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      group.setAttribute('class', `cv-edge-group${selected ? ' selected' : ''}`);
+      group.dataset.edgeId = edge.id;
+
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      path.setAttribute('d', curve(portPos(from, 'out'), portPos(to, 'in')));
+      path.setAttribute('d', curve(start, end));
+      path.setAttribute('class', `cv-edge${selected ? ' selected' : ''}`);
+      path.dataset.edgeId = edge.id;
       path.style.pointerEvents = 'stroke';
-      path.addEventListener('dblclick', () => {
-        cv.edges = cv.edges.filter((x) => x.id !== edge.id);
-        drawEdges();
-        pushHistory();
-        scheduleSave();
+      path.addEventListener('click', (event) => {
+        event.stopPropagation();
+        toggleEdgeSelection(edge.id, event.shiftKey || event.metaKey || event.ctrlKey);
       });
-      g.appendChild(path);
+      path.addEventListener('dblclick', (event) => {
+        event.stopPropagation();
+        detachEdges([edge.id]);
+      });
+      group.appendChild(path);
+
+      // 两端节点交互区各一个断开入口：hover 连线时浮现，点击断开这一条
+      [['out', start], ['in', end]].forEach(([side, point]) => {
+        const endpoint = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+        endpoint.setAttribute('class', 'cv-edge-endpoint');
+        endpoint.dataset.edgeId = edge.id;
+        endpoint.dataset.end = String(side);
+        endpoint.setAttribute('transform', `translate(${point.x},${point.y})`);
+        const ring = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        ring.setAttribute('r', '7');
+        const cross = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        cross.setAttribute('d', 'M-2.6,-2.6 L2.6,2.6 M2.6,-2.6 L-2.6,2.6');
+        endpoint.append(ring, cross);
+        endpoint.addEventListener('click', (event) => {
+          event.stopPropagation();
+          detachEdges([edge.id]);
+        });
+        group.appendChild(endpoint);
+      });
+
+      // 选中态在中点给出一个断开按钮，便于不确定按哪个键时直接点
+      const mid = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
+      const kill = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      kill.setAttribute('class', 'cv-edge-kill');
+      kill.dataset.edgeId = edge.id;
+      kill.setAttribute('transform', `translate(${mid.x},${mid.y})`);
+      const killRing = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      killRing.setAttribute('r', '8');
+      const killCross = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      killCross.setAttribute('d', 'M-3,-3 L3,3 M3,-3 L-3,3');
+      kill.append(killRing, killCross);
+      kill.addEventListener('click', (event) => {
+        event.stopPropagation();
+        detachEdges([edge.id]);
+      });
+      group.appendChild(kill);
+
+      g.appendChild(group);
     });
   }
 
@@ -14599,6 +14713,11 @@
       return;
     }
     if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (cv.edgeSel.size) {
+        e.preventDefault();
+        detachEdges([...cv.edgeSel]);
+        return;
+      }
       if (!cv.sel.size) return;
       e.preventDefault();
       const removable = new Set(cv.nodes.filter((n) => cv.sel.has(n.id) && !n.locked).map((n) => n.id));
@@ -14613,6 +14732,7 @@
     }
     if (e.key === 'Escape') {
       cv.sel.clear();
+      cv.edgeSel.clear();
       applySelection();
       closeMenu();
     }

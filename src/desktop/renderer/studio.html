@@ -530,6 +530,18 @@
   .cv-edges{position:absolute;left:-5000px;top:-5000px;width:10000px;height:10000px;overflow:visible;pointer-events:none}
   .cv-edges path{fill:none;stroke:var(--cv-edge);stroke-width:var(--cv-edge-width);stroke-linecap:round}
   .cv-edges path.temp{stroke:var(--cv-edge-active);stroke-dasharray:6 6}
+  /* 连线断开：hover 提示、选中高亮、端点/中点入口与淡出动画 */
+  .cv-edge-group{transition:opacity .18s ease}
+  .cv-edge-group:hover path.cv-edge{stroke:var(--accent-line);stroke-width:calc(var(--cv-edge-width) + 1px)}
+  .cv-edges path.cv-edge.selected{stroke:var(--accent);stroke-width:calc(var(--cv-edge-width) + 1.4px)}
+  .cv-edges path.cv-edge-out{opacity:0;stroke-dasharray:5 5}
+  .cv-edge-endpoint,.cv-edge-kill{opacity:0;pointer-events:all;cursor:pointer;transition:opacity .15s ease}
+  .cv-edge-endpoint circle,.cv-edge-kill circle{fill:var(--panel);stroke:var(--accent);stroke-width:1.2}
+  .cv-edge-endpoint path,.cv-edge-kill path{fill:none;stroke:var(--accent);stroke-width:1.8;stroke-linecap:round}
+  .cv-edge-group:hover .cv-edge-endpoint{opacity:1}
+  .cv-edge-group.selected .cv-edge-kill{opacity:1}
+  .cv-edge-endpoint:hover circle,.cv-edge-kill:hover circle{fill:var(--accent);stroke:var(--accent)}
+  .cv-edge-endpoint:hover path,.cv-edge-kill:hover path{stroke:var(--panel)}
   .cv-groups,.cv-guides{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none}
   .cv-group-frame{position:absolute;border:1px dashed #6a5b3c;border-radius:12px;z-index:0}
   .cv-guides i{position:absolute;background:var(--cv-guide);opacity:.9;z-index: var(--z-max)}

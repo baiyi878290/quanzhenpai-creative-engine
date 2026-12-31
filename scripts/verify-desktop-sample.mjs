@@ -124,13 +124,17 @@ async function dismissDialogs() {
   }
   return dialogs.length;
 }
-/** 清掉以前采样/诊断留下的临时目录窗口，避免它们抢焦点、污染窗口列表 */
+/** 清掉以前采样/诊断留下的临时窗口，避免它们抢焦点、污染窗口列表 */
 async function cleanupStale(onlyToken) {
   const pattern = onlyToken ? new RegExp(`^(qframe-sample-${onlyToken}|probe-)`) : /^(qframe-sample-|probe-)/;
   let closed = 0;
   for (const win of await windows()) {
-    if (!String(win.process || '').toLowerCase().includes('explorer')) continue;
-    if (!pattern.test(String(win.title || ''))) continue;
+    const process = String(win.process || '').toLowerCase();
+    const title = String(win.title || '');
+    const staleExplorer = process.includes('explorer') && pattern.test(title);
+    // 记事本实例用 sample-<token>.txt 命名；标题可能带 * 未保存标记，也可能是上次失败留下的恢复标签页
+    const staleNotepad = process.includes('notepad') && /sample-[a-z0-9]+\.txt/i.test(title);
+    if (!staleExplorer && !staleNotepad) continue;
     await control.runLocked('window.close', { hwnd: win.hwnd });
     closed += 1;
   }
@@ -151,14 +155,16 @@ async function closeInstance(win, launchedPid) {
   if (own) {
     await control.runLocked('window.close', { hwnd: win.hwnd });
   } else {
-    await ensureForeground(win.hwnd);
-    await control.runLocked('input.hotkey', { keys: 'ctrl+w' });
+    // 可能是用户已有实例的标签页：确认前台是自己之后只关标签，抢不到前台就留着并示警
+    const focused = await ensureForeground(win.hwnd);
+    if (focused) await control.runLocked('input.hotkey', { hwnd: win.hwnd, keys: 'ctrl+w' });
+    else console.log(`⚠ 抢不到前台，未关闭共享窗口 ${win.hwnd}「${win.title}」（请手动关闭该标签页）`);
   }
   await sleep(900);
   // 有未保存内容时会弹保存框：只对「不保存」按一次
-  for (const title of ['记事本', noteName]) {
+  for (const title of ['记事本', 'Notepad', noteName]) {
     const dialog = await windowByTitle('notepad', title, 1500);
-    if (!dialog) continue;
+    if (!dialog || Number(dialog.hwnd) === Number(win.hwnd)) continue;
     const observed = await control.run('uia.observe', { hwnd: dialog.hwnd, depth: 6, diff: false });
     const buttons = (Array.isArray(observed.targets) ? observed.targets : []).filter((item) => item.role === 'button');
     const discard = buttons.find((item) => /不保存|Don'?t save|否/i.test(String(item.name)));
@@ -401,16 +407,23 @@ try {
   check('采样过程未异常', false, err instanceof Error ? err.message : String(err));
 } finally {
   // ── 收尾 ────────────────────────────────────────────────
+  // 每一步单独兜住：收尾里任何一步抛错都不能把「关窗口」跳过去，否则会留下实例
   try {
     if (noteWin) {
       await ensureForeground(noteWin.hwnd);
       await clearDoc(noteWin.hwnd);
-      await closeInstance(noteWin, notePid);
     }
-  } catch { /* 收尾失败不覆盖主结论 */ }
+  } catch { /* 清空失败不影响关窗 */ }
+  try {
+    if (noteWin) await closeInstance(noteWin, notePid);
+  } catch (err) {
+    console.log(`⚠ 记事本实例可能未关闭：${err instanceof Error ? err.message : String(err)}`);
+  }
   try {
     if (exploWin) await closeInstance(exploWin, exploPid);
-  } catch { /* 同上 */ }
+  } catch (err) {
+    console.log(`⚠ 资源管理器实例可能未关闭：${err instanceof Error ? err.message : String(err)}`);
+  }
   try {
     await cleanupStale(token);
   } catch { /* 收尾清理失败不影响结论 */ }

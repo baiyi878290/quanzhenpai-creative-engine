@@ -179,7 +179,6 @@
         { name: '小云雀 · 擦字幕', kind: 'cli', preset: 'xyq-erase-subtitle' },
         { name: '小云雀 · 营销生成', kind: 'cli', preset: 'xyq-marketing-generate' },
         { name: '小云雀 · 营销上传', kind: 'cli', preset: 'xyq-marketing-upload' },
-        { name: '小云雀 · 查询结果', kind: 'cli', preset: 'xyq-query-result' },
         { name: '小云雀 · 线程详情', kind: 'cli', preset: 'xyq-thread' },
         { name: '小云雀 · 线程文件', kind: 'cli', preset: 'xyq-thread-files' },
         { name: '小云雀 · 下载结果', kind: 'cli', preset: 'xyq-download' },
@@ -1191,7 +1190,8 @@
     // 营销查询要同时给 --thread-id 与 --run-id，单支 {{input}} 填不满两个参数，故不做预设（用通用命令节点）
     'xyq-credits': { title: '小云雀 · 查余额', args: 'get-credit-balance' },
     'xyq-marketing-credits': { title: '小云雀 · 营销余额', args: 'marketing balance' },
-    'xyq-query-result': { title: '小云雀 · 查询结果', args: 'query-result --run-id "{{input}}"' },
+    // 查询结果撤掉：query-result 实测强制要求 --thread-id、--run-id、--download-dir 三个参数，
+    // 一支 {{input}} 填不满，做成节点必然报错（要查结果用「线程详情」，输出里带成片 Download 链接）
     'xyq-thread': { title: '小云雀 · 线程详情', args: 'get-thread --thread-id "{{input}}"' },
     'xyq-thread-files': { title: '小云雀 · 线程文件', args: 'list-thread-file --thread-id "{{input}}"' },
     // 下载接口强制要求 --output-path 且必须指向文件（传目录会被拒），一支 {{input}} 填不满两个参数，

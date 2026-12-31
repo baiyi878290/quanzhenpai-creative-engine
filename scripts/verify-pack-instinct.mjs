@@ -8,6 +8,7 @@
  * 跑法：node scripts/verify-pack-instinct.mjs
  * 可用 AGENT_PACK 指定包目录，缺省取与本仓库同级的 quanzhenpai-studio。
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import { instinctOf, loadPack } from '../src/pack/loader.ts';
 
@@ -89,6 +90,55 @@ check('instinctOf 命中与未命中', () => {
 check('非法目录返回 null 而不抛错', () => {
   assert(loadPack(path.join(packRoot, 'references')) === null, '非包目录应返回 null');
   return 'references/ 被正确判为非包';
+});
+
+// ------------------------------------------------- II-1 岗→判据/门禁映射 / PC-1 前置判定
+
+check('II-1 覆盖 46 岗且与 agents/*.md 一致', () => {
+  const rows = pack.instinctIndex ?? [];
+  assert(rows.length === 46, `II-1 解析出 ${rows.length} 行，期望 46（列数不是 7 的行会被跳过）`);
+  const agents = fs
+    .readdirSync(path.join(packRoot, 'agents'))
+    .filter((file) => file.endsWith('.md'))
+    .map((file) => file.slice(0, -3));
+  const rowIds = new Set(rows.map((row) => row.roleId));
+  const agentIds = new Set(agents);
+  const missing = [...agentIds].filter((id) => !rowIds.has(id));
+  const extra = [...rowIds].filter((id) => !agentIds.has(id));
+  assert(!missing.length, `II-1 缺岗：${missing.join(', ')}`);
+  assert(!extra.length, `II-1 多出 agents/ 里没有的岗：${extra.join(', ')}`);
+  return `${rows.length} 岗 · 零缺失零多余`;
+});
+
+check('II-1 引用的判据ID都在登记表里', () => {
+  const registry = fs.readFileSync(path.join(packRoot, 'references', 'judgement-registry.md'), 'utf8');
+  const known = new Set(registry.match(/JR-\d{2}-\d{2}/g) ?? []);
+  const bad = [];
+  for (const row of pack.instinctIndex ?? []) {
+    for (const id of row.judgeIds) {
+      if (!known.has(id)) bad.push(`${row.roleId}:${id}`);
+    }
+  }
+  assert(!bad.length, `judgement-registry.md 里没有：${bad.join(', ')}`);
+  const total = new Set((pack.instinctIndex ?? []).flatMap((row) => row.judgeIds)).size;
+  return `${total} 个判据ID全部已登记`;
+});
+
+check('II-1 交前必跑脚本都真实存在', () => {
+  const gated = (pack.instinctIndex ?? []).filter((row) => row.gateScript);
+  assert(gated.length > 0, 'II-1 没有任何岗位配置交前必跑脚本，闭环为空转');
+  const bad = gated.filter((row) => !fs.existsSync(path.join(packRoot, 'scripts', row.gateScript)));
+  assert(!bad.length, `scripts/ 里没这个文件：${bad.map((row) => `${row.roleId}→${row.gateScript}`).join(', ')}`);
+  return `${gated.length} 岗 · ${[...new Set(gated.map((row) => row.gateScript))].join('、')}`;
+});
+
+check('PC-1 至少 7 行且 PC1–PC7 齐全', () => {
+  const rows = pack.entryPrecheck ?? [];
+  assert(rows.length >= 7, `PC-1 解析出 ${rows.length} 行，少于 7（机器块格式变了？）`);
+  const codes = new Set(rows.map((row) => row.code));
+  const missing = [1, 2, 3, 4, 5, 6, 7].map((n) => `PC${n}`).filter((code) => !codes.has(code));
+  assert(!missing.length, `PC-1 缺代号：${missing.join(', ')}`);
+  return `${rows.length} 行：${[...codes].join('/')}`;
 });
 
 const failed = results.filter((r) => !r.ok);

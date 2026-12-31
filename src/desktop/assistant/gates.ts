@@ -8,6 +8,8 @@
  * 约束：脚本名必须同时出现在 src/tools/pack.ts 的 ALLOWED_SCRIPTS 里，否则调用会被拒。
  * 门禁 scripts/verify-pack-gate.mjs 会断言这一点，防止表里写了调不动的脚本。
  */
+import type { Pack } from '../../pack/loader.js';
+
 const ROLE_GATES: Record<string, string[]> = {
   'prompt-engineer': ['check_translation.py'],
   'storyboard-director': ['assert_shot.py'],
@@ -37,4 +39,43 @@ export function gateBlock(scripts: string[]): string {
 export function missingGates(required: string[], ran: string[]): string[] {
   const done = new Set(ran);
   return required.filter((name) => !done.has(name));
+}
+
+/**
+ * 该岗交付前必跑的那个脚本：优先读 II-1（instinct-index.md）的「交前必跑脚本」列，
+ * 该列为空 / `—` / 包未挂 II-1 时回落硬编码的 ROLE_GATES。都没有则返回 null。
+ */
+export function gateScriptForRole(pack: Pack | null, roleId: string | null): string | null {
+  if (!roleId) return null;
+  const fromIndex = pack?.instinctIndex?.find((row) => row.roleId === roleId)?.gateScript;
+  if (fromIndex) return fromIndex;
+  return ROLE_GATES[roleId]?.[0] ?? null;
+}
+
+/** 交接五件套（IP-1 §四）：主责 / 输入 / 产物路径 / 门禁结果 / 下游前置 */
+const HANDOFF_FIELDS = ['owner', 'inputs', 'artifacts', 'gateResult', 'downstream'] as const;
+
+export interface HandoffCheck {
+  ok: boolean;
+  /** 缺的字段名（按 IP-1 顺序），空数组表示五件套齐全 */
+  missing: string[];
+}
+
+function isEmptyField(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value === 'string') return !value.trim();
+  if (Array.isArray(value)) return value.length === 0;
+  if (typeof value === 'object') return Object.keys(value as object).length === 0;
+  return false;
+}
+
+/**
+ * 校验交接五件套。缺「门禁结果」一律不通过——这是硬规则：
+ * 没给门禁结果的交接等于没交代"跑没跑、过没过"，下游无从判断能不能接。
+ */
+export function checkHandoff(
+  payload: Partial<Record<(typeof HANDOFF_FIELDS)[number], unknown>> | null | undefined,
+): HandoffCheck {
+  const missing = HANDOFF_FIELDS.filter((field) => isEmptyField(payload?.[field]));
+  return { ok: missing.length === 0, missing };
 }

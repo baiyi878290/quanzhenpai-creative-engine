@@ -37,6 +37,10 @@ export interface Pack {
   instincts: PackInstinct[];
   /** 入口分组解析结果；文件缺失（旧版包）时为空数组（不抛错，由调用方判空） */
   entryPoints: PackEntryPoint[];
+  /** 岗→判据/门禁映射（II-1）；文件缺失（旧版包）时为空数组（不抛错，由调用方判空） */
+  instinctIndex: PackInstinctIndexRow[];
+  /** 入口前置判定（PC-1）；文件缺失（旧版包）时为空数组（不抛错，由调用方判空） */
+  entryPrecheck: PackEntryPrecheck[];
   hasScripts: boolean;
 }
 
@@ -50,6 +54,45 @@ export interface PackEntryPoint {
   keywords: string[];
   /** 入口内岗位 id；顺序即入口内优先序 */
   roleIds: string[];
+}
+
+/**
+ * 岗位判据索引：本包 references/instinct-index.md（II-1）每行一条。
+ * 与 IM-1 分开是刻意的——IM-1 的解析器把列数写死为 8，加列会整行静默丢弃，新维度另开文件。
+ */
+export interface PackInstinctIndexRow {
+  /** 岗位 id，与 identities / agents/*.md 同名 */
+  roleId: string;
+  /** 岗位名 */
+  name: string;
+  /** 所属入口代号：E1–E6 */
+  entry: string;
+  /** 该岗引用的判据 id；`—` 记为无 */
+  judgeIds: string[];
+  /** 取判据前必须先答的前置判定（PC-1 代号，原样保留文本，如 PC1–PC7（全量）） */
+  precheck: string;
+  /** 交付前必须跑的脚本；`—` 或无值时记 null */
+  gateScript: string | null;
+}
+
+/** 入口前置判定：本包 references/entry-precheck.md（PC-1）机器块每行一条 */
+export interface PackEntryPrecheck {
+  /** 代号：PC1–PC7 */
+  code: string;
+  /** 工况名：日外 / 阴天漫射 / 室内人工 / 夜 / 画幅 */
+  name: string;
+  /** 识别特征：答得出就说明工况已定 */
+  sign: string;
+  /** 该工况下需降级或需改用的判据 id；`—` 记为无 */
+  judgeIds: string[];
+}
+
+/** `JR-01-04, JR-02-01` / `—` → id 数组；`—` 与空串都算没有 */
+function splitIdList(cell: string): string[] {
+  return cell
+    .split(/[,，]/)
+    .map((id) => id.trim())
+    .filter((id) => id && id !== '—');
 }
 
 interface PluginMeta {
@@ -94,6 +137,8 @@ export function loadPack(dir: string): Pack | null {
     roles,
     instincts: loadInstincts(root),
     entryPoints: loadEntryPoints(root),
+    instinctIndex: loadInstinctIndex(root),
+    entryPrecheck: loadEntryPrecheck(root),
     hasScripts: fs.existsSync(path.join(root, 'scripts')),
   };
 }
@@ -174,6 +219,79 @@ export function loadEntryPoints(root: string): PackEntryPoint[] {
         .split(/[,，]/)
         .map((id) => id.trim())
         .filter(Boolean),
+    });
+  }
+  return out;
+}
+
+/**
+ * 解析 references/instinct-index.md（II-1）的七列表格。
+ * 行格式：| `role-id` | 名 | 入口 | 主库与查节 | 引用判据ID | 前置判定 | 交前必跑脚本 |
+ * 与 IM-1 分文件是刻意的：IM-1 的解析器把列数写死为 8，并列会整行静默丢弃，
+ * 新维度一律另开文件（见该文件开头说明）。列数不是 7 的行直接跳过，
+ * 文件缺失或整表解析不出时返回空数组，不抛错。
+ */
+export function loadInstinctIndex(root: string): PackInstinctIndexRow[] {
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(root, 'references', 'instinct-index.md'), 'utf8');
+  } catch {
+    return [];
+  }
+  const out: PackInstinctIndexRow[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('|')) continue;
+    const cells = trimmed.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+    if (cells.length !== 7) continue;
+    const roleId = cells[0].replace(/`/g, '').trim();
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(roleId)) continue; // 表头与分隔行在这里被挡掉
+    if (out.some((row) => row.roleId === roleId)) continue; // 重复岗位只认第一条
+    out.push({
+      roleId,
+      name: cells[1],
+      entry: cells[2],
+      judgeIds: splitIdList(cells[4]),
+      precheck: cells[5],
+      gateScript: cells[6] && cells[6] !== '—' ? cells[6] : null,
+    });
+  }
+  return out;
+}
+
+/**
+ * 解析 references/entry-precheck.md（PC-1）的机器块。
+ * 行格式：PC1|工况名|识别特征|判据id（, 分隔，空写 —）
+ * 优先取代码块内的行；没有代码块时按「含 PC1| 的行」全文兜底。文件缺失返回空数组，不抛错。
+ */
+export function loadEntryPrecheck(root: string): PackEntryPrecheck[] {
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(root, 'references', 'entry-precheck.md'), 'utf8');
+  } catch {
+    return [];
+  }
+  const row = /^(PC\d+)\|([^|]*)\|([^|]*)\|([^|]*)$/;
+  const pick = (body: string): string[] =>
+    body
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => row.test(line));
+  const blocks = [...text.matchAll(/```[a-z0-9]*[ \t]*\r?\n([\s\S]*?)```/gi)].map((m) => m[1]);
+  let rows = blocks.flatMap(pick);
+  if (!rows.length) rows = pick(text);
+
+  const out: PackEntryPrecheck[] = [];
+  for (const line of rows) {
+    const m = row.exec(line);
+    if (!m) continue;
+    const code = m[1].trim();
+    if (out.some((item) => item.code === code)) continue; // 重复代号只认第一条
+    out.push({
+      code,
+      name: m[2].trim(),
+      sign: m[3].trim(),
+      judgeIds: splitIdList(m[4]),
     });
   }
   return out;

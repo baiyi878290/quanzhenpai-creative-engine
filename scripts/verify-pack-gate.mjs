@@ -11,7 +11,7 @@
  */
 import path from 'node:path';
 import { loadPack } from '../src/pack/loader.ts';
-import { gateBlock, missingGates, requiredGates } from '../src/desktop/assistant/gates.ts';
+import { checkHandoff, gateBlock, missingGates, requiredGates } from '../src/desktop/assistant/gates.ts';
 import { routeRole } from '../src/desktop/assistant/route.ts';
 import { ALLOWED_SCRIPTS } from '../src/tools/pack.ts';
 
@@ -88,6 +88,35 @@ check('未配置校验的岗位不注入该段', () => {
   const route = routeRole(pack, `让${role.profession}先处理这个`);
   assert(!route.block.includes('交付前必跑校验'), `${plain.id} 不应出现必跑校验段`);
   return plain.id;
+});
+
+// ------------------------------------------------- 交接五件套（IP-1 §四）
+
+check('checkHandoff 缺项即不通过（门禁结果是硬规则）', () => {
+  const full = {
+    owner: 'director',
+    inputs: ['剧本 v3'],
+    artifacts: ['out/shot-01.mp4'],
+    gateResult: '无强制校验',
+    downstream: ['qc-supervisor'],
+  };
+  const pass = checkHandoff(full);
+  assert(pass.ok === true, `五件套齐全应通过，实际缺：${pass.missing.join(', ')}`);
+  assert(pass.missing.length === 0, '齐全时 missing 应为空数组');
+
+  const noGate = checkHandoff({ ...full, gateResult: '' });
+  assert(noGate.ok === false, '缺「门禁结果」必须 ok=false');
+  assert(noGate.missing.join() === 'gateResult', `应只报 gateResult，实际 ${noGate.missing.join()}`);
+
+  const bare = checkHandoff({ owner: 'director' });
+  assert(bare.ok === false, '只给主责必须 ok=false');
+  assert(
+    bare.missing.join() === 'inputs,artifacts,gateResult,downstream',
+    `缺项名单不对：${bare.missing.join()}`,
+  );
+
+  assert(checkHandoff(null).missing.length === 5, '空交接应报满 5 项');
+  return `齐全通过 / 缺 ${bare.missing.length} 项：${bare.missing.join('/')}`;
 });
 
 const failed = results.filter((r) => !r.ok);

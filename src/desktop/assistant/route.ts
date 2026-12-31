@@ -15,7 +15,7 @@
  * - 第 5 级返回空串，由调用方把 pack 置空，从工具表里摘掉专家团工具。
  * - 入口是检索层不是权限层：入口只负责缩小范围，不改变岗位的 P0–P3 优先级。
  */
-import type { Pack, PackEntryPoint, PackInstinct } from '../../pack/loader.js';
+import type { Pack, PackEntryPoint, PackEntryPrecheck, PackInstinct } from '../../pack/loader.js';
 import { gateBlock, requiredGates } from './gates.js';
 
 export type RouteLevel = 1 | 2 | 3 | 4 | 5;
@@ -28,6 +28,10 @@ export interface RoleRoute {
   reason: string;
   /** 直接拼进本轮 task 的文本；第 5 级为空串 */
   block: string;
+  /** 选中岗位适用的前置判定（PC-1 条目）；取不到为空数组 */
+  precheck: PackEntryPrecheck[];
+  /** 选中岗位在 II-1 里引用的判据 id；取不到为空数组 */
+  judgementIds: string[];
 }
 
 /** 创作语汇：出现任意一个就认为"这事与影视创作有关"，否则按无关处理 */
@@ -105,7 +109,11 @@ function fallbackBlock(pack: Pack): string {
  * @param knowledgeHit  知识库预读是否命中（由调用方用 prefetchKnowledge 判定后传入，
  *                      避免本模块重复解析 knowledge-router.md）
  */
-export function routeRole(pack: Pack | null, text: string, knowledgeHit = false): RoleRoute {
+function decideRole(
+  pack: Pack | null,
+  text: string,
+  knowledgeHit = false,
+): Omit<RoleRoute, 'precheck' | 'judgementIds'> {
   const input = (text || '').trim();
   if (!pack || !input) {
     return { level: 5, roleId: null, reason: '未挂载专家包或输入为空', block: '' };
@@ -192,4 +200,35 @@ export function routeRole(pack: Pack | null, text: string, knowledgeHit = false)
 
   // 第 5 级：与创作无关，零注入
   return { level: 5, roleId: null, reason: '与影视创作无关', block: '' };
+}
+
+/** II-1「前置判定」列的 PC 代号展开：`PC1–PC4` / `PC1–PC7（全量）` / `PC1,PC3` → 代号数组 */
+function precheckCodes(cell: string): string[] {
+  const codes = new Set<string>();
+  for (const m of cell.matchAll(/PC(\d+)\s*(?:[–—~-]\s*PC(\d+))?/g)) {
+    const from = Number(m[1]);
+    const to = m[2] ? Number(m[2]) : from;
+    for (let i = from; i <= to; i += 1) codes.add(`PC${i}`);
+  }
+  return [...codes];
+}
+
+/**
+ * 路由入口。分级与取岗完全由 decideRole 决定，这里只在结果上挂两处数据：
+ * - `precheck`：选中岗位在 II-1 里写的前置判定，展开代号后从 PC-1 取条目；
+ * - `judgementIds`：选中岗位在 II-1 里引用的判据 id。
+ * 取不到（旧包没有 II-1 / 该岗不在表里）一律给空数组，不影响分级与注入文本。
+ */
+export function routeRole(pack: Pack | null, text: string, knowledgeHit = false): RoleRoute {
+  const route = decideRole(pack, text, knowledgeHit);
+  const row = route.roleId
+    ? (pack?.instinctIndex ?? []).find((item) => item.roleId === route.roleId)
+    : undefined;
+  if (!row) return { ...route, precheck: [], judgementIds: [] };
+  const codes = new Set(precheckCodes(row.precheck));
+  return {
+    ...route,
+    precheck: (pack?.entryPrecheck ?? []).filter((item) => codes.has(item.code)),
+    judgementIds: row.judgeIds,
+  };
 }

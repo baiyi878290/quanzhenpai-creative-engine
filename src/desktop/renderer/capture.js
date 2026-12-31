@@ -437,4 +437,5 @@
   }
 
   window.mcodexCapture = { open };
+  window.__qfPerf && window.__qfPerf.mark('end:capture');
 })();

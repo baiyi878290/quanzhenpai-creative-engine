@@ -1,4 +1,5 @@
-﻿/* 画布：自由摆放 + 节点连线；支持多选、框选、缩放、撤销、拖拽导入、右键菜单 */
+﻿window.__qfPerf && window.__qfPerf.mark('start:canvas');
+/* 画布：自由摆放 + 节点连线；支持多选、框选、缩放、撤销、拖拽导入、右键菜单 */
 (() => {
   const $ = (id) => document.getElementById(id);
   const uuid = () => `n${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -6695,6 +6696,11 @@
     drawEdges();
     // 剪辑坞常驻：节点增删后同步片段块
     if ($('cvDockTimeline') && $('cvDockTimeline').classList.contains('show')) renderCvTimeline();
+    // 画布首帧：只在第一次渲染后打一次，作为启动度量的终点阶段
+    if (!cv.firstFrameMarked && typeof api?.perfMark === 'function') {
+      cv.firstFrameMarked = true;
+      requestAnimationFrame(() => { api.perfMark('canvas-first-frame').catch(() => undefined); });
+    }
   }
 
   function applySelection() {
@@ -10785,7 +10791,7 @@
   /** 画布内音乐生成：直接走本机 ComfyUI 工作流，产物落成音频节点（不再强制跳到音频页） */
   function cvMusicWorkflow() {
     try {
-      const raw = localStorage.getItem('cv.musicWorkflow');
+      const raw = window.qfPrefs.get('cv.musicWorkflow');
       const parsed = raw ? JSON.parse(raw) : null;
       if (parsed && parsed.text) return parsed;
     } catch {
@@ -10846,7 +10852,7 @@
         if (!picked.text) return videoInputError('工作流文件为空：' + picked.name);
         workflow = { name: picked.name, text: picked.text };
         try {
-          localStorage.setItem('cv.musicWorkflow', JSON.stringify(workflow));
+          window.qfPrefs.set('cv.musicWorkflow', JSON.stringify(workflow));
         } catch {
           /* 配额不足就只在本次使用 */
         }
@@ -14782,7 +14788,7 @@
     dlgActiveId = '';
     if (!projectId()) return;
     try {
-      const raw = localStorage.getItem(dlgStorageKey());
+      const raw = window.qfPrefs.get(dlgStorageKey());
       const data = raw ? JSON.parse(raw) : null;
       if (data && Array.isArray(data.convos)) {
         dlgConvos = data.convos.filter((item) => item && typeof item.id === 'string' && Array.isArray(item.messages));
@@ -14799,7 +14805,7 @@
   function dlgPersist() {
     if (!projectId()) return;
     try {
-      localStorage.setItem(dlgStorageKey(), JSON.stringify({ convos: dlgConvos, activeId: dlgActiveId }));
+      window.qfPrefs.set(dlgStorageKey(), JSON.stringify({ convos: dlgConvos, activeId: dlgActiveId }));
     } catch {
       // 配额满时对话仍可继续使用，只是不落盘
     }
@@ -14974,7 +14980,7 @@
 
   function assetFavorites() {
     try {
-      const raw = localStorage.getItem(ASSET_FAV_KEY);
+      const raw = window.qfPrefs.get(ASSET_FAV_KEY);
       const list = raw ? JSON.parse(raw) : [];
       return Array.isArray(list) ? list.filter((item) => typeof item === 'string') : [];
     } catch {
@@ -14989,7 +14995,7 @@
     if (index >= 0) list.splice(index, 1);
     else list.push(key);
     try {
-      localStorage.setItem(ASSET_FAV_KEY, JSON.stringify(list));
+      window.qfPrefs.set(ASSET_FAV_KEY, JSON.stringify(list));
     } catch {
       // 配额满时收藏不落盘，但本次会话仍可用
     }
@@ -18454,3 +18460,4 @@ document.addEventListener('error', (event) => {
     el.parentNode.insertBefore(box, el.nextSibling);
   }
 }, true);
+window.__qfPerf && window.__qfPerf.mark('end:canvas');

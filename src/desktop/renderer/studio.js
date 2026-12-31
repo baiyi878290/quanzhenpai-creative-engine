@@ -1,3 +1,5 @@
+// 首屏分段度量：记录本脚本开始执行的时刻（perf-renderer.js 提供）
+window.__qfPerf && window.__qfPerf.mark('start:studio');
 const $ = (id) => document.getElementById(id);
 const api = window.studio;
 
@@ -154,6 +156,7 @@ function fmtDate(iso) {
 }
 
 /* ── 路由 ── */
+window.__qfPerf && window.__qfPerf.mark('seg:路由');
 function go(page) {
   document.querySelectorAll('.page').forEach((el) => el.classList.remove('active'));
   const target = $('page-' + page);
@@ -196,7 +199,7 @@ const NAV_COLLAPSE_KEY = 'mcodex.nav.collapsed';
 
 function readCollapsedGroups() {
   try {
-    const raw = localStorage.getItem(NAV_COLLAPSE_KEY);
+    const raw = window.qfPrefs.get(NAV_COLLAPSE_KEY);
     if (raw === null) return ['system'];
     const list = JSON.parse(raw);
     return Array.isArray(list) ? list : ['system'];
@@ -216,10 +219,29 @@ function setNavCollapsed(name, collapsed, persist = true) {
   const saved = new Set(readCollapsedGroups());
   if (collapsed) saved.add(name);
   else saved.delete(name);
-  localStorage.setItem(NAV_COLLAPSE_KEY, JSON.stringify([...saved]));
+  window.qfPrefs.set(NAV_COLLAPSE_KEY, JSON.stringify([...saved]));
 }
 
-readCollapsedGroups().forEach((name) => setNavCollapsed(name, true, false));
+// 首屏恢复折叠状态：必须先把节点全部查完再改样式。
+// 反面教材（原来就是这么写的）：循环里 querySelector + classList.toggle，
+// 每次 toggle 让样式失效、下一次属性选择器查询又强制整页重算，
+// 按分组数做 N 次全量样式重算，实测吃掉 5.67 秒。
+(function restoreCollapsedGroups() {
+  const names = readCollapsedGroups();
+  if (!names.length) return;
+  const sets = new Map();
+  document.querySelectorAll('.nav-set[data-set]').forEach((el) => sets.set(el.dataset.set, el));
+  const labels = new Map();
+  document.querySelectorAll('.nav-group[data-collapsible]').forEach((el) => labels.set(el.dataset.collapsible, el));
+  names.forEach((name) => {
+    const set = sets.get(name);
+    const label = labels.get(name);
+    if (!set || !label) return;
+    set.classList.add('is-collapsed');
+    label.classList.add('is-collapsed');
+    label.setAttribute('aria-expanded', 'false');
+  });
+})();
 
 // 记录「用户手动展开」的分组，点侧栏外部时只收这些，不动默认展开的组
 const manualOpened = new Set();
@@ -282,6 +304,7 @@ function askText(title, placeholder) {
 }
 
 /* ── 项目 ── */
+window.__qfPerf && window.__qfPerf.mark('seg:项目');
 async function loadProjects() {
   state.projects = await api.projects();
   renderHome();
@@ -521,6 +544,7 @@ function previewAsset(asset) {
 }
 
 /* ── 资产与缓存 ── */
+window.__qfPerf && window.__qfPerf.mark('seg:资产');
 const assetState = { rows: [], total: 0, sort: 'size' };
 
 function formatMtime(ms) {
@@ -669,6 +693,7 @@ async function runDupes() {
 }
 
 /* ── 制作组 ── */
+window.__qfPerf && window.__qfPerf.mark('seg:制作组');
 function renderRoles() {
   const grid = $('roleGrid');
   grid.innerHTML = '';
@@ -745,6 +770,7 @@ function renderAcademy() {
 }
 
 /* ── 技能 · 指令 ── */
+window.__qfPerf && window.__qfPerf.mark('seg:技能');
 let skillBusy = false;
 let skillEditing = null;
 let appActionList = [];
@@ -975,6 +1001,7 @@ async function runSkill(name) {
 }
 
 /* ── 剧本 ── */
+window.__qfPerf && window.__qfPerf.mark('seg:剧本');
 /** 剧本为空时显示插画引导，有内容即收起 */
 function syncScriptEmpty() {
   const box = $('scriptEmpty');
@@ -2241,6 +2268,7 @@ async function sendTask() {
 }
 
 /* ── 设置中心 ── */
+window.__qfPerf && window.__qfPerf.mark('seg:设置中心');
 const SETTINGS_TITLES = {
   general: '通用', account: '账号管理', storage: '存储', network: '网络', models: '模型接入',
   memory: '记忆', assets: '资产库', comfy: 'ComfyUI', native: '本机能力', pet: '桌面精灵', advanced: '高级', presets: '预设与模板',
@@ -2810,6 +2838,7 @@ function refreshUsage() {
 }
 
 /* ── 事件绑定 ── */
+window.__qfPerf && window.__qfPerf.mark('seg:事件绑定');
 async function startFromHome() {
   const prompt = $('homePrompt').value.trim();
   if (!prompt) return toast('先写一句想拍的剧');
@@ -3825,6 +3854,7 @@ $('sApiReset').onclick = async () => {
   toast('该功能接口已恢复默认');
 };
 /* ── 模型接入：服务商模板与卡片 ── */
+window.__qfPerf && window.__qfPerf.mark('seg:模型接入');
 const modelPresets = { llm: [], image: [], video: [], tts: [], asr: [], music: [] };
 let modelPresetsLoaded = false;
 let modelPresetsError = '';
@@ -6357,5 +6387,12 @@ async function renderLearnCandidates() {
 
   // 供首页「命令」入口复用同一套命令面板
   window.mcodexPalette = { open };
+
+  // 首屏可交互：等两帧再打点，确保首帧已绘制（DOMContentLoaded 只代表 DOM 就绪，不代表可见）
+  if (api && typeof api.perfMark === 'function') {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      api.perfMark('first-interactive').catch(() => undefined);
+    }));
+  }
 })();
 

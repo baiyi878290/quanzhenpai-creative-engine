@@ -40,6 +40,7 @@ import {
   type ReleaseEntry,
   type UpdateCheck,
 } from './updater.js';
+import { appendCappedLog, createPerfTrace, PERF_MAX_ENTRIES } from './perf.js';
 import { uploadHappywanVideo, uploadTosVideo } from './mediaUpload.js';
 import { ActionBus, type ActionHost, type Shot, type VideoExportRequest } from './actions.js';
 import { HermesRuntime } from './hermes.js';
@@ -612,6 +613,53 @@ function desktopFetch(input: string | URL | Request, init?: RequestInit): Promis
   return net.fetch(input instanceof URL ? input.toString() : input, init);
 }
 
+/* ── 启动度量（S0）：后续所有性能优化都以这里的数据为准，不靠感觉 ── */
+const perf = createPerfTrace(Date.now());
+perf.mark('process-start');
+
+function flushPerfReport(): void {
+  try {
+    const file = path.join(app.getPath('userData'), 'perf.log');
+    const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    const block = perf.report().trim();
+    // 首帧落盘与 20 秒兜底会各触发一次，内容完全相同时不重复追加
+    if (existing.trim().endsWith(block)) return;
+    fs.writeFileSync(file, appendCappedLog(existing, block, PERF_MAX_ENTRIES), 'utf8');
+  } catch {
+    /* 度量落盘失败不该影响启动，静默忽略 */
+  }
+}
+
+/* 渲染层 UI 偏好（导航折叠、面板宽度、助手开关等）：JSON 落盘，替代 localStorage。
+   file:// 源下 localStorage 首次访问在本机实测阻塞 5.6 秒，这批偏好只有几 KB，不值得付这个代价。 */
+function rendererPrefsFile(): string {
+  return path.join(app.getPath('userData'), 'renderer-prefs.json');
+}
+
+function readRendererPrefs(): Record<string, string> {
+  try {
+    const raw = fs.readFileSync(rendererPrefsFile(), 'utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+ipcMain.on(CH_IPC.prefsLoad, (event) => {
+  event.returnValue = readRendererPrefs();
+});
+
+ipcMain.on(CH_IPC.prefsSave, (_event, payload: { key?: string; value?: string } = {}) => {
+  const key = String(payload?.key || '');
+  if (!key) return;
+  const next = { ...readRendererPrefs(), [key]: String(payload?.value ?? '') };
+  void fs.promises
+    .mkdir(path.dirname(rendererPrefsFile()), { recursive: true })
+    .then(() => fs.promises.writeFile(rendererPrefsFile(), JSON.stringify(next, null, 2), 'utf8'))
+    .catch(() => undefined);
+});
+
 setLlmFetch(desktopFetch);
 
 async function applyNetworkSettings(settings: Settings): Promise<void> {
@@ -1167,6 +1215,12 @@ function createWindow(): void {
     },
   });
   win = next;
+  perf.mark('window-created');
+  next.webContents.on('did-finish-load', () => {
+    perf.mark('window-loaded');
+    // 兜底：即使渲染层没上报画布首帧（例如没进画布页），20 秒后也把度量落盘
+    setTimeout(flushPerfReport, 20000);
+  });
   next.loadFile(path.join(app.getAppPath(), 'src/desktop/renderer', useStageHome ? 'stage-home.html' : 'studio.html'));
   // 最大化状态要推给渲染进程，否则自绘标题栏的按钮图标与还原态会不同步
   const pushMaximized = () => {
@@ -2304,6 +2358,14 @@ function findLocalUpdates() {
 }
 
 ipcMain.handle(CH_IPC.settingsUpdates, () => findLocalUpdates());
+
+/** 渲染层打点入口：首屏可交互、画布首帧这些只有渲染层知道 */
+ipcMain.handle(CH_IPC.perfMark, (_event, payload: { name?: string } = {}) => {
+  const entry = perf.mark(String(payload?.name || ''), 'renderer');
+  // 画布首帧是终点阶段，到了就立刻落盘，不必等兜底超时
+  if (entry && entry.name === 'canvas-first-frame') flushPerfReport();
+  return perf.entries();
+});
 
 /* ── 远程更新：全帧引擎（本体）与专家团（pack）两条独立通道 ── */
 
@@ -7134,6 +7196,7 @@ ipcMain.on(CH_IPC.studioAnswer, (_event, payload: { id: string; answer: string }
 if (!readSettings().hardwareAcceleration) app.disableHardwareAcceleration();
 
 app.whenReady().then(async () => {
+  perf.mark('app-ready');
   try {
     await applyMainProcessSettings(readSettings());
   } catch (err) {

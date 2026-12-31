@@ -1,3 +1,4 @@
+window.__qfPerf && window.__qfPerf.mark('start:box3dbridge');
 /* 3D-BOX 请求桥（渲染层）
  *
  * 主进程发 op → 这里串行执行 QFrame3D.dispatch → 按 id 回传。
@@ -135,3 +136,4 @@
     stats: () => ({ total, queued, running }),
   };
 })();
+window.__qfPerf && window.__qfPerf.mark('end:box3dbridge');

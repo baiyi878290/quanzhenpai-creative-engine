@@ -1,3 +1,4 @@
+window.__qfPerf && window.__qfPerf.mark('start:timeline');
 /* ── 多轨时间线（NLE）：V1/V2 画面 + A1/A2/A3 声音 ── */
 const TL_TRACKS = [
   { id: 'V1', kind: 'video', label: 'V1 画面', hint: '主画面' },
@@ -890,3 +891,4 @@ document.addEventListener('keydown', (event) => {
     tlPlayToggle();
   }
 });
+window.__qfPerf && window.__qfPerf.mark('end:timeline');

@@ -5496,12 +5496,20 @@
   <button class="btn danger" id="capCancel">取消</button>
 </div>
 
+  <!-- 首屏分段度量：CSP 只允许 'self'，所以度量走外部脚本 -->
+  <script src="./perf-renderer.js"></script>
+  <script src="./prefs-renderer.js"></script>
   <script src="./studio.js"></script>
-  <script src="./timeline.js"></script>
-  <script src="./capture.js"></script>
+
+  <script src="./timeline.js?probe=1"></script>
+
+  <script src="./capture.js?probe=1"></script>
+
   <script src="./box3d.bundle.js"></script>
-  <script src="./canvas.js"></script>
-  <script src="./box3dBridge.js"></script>
+  <script src="./canvas.js?probe=1"></script>
+  <script src="./box3dBridge.js?probe=1"></script>
+
   <script src="../../../dist-desktop/assistant-renderer.js"></script>
+
 </body>
 </html>

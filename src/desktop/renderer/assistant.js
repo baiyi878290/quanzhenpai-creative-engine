@@ -953,7 +953,7 @@ import DOMPurify from 'dompurify';
     const agentToggle = $('agentToggle');
     if (agentToggle) agentToggle.classList.toggle('active', next);
     try {
-      if (!detached) localStorage.setItem('agentOpen', next ? '1' : '0');
+      if (!detached) window.qfPrefs.set('agentOpen', next ? '1' : '0');
     } catch {
       // 无痕模式下仍保持本次会话可用。
     }
@@ -1955,7 +1955,7 @@ import DOMPurify from 'dompurify';
     state.settings.panelWidth = preferred;
     document.documentElement.style.setProperty('--assistant-width', `${width}px`);
     if (persistLocal) {
-      try { localStorage.setItem('assistantPanelWidth', String(preferred)); } catch { /* 主进程设置仍是持久化来源。 */ }
+      try { window.qfPrefs.set('assistantPanelWidth', String(preferred)); } catch { /* 主进程设置仍是持久化来源。 */ }
     }
   }
 
@@ -2291,9 +2291,9 @@ import DOMPurify from 'dompurify';
       }
     }
     try {
-      const localWidth = localStorage.getItem('assistantPanelWidth');
+      const localWidth = window.qfPrefs.get('assistantPanelWidth');
       if (localWidth) applyPanelWidth(Number(localWidth), false);
-      if (!detached && localStorage.getItem('agentOpen') === '1') toggle(true);
+      if (!detached && window.qfPrefs.get('agentOpen') === '1') toggle(true);
     } catch {
       // 忽略不可用的 localStorage。
     }

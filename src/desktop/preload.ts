@@ -2,6 +2,15 @@ import { contextBridge, ipcRenderer } from 'electron';
 import { CH_ASSISTANT, CH_BOX3D, CH_DESKTOP, CH_EVENT, CH_IPC, CH_LOCAL, CH_MEDIA } from './bridge/channels.js';
 import type { AssistantAttachment, AssistantSettings } from './assistant/types.js';
 
+/** 渲染层偏好快照：主进程读一次 JSON 同步返回，之后读写都走内存 */
+const prefCache: Record<string, string> = (() => {
+  try {
+    return (ipcRenderer.sendSync(CH_IPC.prefsLoad) as Record<string, string>) || {};
+  } catch {
+    return {};
+  }
+})();
+
 contextBridge.exposeInMainWorld('studio', {
   info: () => ipcRenderer.invoke(CH_IPC.studioInfo),
   projects: () => ipcRenderer.invoke(CH_IPC.studioProjects),
@@ -22,6 +31,17 @@ contextBridge.exposeInMainWorld('studio', {
   settingsStorage: (projectId?: string) => ipcRenderer.invoke(CH_IPC.settingsStorage, { projectId }),
   clearProxies: () => ipcRenderer.invoke(CH_IPC.settingsClearProxies),
   settingsUpdates: () => ipcRenderer.invoke(CH_IPC.settingsUpdates),
+  perfMark: (name: string) => ipcRenderer.invoke(CH_IPC.perfMark, { name }),
+  /**
+   * 渲染层 UI 偏好：用主进程 JSON + 这里的内存快照替代 localStorage。
+   * 原因：file:// 源下 localStorage 首次访问实测会同步阻塞 5.6 秒（旧 profile 尤其明显），
+   * 而这批偏好只有几 KB，走一次性同步 IPC 拿快照（~1ms），写入异步落盘。
+   */
+  prefGet: (key: string) => (key in prefCache ? prefCache[key] : null),
+  prefSet: (key: string, value: string) => {
+    prefCache[key] = String(value);
+    ipcRenderer.send(CH_IPC.prefsSave, { key: String(key), value: String(value) });
+  },
   updateCheck: () => ipcRenderer.invoke(CH_IPC.updateCheck),
   updateDownload: () => ipcRenderer.invoke(CH_IPC.updateDownload),
   packInstall: () => ipcRenderer.invoke(CH_IPC.packInstall),

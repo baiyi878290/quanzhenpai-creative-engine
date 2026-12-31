@@ -72,6 +72,12 @@ const EXTRACT_RULES: ExtractRule[] = [
   },
 ];
 
+/**
+ * 假否定：这些词看着像约束，其实是口头语或双重否定。
+ * 「不要紧」「不得不」「别急」若被记成用户偏好，下次召回就会把一句客套话当成硬约束。
+ */
+const FALSE_NEGATIVE = /不要紧|别急|不得不用|不得不|不得了|不好意思|别客气|不再犹豫/;
+
 /** 短于这个长度的句子基本没有信息量，"好的""继续"进库只会挤占召回预算 */
 const MIN_SENTENCE = 6;
 /** 单轮最多抽 3 条：粘贴一整段剧本时不该被拆成几十条记忆 */
@@ -157,6 +163,7 @@ export function rememberTurn(store: MemoryStore, input: TurnMemoryInput): Memory
     if (extracted >= MAX_PER_TURN) break;
     const text = sentence.trim();
     if (text.length < MIN_SENTENCE) continue;
+    if (FALSE_NEGATIVE.test(text)) continue;
     const rule = EXTRACT_RULES.find((item) => item.re.test(text));
     if (!rule) continue;
     facts.push(

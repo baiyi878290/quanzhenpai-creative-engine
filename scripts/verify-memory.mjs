@@ -355,6 +355,14 @@ check('改口择一：新旧冲突只召回最新一条', () => {
   return `保留「${latest.text}」`;
 });
 
+check('假否定不入库：「不要紧/不得不」不是约束', () => {
+  const store = new MemoryStore({ dir: tempDir('extract-fake-neg') });
+  const texts = ['不要紧，我们慢慢来', '这里不得不改用替身'];
+  const got = texts.flatMap((text) => rememberTurn(store, { sessionId: SESSION, userText: text }));
+  assert(got.length === 0, `假否定被记了 ${got.length} 条：${got.map((f) => f.text).join('；')}`);
+  return '2 句均未入库';
+});
+
 const failed = results.filter((result) => !result.ok);
 for (const result of results) {
   console.log(`${result.ok ? 'PASS' : 'FAIL'}  ${result.name}${result.detail ? `  — ${result.detail}` : ''}`);

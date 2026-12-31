@@ -23,7 +23,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveSpawnSpec, tokenizeArgs } from './mcpSession.js';
-import { detectLocalTools } from './localTools.js';
+import { commandAvailable, detectLocalTools } from './localTools.js';
 
 /** 官方包名；bin 名由 `npm view @pippit-dev/cli bin` 确认为 pippit-tool-cli */
 const CLI_PACKAGE = '@pippit-dev/cli';
@@ -33,11 +33,18 @@ const VERSION_TIMEOUT_MS = 15_000;
 /** 单次执行的输出上限：CLI 可能刷进度条，不设上限会把内存吃光 */
 const OUTPUT_LIMIT = 2 * 1024 * 1024;
 
+/**
+ * 找到 CLI 的途径。
+ * path = PATH/where 或 npm 全局目录；其余标记具体安装位置（仅用于展示与排障）。
+ * npx = 磁盘上没找到，运行时会回退 npx。
+ */
+export type CliVia = 'path' | 'npx' | 'program-files' | 'fnm' | 'nvm';
+
 export interface CliStatus {
   /** 磁盘上是否有可执行文件；false 时运行会回退 npx */
   found: boolean;
   path: string;
-  via: 'path' | 'npx';
+  via: CliVia;
   /** 实测版本号，取不到为空串 */
   version: string;
   /** state.json 里记录的安装版本 */
@@ -87,11 +94,128 @@ function writeState(next: CliState): void {
   }
 }
 
+/** CLI 与 npx 在 Windows 上都是 .cmd 包装 */
+const CLI_BIN = 'pippit-tool-cli.cmd';
+const NPX_BIN = 'npx.cmd';
+
+/** CLI 与 npx 都不可用时的统一提示：不把 spawn ENOENT 这种技术细节抛给用户 */
+const NO_CLI_MESSAGE =
+  '未检测到小云雀 CLI，也没有找到可用的 npx：请在本机安装 Node.js，或在「设置 → 接入」里点「安装小云雀 CLI」后重启应用';
+
+function fileExists(file: string): boolean {
+  if (!file) return false;
+  try {
+    return fs.existsSync(file);
+  } catch {
+    // 权限受限或盘符已断开的路径按「不存在」处理
+    return false;
+  }
+}
+
+/** 目录名自然序比较：v22.9.0 要排在 v22.10.0 之前，纯字符串排序会反过来 */
+function naturalCompare(a: string, b: string): number {
+  const sa = a.match(/\d+|\D+/g) || [];
+  const sb = b.match(/\d+|\D+/g) || [];
+  for (let i = 0; i < Math.max(sa.length, sb.length); i += 1) {
+    const x = sa[i] ?? '';
+    const y = sb[i] ?? '';
+    if (/^\d/.test(x) && /^\d/.test(y)) {
+      const diff = Number(x) - Number(y);
+      if (diff) return diff;
+    } else if (x !== y) {
+      return x < y ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
+/** 版本化目录（v22.23.0 这类）按目录名倒序，视为从新到旧 */
+function versionDirsDesc(root: string): string[] {
+  if (!root) return [];
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((entry) => entry.isDirectory() && /^v?\d/i.test(entry.name))
+    .map((entry) => entry.name)
+    .sort((a, b) => naturalCompare(b, a));
+}
+
+/**
+ * fnm / nvm-windows 的 Node 安装目录（新版本在前）。
+ * 这两个版本管理器把全局 bin（含 pippit-tool-cli.cmd、npx.cmd）放在版本目录里，
+ * 而应用进程的 PATH 往往不含它们——实测漏掉这里就会落到 spawn npx ENOENT。
+ */
+function versionedNodeDirs(): Array<{ dir: string; via: 'fnm' | 'nvm' }> {
+  const roaming = process.env.APPDATA || '';
+  const home = process.env.USERPROFILE || '';
+  const out: Array<{ dir: string; via: 'fnm' | 'nvm' }> = [];
+  const fnmRoot = roaming ? path.join(roaming, 'fnm', 'node-versions') : '';
+  for (const name of versionDirsDesc(fnmRoot)) {
+    out.push({ dir: path.join(fnmRoot, name, 'installation'), via: 'fnm' });
+  }
+  const nvmRoots = [
+    roaming ? path.join(roaming, 'nvm') : '',
+    home ? path.join(home, 'AppData', 'Roaming', 'nvm') : '',
+  ];
+  for (const root of nvmRoots) {
+    for (const name of versionDirsDesc(root)) {
+      out.push({ dir: path.join(root, name), via: 'nvm' });
+    }
+  }
+  return out;
+}
+
+/** 除 detectLocalTools 之外再补的已知落点：PATH 里没有 node 时这些是唯一能找到 CLI 的地方 */
+function extraCliCandidates(): Array<{ path: string; via: CliVia }> {
+  const roaming = process.env.APPDATA || '';
+  const programFiles = process.env.ProgramFiles || '';
+  const programFilesX86 = process.env['ProgramFiles(x86)'] || '';
+  const out: Array<{ path: string; via: CliVia }> = [];
+  const push = (file: string, via: CliVia) => {
+    if (file) out.push({ path: file, via });
+  };
+  push(roaming ? path.join(roaming, 'npm', CLI_BIN) : '', 'path');
+  push(programFiles ? path.join(programFiles, 'nodejs', CLI_BIN) : '', 'program-files');
+  push(programFilesX86 ? path.join(programFilesX86, 'nodejs', CLI_BIN) : '', 'program-files');
+  for (const { dir, via } of versionedNodeDirs()) push(path.join(dir, CLI_BIN), via);
+  return out;
+}
+
 /** 从本地工具探测里取小云雀条目，保证「显示的状态」与「实际执行的目标」同源 */
-function probe(): { path: string; via: 'path' | 'npx' } {
+function probe(): { path: string; via: CliVia } {
   const found = detectLocalTools().find((tool) => tool.id === 'xiaoyunque');
   if (found?.path) return { path: found.path, via: 'path' };
+  // 原有候选优先，扩展落点只在它们都没命中时才用
+  const extra = extraCliCandidates().find((candidate) => fileExists(candidate.path));
+  if (extra) return { path: extra.path, via: extra.via };
   return { path: '', via: 'npx' };
+}
+
+/**
+ * 解析 npx 的绝对路径。
+ * PATH 里没有 npm 目录时直接 spawn('npx') 必然 ENOENT，所以优先给绝对路径；
+ * 磁盘上确实找不到且 PATH 里也没有 npx 时返回空串，由调用方给出可读提示而不是制造一次失败。
+ */
+export function resolveNpx(): string {
+  // 非 Windows 下 npx 是 PATH 里的无扩展名脚本，交给系统解析即可
+  if (process.platform !== 'win32') return 'npx';
+  const roaming = process.env.APPDATA || '';
+  const programFiles = process.env.ProgramFiles || '';
+  const programFilesX86 = process.env['ProgramFiles(x86)'] || '';
+  const candidates = [
+    roaming ? path.join(roaming, 'npm', NPX_BIN) : '',
+    programFiles ? path.join(programFiles, 'nodejs', NPX_BIN) : '',
+    programFilesX86 ? path.join(programFilesX86, 'nodejs', NPX_BIN) : '',
+    ...versionedNodeDirs().map(({ dir }) => path.join(dir, NPX_BIN)),
+  ].filter(Boolean);
+  const hit = candidates.find((candidate) => fileExists(candidate));
+  if (hit) return hit;
+  // 装在别的目录但确实进了 PATH：交给 cmd 解析，仍比空手 spawn 稳
+  return commandAvailable('npx') ? 'npx' : '';
 }
 
 interface ExecOptions {
@@ -157,7 +281,18 @@ function execute(command: string, args: string[], options: ExecOptions = {}): Pr
 
     child.stdout?.on('data', (chunk: Buffer) => append(chunk, 'stdout'));
     child.stderr?.on('data', (chunk: Buffer) => append(chunk, 'stderr'));
-    child.on('error', (err) => finish(-1, err.message));
+    child.on('error', (err) => {
+      const message = err.message || String(err);
+      // ENOENT 是「找不到可执行文件」，对用户毫无意义，换成能照做的说法，原始信息留作括号补充
+      if (/ENOENT/i.test(message)) {
+        finish(
+          -1,
+          `无法启动外部命令「${command}」：本机可能没有安装 Node.js，或该命令不在 PATH 中（${message}）`,
+        );
+        return;
+      }
+      finish(-1, message);
+    });
     child.on('close', (code) => finish(typeof code === 'number' ? code : -1));
 
     if (options.signal) {
@@ -205,7 +340,13 @@ export async function installCli(
   onLog?: (line: string) => void,
   signal?: AbortSignal,
 ): Promise<CliStatus> {
-  const result = await execute('npx', ['--yes', `${CLI_PACKAGE}@latest`, 'install'], {
+  const npx = resolveNpx();
+  if (!npx) {
+    throw new Error(
+      '未检测到可用的 npx：请先在本机安装 Node.js，再点「安装小云雀 CLI」；若已安装，请重启应用让它读到最新的 PATH',
+    );
+  }
+  const result = await execute(npx, ['--yes', `${CLI_PACKAGE}@latest`, 'install'], {
     timeoutMs: INSTALL_TIMEOUT_MS,
     signal,
     onOutput: (chunk) => onLog?.(chunk.replace(/\r/g, '')),
@@ -264,18 +405,23 @@ export async function runCli(
     });
   }
   const { path: binPath } = probe();
-  const result = binPath
-    ? await execute(binPath, args, {
-      cwd: options.cwd,
-      timeoutMs: options.timeoutMs,
-      signal: options.signal,
-      onOutput: (chunk) => options.onOutput?.(chunk),
-    })
-    : await execute('npx', ['--yes', `${CLI_PACKAGE}@latest`, ...args], {
+  if (binPath) {
+    return execute(binPath, args, {
       cwd: options.cwd,
       timeoutMs: options.timeoutMs,
       signal: options.signal,
       onOutput: (chunk) => options.onOutput?.(chunk),
     });
-  return result;
+  }
+  // 未安装时回退 npx：必须用解析到的绝对路径，PATH 里没有 node 时裸 'npx' 会 spawn ENOENT
+  const npx = resolveNpx();
+  if (!npx) {
+    return { code: -1, stdout: '', stderr: NO_CLI_MESSAGE, truncated: false, command: '' };
+  }
+  return execute(npx, ['--yes', `${CLI_PACKAGE}@latest`, ...args], {
+    cwd: options.cwd,
+    timeoutMs: options.timeoutMs,
+    signal: options.signal,
+    onOutput: (chunk) => options.onOutput?.(chunk),
+  });
 }

@@ -1245,6 +1245,10 @@
   };
   // 画幅里几个非字面值的显示名（图片的 describe 自带 label，视频只给原始值）
   const CLI_RATIO_LABEL = { adaptive: '自适应', auto: '原始比例' };
+  /* 图片模型的 --ratio 只收整数枚举（实测：直传 "16:9" 会被 CLI 拒绝），而
+     dimensions.ratio.option_list 给的偏偏是字符串标签，只能按 CLI --help 与 Seedream 4.5 的
+     option_labels 对照换算；21:9 这类映射不到的值不放进下拉，避免猜错整数。视频 CLI 收字符串，不用这套。 */
+  const CLI_IMAGE_RATIO_CODE = { auto: 0, 原始比例: 0, 自适应: 0, '16:9': 2, '9:16': 3, '4:3': 4, '3:4': 5, '1:1': 6 };
   // renderAll 会反复重绘，模型列表与模型描述按进程缓存，避免每次重绘都起 CLI 子进程
   const cliParamCache = { models: {}, schemas: {} };
 
@@ -1256,8 +1260,11 @@
   function cliQuote(value) {
     const text = String(value === undefined || value === null ? '' : value);
     if (!text) return '""';
-    if (/[\s"]/.test(text) || /[^\x20-\x7E]/.test(text)) return '"' + text.replace(/"/g, '\\"') + '"';
-    return text;
+    if (!/[\s"']/.test(text) && !/[^\x20-\x7E]/.test(text)) return text;
+    // 主进程 tokenizeArgs 不支持反斜杠转义，只能换一种不冲突的引号；两种都有时把双引号换成全角
+    if (!text.includes('"')) return '"' + text + '"';
+    if (!text.includes("'")) return "'" + text + "'";
+    return '"' + text.replace(/"/g, '“') + '"';
   }
 
   function cliErrorText(error) {
@@ -1296,6 +1303,7 @@
     const rows = Array.isArray(json.models) ? json.models : [];
     const models = [];
     rows.forEach((item) => {
+      if (!item) return;
       const value = String((kind === 'video' ? item.key : item.name) || '');
       if (!value) return;
       models.push({ value, label: String(item.name || value) });
@@ -1326,6 +1334,8 @@
     (Array.isArray(config.dimensions) ? config.dimensions : []).forEach((dim) => {
       // seed 这类在服务端是「随机 / 自定义」二选一，CLI 的 --seed 只收整数，直传必报错，留给手改参数
       if (!dim || !dim.key || dim.key === 'seed') return;
+      // 图片画幅的字符串标签不能直传，下面单独折算成整数枚举
+      if (kind === 'image' && dim.key === 'ratio') return;
       const options = (Array.isArray(dim.option_list) ? dim.option_list : []).map((option) => ({
         value: option ? option.value : '',
         label: option ? option.label : '',
@@ -1339,8 +1349,39 @@
       push('resolution', resolution.label || '清晰度', options, resolution.default || combo.resolution);
     }
     const ratio = model && model.ratio;
-    if (ratio && Array.isArray(ratio.options)) {
-      const options = ratio.options.map((value) => ({ value, label: CLI_RATIO_LABEL[value] || String(value) }));
+    const ratioLabels = ratio && ratio.option_labels && typeof ratio.option_labels === 'object' ? ratio.option_labels : {};
+    const ratioDim = (Array.isArray(config.dimensions) ? config.dimensions : []).find((dim) => dim && dim.key === 'ratio');
+    if (kind === 'image') {
+      const options = [];
+      if (ratio && Array.isArray(ratio.options) && ratio.options.length) {
+        // 整数枚举在模型级字段里，展示名从 option_labels 取（0=adaptive、2=16:9 …）
+        ratio.options.forEach((value) => {
+          options.push({ value, label: ratioLabels[String(value)] || String(value) });
+        });
+      } else if (ratioDim && Array.isArray(ratioDim.option_list)) {
+        // 整数枚举为空（如 Seedream 5.5）时，只能把 dimensions 里的字符串标签按映射表换算
+        ratioDim.option_list.forEach((item) => {
+          const key = String((item && (item.value || item.label)) || '').trim();
+          const code = CLI_IMAGE_RATIO_CODE[key];
+          if (code === undefined || options.some((option) => String(option.value) === String(code))) return;
+          options.push({ value: String(code), label: String((item && item.label) || key) });
+        });
+      }
+      // 一项都映射不上时给个必然合法的兜底，不留空下拉
+      if (!options.length) options.push({ value: '0', label: '原始比例' });
+      // 默认值优先用模型级整数（如 4.5 的 default:2），没有就把 dimensions 的字符串默认值换算过来
+      const rawDefault = ratio && ratio.default;
+      const intDefault = rawDefault !== undefined && rawDefault !== null && rawDefault !== '' && Number.isFinite(Number(rawDefault))
+        ? String(rawDefault)
+        : '';
+      const fallback = intDefault || CLI_IMAGE_RATIO_CODE[String((ratioDim && ratioDim.default_value) || '')];
+      push('ratio', (ratio && ratio.label) || (ratioDim && ratioDim.label) || '画幅比例', options, fallback);
+    } else if (ratio && Array.isArray(ratio.options)) {
+      // 视频的 --ratio 收字符串（16:9 / 9:16 / adaptive），原样透传
+      const options = ratio.options.map((value) => ({
+        value,
+        label: ratioLabels[String(value)] || CLI_RATIO_LABEL[value] || String(value),
+      }));
       push('ratio', ratio.label || '画幅比例', options, ratio.default || combo.ratio);
     }
     const duration = (model && model.duration) || {};
@@ -1393,8 +1434,13 @@
   /** 维度当前值：节点上存过就用存的，否则用 describe 给的默认值 */
   function cliDimValue(node, dim) {
     const stored = node.params && node.params.dimensions ? node.params.dimensions[dim.key] : '';
-    if (stored !== undefined && stored !== null && String(stored) !== '') return String(stored);
-    return dim.value;
+    const value = stored !== undefined && stored !== null && String(stored) !== '' ? String(stored) : dim.value;
+    // 图片画幅只收整数：老节点里存过字符串标签（如 16:9）时按映射表换算，否则命令还会被 CLI 拒绝
+    if (cliParamKind(node) === 'image' && dim.key === 'ratio' && value && !/^[0-9]+$/.test(value)) {
+      const code = CLI_IMAGE_RATIO_CODE[value];
+      if (code !== undefined) return String(code);
+    }
+    return value;
   }
 
   /** args 是否还是预设原样（没有任何模型 / 维度 / 数量参数），用于判断能否安全补默认值 */
@@ -1515,7 +1561,15 @@
           item.textContent = option.label;
           select.appendChild(item);
         });
-        select.value = cliDimValue(node, dim);
+        const current = cliDimValue(node, dim);
+        // 存的旧值可能不在当前模型的候选里（换过模型 / 老节点手写），补一条让它如实显示
+        if (!dim.options.some((option) => option.value === current)) {
+          const extra = document.createElement('option');
+          extra.value = current;
+          extra.textContent = CLI_RATIO_LABEL[current] || current;
+          select.insertBefore(extra, select.firstChild);
+        }
+        select.value = current;
         select.onchange = () => {
           params.dimensions[dim.key] = select.value;
           commit(true);
@@ -1546,7 +1600,8 @@
       if (kind === 'image') {
         input.min = '1';
         input.max = '4';
-        input.value = String(params.count || 1);
+        params.count = Math.min(4, Math.max(1, Math.round(Number(params.count) || 1)));
+        input.value = String(params.count);
         input.title = '出图张数 1–4';
         input.oninput = () => {
           params.count = Math.min(4, Math.max(1, Math.round(Number(input.value) || 1)));
@@ -1555,9 +1610,10 @@
         extraHost.appendChild(cliRow('张数', input));
       } else {
         const span = (state.schema && state.schema.duration) || { min: 1, max: 60, value: 10 };
+        params.duration = Math.min(span.max, Math.max(span.min, Math.round(Number(params.duration) || span.value || span.min)));
         input.min = String(span.min);
         input.max = String(span.max);
-        input.value = String(params.duration || span.value || span.min);
+        input.value = String(params.duration);
         input.title = `视频时长 ${span.min}–${span.max} 秒`;
         input.oninput = () => {
           const raw = Math.round(Number(input.value) || 0) || span.min;
@@ -1590,16 +1646,10 @@
         state.error = '';
       }
       paintAll();
-      let adopted = false;
       try {
         const models = await cliModelsOf(kind);
         state.models = models;
-        if (!params.model || !models.some((item) => item.value === params.model)) {
-          const first = models[0].value;
-          // 只有参数还是预设原样时才把默认模型写进命令，不覆盖用户自己写的参数
-          adopted = !params.model && cliArgsUntouched(node);
-          params.model = first;
-        }
+        if (!params.model || !models.some((item) => item.value === params.model)) params.model = models[0].value;
       } catch (error) {
         state.error = `模型列表拉取失败：${cliErrorText(error)}（已回落到内置常用项）`;
         state.models = CLI_FALLBACK_MODELS[kind] || [];
@@ -1612,8 +1662,17 @@
         state.error = (state.error ? state.error + '；' : '') + `模型参数拉取失败：${cliErrorText(error)}`;
       }
       state.loading = false;
+      paintAll();
       if (params.model && (adopted || fresh)) commit(false);
-      else paintAll();
+    };
+
+    /** 拉数据不允许把异常漏到控制台：失败就落到面板小字上 */
+    const reload = (fresh) => {
+      void load(fresh).catch((error) => {
+        state.loading = false;
+        state.error = cliErrorText(error);
+        paintAll();
+      });
     };
 
     prompt.addEventListener('mousedown', (event) => event.stopPropagation());
@@ -1623,15 +1682,13 @@
     });
     model.onchange = () => {
       params.model = model.value;
-      void load(true);
+      reload(true);
     };
 
+    // 节点还没有任何面板状态、args 也还是预设原样时，才在第一轮拉取后把默认值写进命令
+    const adopted = !params.model && cliArgsUntouched(node);
     paintAll();
-    void load(false).catch((error) => {
-      state.loading = false;
-      state.error = cliErrorText(error);
-      paintAll();
-    });
+    reload(false);
     return wrap;
   }
 
@@ -1648,7 +1705,8 @@
       return;
     }
     const input = upstreamCliInput(node);
-    const args = raw.split('{{input}}').join(input.replace(/"/g, '\\"'));
+    // tokenizeArgs 不支持 \" 转义，上游文本里的双引号换成全角，否则参数会被拆断
+    const args = raw.split('{{input}}').join(input.replace(/"/g, '“'));
     node.status = 'running';
     node.output = '';
     node.exitCode = null;
@@ -2659,6 +2717,9 @@
     if (!candidates.length) return;
     const img = document.createElement('img');
     img.alt = (item.name || '') + '缩略图';
+    // 预设缩略图下面已经画了渐变/色板/构图回退，加载失败要退回回退层，
+    // 不能让全局「素材缺失」占位框盖住它（那会把正常回退显示成断链）
+    img.dataset.presetThumb = '1';
     let index = 0;
     const load = () => {
       if (index >= candidates.length) {
@@ -5147,6 +5208,18 @@
       };
       tabs.appendChild(tab);
     });
+    // 缩略图补齐入口：5 个分类共用一次生成，不用分别进 5 个弹窗找按钮
+    const thumbFixBtn = document.createElement('button');
+    thumbFixBtn.type = 'button';
+    thumbFixBtn.className = 'cv-vid-chip cv-vid-thumb-fix';
+    thumbFixBtn.title = '按预设提示词补齐缺失的缩略图（需先在 设置 → 模型接入 配图片 Key）';
+    thumbFixBtn.innerHTML = '<span class="cv-vid-tab-copy"><span class="cv-vid-tab-name">补缩略图</span><span class="cv-vid-tab-current">缺图时点这里</span></span>';
+    thumbFixBtn.onclick = (event) => {
+      event.stopPropagation();
+      if (presetGalleryState.generating) return;
+      void generatePresetThumbnails().then(() => updateTabs()).catch(() => undefined);
+    };
+    tabs.appendChild(thumbFixBtn);
     updateTabs();
     void ensurePresetThumbnailDir().then(updateTabs).catch(() => {});
 
@@ -18367,6 +18440,8 @@ document.addEventListener('error', (event) => {
   if (!(el instanceof HTMLImageElement) && !(el instanceof HTMLVideoElement)) return;
   const src = el.currentSrc || el.src || '';
   if (!src.startsWith('file:')) return;
+  // 预设缩略图自带渐变/色板回退，缺图属于预期情况，交给它自己的回退链处理
+  if (el.dataset.presetThumb === '1') return;
   if (el.dataset.missingApplied === '1') return;
   el.dataset.missingApplied = '1';
   const name = decodeURIComponent(src.split('/').pop() || src);

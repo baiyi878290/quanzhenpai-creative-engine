@@ -165,6 +165,15 @@
         { name: '全景浏览', need: 'image', act: 'pano' },
       ],
     },
+    {
+      // 不需要选中节点：点一下或拖到画布就落一个新节点
+      group: '外部 CLI',
+      items: [
+        { name: '小云雀 · 帮助', kind: 'cli', preset: 'xyq-help' },
+        { name: '小云雀 · 版本', kind: 'cli', preset: 'xyq-version' },
+        { name: '通用命令节点', kind: 'cli', preset: 'custom' },
+      ],
+    },
   ];
 
   /* 剧本设定器字段固定顺序：套用提示词时按这个顺序与标签拼装 */
@@ -1129,8 +1138,115 @@
   /* 统一标题行的类型图标（与视频节点的 ▶ 同一位置、同一字号） */
   const CV_HD_ICON = {
     text: '¶', script: '☰', image: '▣', imageGen: '✦', video: '▶',
-    audio: '♪', subject: '☺', box3d: '⬢', director: '◆', table: '▦',
+    audio: '♪', subject: '☺', box3d: '⬢', director: '◆', table: '▦', cli: '⌘',
   };
+
+  /* ── 外部 CLI 节点 ──
+     做成「通用命令 + 预设」两用：命令留空走小云雀 CLI（未安装时主进程自动回退 npx），
+     填了就走白名单内的命令（主进程侧会再校验一次）。{{input}} 会被替换成上游节点文本。
+     预设只放已实测可用的子命令：原生二进制未装时其它子命令无从校准，不臆造。 */
+  const CLI_PRESETS = {
+    'xyq-help': { title: '小云雀 · 帮助', args: '--help' },
+    'xyq-version': { title: '小云雀 · 版本', args: '--version' },
+    custom: { title: '外部命令', args: '' },
+  };
+  const CLI_STATUS_TEXT = { idle: '待运行', running: '运行中', ok: '成功', error: '失败' };
+
+  /** 取所有入边上游节点的文本/路径，供 {{input}} 替换 */
+  function upstreamCliInput(node) {
+    const ups = cv.edges
+      .filter((edge) => edge.to === node.id)
+      .map((edge) => cv.nodes.find((item) => item.id === edge.from))
+      .filter(Boolean);
+    return ups.map((up) => up.text || up.path || up.title || '').filter(Boolean).join(' ').trim();
+  }
+
+  /** 运行 CLI 节点：输出流式写回节点（节流重绘），结束按退出码置状态 */
+  async function runCliNode(node) {
+    if (!node || node.type !== 'cli' || node.status === 'running') return;
+    if (!api || !api.cli) {
+      toast('当前环境不支持外部命令调用');
+      return;
+    }
+    const raw = String(node.args || '');
+    if (!raw.trim()) {
+      toast('先在节点里填写参数');
+      return;
+    }
+    const input = upstreamCliInput(node);
+    const args = raw.split('{{input}}').join(input.replace(/"/g, '\\"'));
+    node.status = 'running';
+    node.output = '';
+    node.exitCode = null;
+    renderAll();
+    let off = null;
+    let lastPaint = 0;
+    try {
+      off = api.cli.onChange((payload) => {
+        if (!payload || payload.kind !== 'output' || !payload.chunk) return;
+        node.output = (node.output + String(payload.chunk)).slice(-20000);
+        // 大输出时每片都重绘会卡住画布，按时间节流
+        if (Date.now() - lastPaint > 150) {
+          lastPaint = Date.now();
+          renderAll();
+        }
+      });
+    } catch {
+      off = null;
+    }
+    try {
+      const res = await api.cli.run({
+        command: node.command || '',
+        args,
+        cwd: node.cwd || '',
+        timeoutMs: Number(node.timeoutMs) || 120000,
+      });
+      node.status = res && res.ok ? 'ok' : 'error';
+      node.exitCode = res && typeof res.code === 'number' ? res.code : null;
+      if (!node.output && res && res.stdout) node.output = String(res.stdout).slice(-20000);
+      if (res && res.stderr && node.status === 'error') node.output = (node.output + '\n' + String(res.stderr)).slice(-20000);
+      if (res && res.truncated) node.output += '\n（输出过长已截断）';
+    } catch (error) {
+      node.status = 'error';
+      node.output = (node.output + '\n' + String((error && error.message) || error)).slice(-20000);
+    } finally {
+      node.lastRunAt = Date.now();
+      try {
+        off && off();
+      } catch {
+        /* 已解绑 */
+      }
+      renderAll();
+      save();
+    }
+  }
+
+  /** 新建 CLI 节点：预设决定标题与默认参数，落点交给空闲位置，避免叠在已有节点上 */
+  function createCliNode(preset, x, y) {
+    if (!projectId()) {
+      toast('先打开或新建一个项目');
+      return null;
+    }
+    const meta = CLI_PRESETS[preset] || CLI_PRESETS.custom;
+    const spot = typeof x === 'number' && typeof y === 'number' ? { x, y } : freeSpot(340, 240);
+    return addNode({
+      id: uuid(),
+      type: 'cli',
+      title: meta.title,
+      preset: preset || 'custom',
+      command: '',
+      args: meta.args,
+      cwd: '',
+      timeoutMs: 120000,
+      status: 'idle',
+      output: '',
+      exitCode: null,
+      lastRunAt: 0,
+      x: spot.x,
+      y: spot.y,
+      w: 340,
+    });
+  }
 
   function renderNode(node) {
     const el = document.createElement('div');
@@ -1138,7 +1254,7 @@
     el.dataset.id = node.id;
     el.style.left = node.x + 'px';
     el.style.top = node.y + 'px';
-    el.style.width = (node.w || (node.type === 'video' ? 520 : (node.type === 'image' || node.type === 'text' ? 280 : 260))) + 'px';
+    el.style.width = (node.w || (node.type === 'video' ? 520 : (node.type === 'cli' ? 340 : (node.type === 'image' || node.type === 'text' ? 280 : 260)))) + 'px';
     el.style.zIndex = String(node.z || 1);
     if (!isNodeVisible(node)) el.style.display = 'none';
     if (node.type === 'image') el.classList.add('cv-image-node');
@@ -1146,6 +1262,7 @@
     if (node.type === 'video') el.classList.add('cv-video-node');
     // 3D-BOX 卡片自带标题行，隐藏通用节点头避免「3D-BOX」重复三遍
     if (node.type === 'box3d') el.classList.add('cv-box3d-node');
+    if (node.type === 'cli') el.classList.add('cv-cli-node');
     if (node.type === 'image' || node.type === 'video') applyNodeCamera(el, node);
     if (node.locked) el.classList.add('locked');
 
@@ -1182,6 +1299,55 @@
       lock.textContent = '🔒';
       lock.title = '节点已锁定';
       head.appendChild(lock);
+    }
+
+    if (node.type === 'cli') {
+      const body = document.createElement('div');
+      body.className = 'cv-cli-body';
+
+      const bar = document.createElement('div');
+      bar.className = 'cv-cli-bar';
+      const dot = document.createElement('span');
+      dot.className = 'cv-cli-dot is-' + (node.status || 'idle');
+      const state = document.createElement('span');
+      state.className = 'cv-cli-state';
+      state.textContent = (CLI_STATUS_TEXT[node.status] || '待运行')
+        + (node.exitCode === null || node.exitCode === undefined ? '' : ` · 退出码 ${node.exitCode}`);
+      const runBtn = document.createElement('button');
+      runBtn.className = 'cv-cli-run';
+      runBtn.textContent = node.status === 'running' ? '运行中…' : '运行';
+      runBtn.disabled = node.status === 'running';
+      runBtn.onclick = (event) => {
+        event.stopPropagation();
+        runCliNode(node);
+      };
+      bar.append(dot, state, runBtn);
+      body.appendChild(bar);
+
+      // 参数直接内联编辑：改动即写回，不额外弹窗；命令留空表示走小云雀 CLI
+      const cmdInput = document.createElement('input');
+      cmdInput.className = 'cv-cli-field';
+      cmdInput.value = node.command || '';
+      cmdInput.placeholder = '命令（留空＝小云雀 CLI）';
+      cmdInput.onchange = () => {
+        node.command = cmdInput.value.trim();
+        save();
+      };
+      const argsInput = document.createElement('input');
+      argsInput.className = 'cv-cli-field';
+      argsInput.value = node.args || '';
+      argsInput.placeholder = '参数，{{input}} 替换为上游文本';
+      argsInput.onchange = () => {
+        node.args = argsInput.value;
+        save();
+      };
+      body.append(cmdInput, argsInput);
+
+      const out = document.createElement('pre');
+      out.className = 'cv-cli-out';
+      out.textContent = node.output || '（尚未运行）';
+      body.appendChild(out);
+      el.appendChild(body);
     }
 
     if (node.type === 'script') {
@@ -11726,6 +11892,17 @@
     stage.addEventListener('pointercancel', annotPointerUp);
     stage.addEventListener('wheel', annotWheel, { passive: false });
     stage.addEventListener('contextmenu', (e) => e.preventDefault());
+    // 工具箱里的 CLI 条目可拖到画布：落点用空闲位，避免缩放/平移下坐标换算偏差把节点放飞
+    stage.addEventListener('dragover', (e) => {
+      const types = Array.from((e.dataTransfer && e.dataTransfer.types) || []);
+      if (types.includes('application/x-cv-cli')) e.preventDefault();
+    });
+    stage.addEventListener('drop', (e) => {
+      const preset = e.dataTransfer && e.dataTransfer.getData('application/x-cv-cli');
+      if (!preset) return;
+      e.preventDefault();
+      createCliNode(preset);
+    });
     window.addEventListener('resize', () => {
       if (annotateOpen()) annotResize();
     });
@@ -13678,7 +13855,17 @@
         btn.className = 'cv-allf-item';
         btn.dataset.tool = item.name;
         btn.textContent = item.name;
-        btn.title = `选中${CV_TOOLBOX_NEED_LABEL[item.need]}节点后直接打开${item.name}面板`;
+        btn.title = item.kind === 'cli'
+          ? `拖到画布，或点击后添加「${item.name}」节点`
+          : `选中${CV_TOOLBOX_NEED_LABEL[item.need]}节点后直接打开${item.name}面板`;
+        // CLI 条目支持拖拽添加：把预设名塞进 dataTransfer，画布 drop 时据此建节点
+        if (item.kind === 'cli') {
+          btn.draggable = true;
+          btn.addEventListener('dragstart', (event) => {
+            event.dataTransfer.setData('application/x-cv-cli', item.preset);
+            event.dataTransfer.effectAllowed = 'copy';
+          });
+        }
         btn.onclick = () => toolboxRun(item);
         grid.appendChild(btn);
       });
@@ -13688,6 +13875,10 @@
   }
 
   function toolboxRun(item) {
+    if (item && item.kind === 'cli') {
+      createCliNode(item.preset);
+      return;
+    }
     const label = CV_TOOLBOX_NEED_LABEL[item.need] || '媒体';
     const node = cv.sel.size === 1 ? cv.nodes.find((n) => cv.sel.has(n.id) && n.type === item.need && n.src) : null;
     if (!node) return toast(`先选中一个${label}节点，再打开${item.name}`);

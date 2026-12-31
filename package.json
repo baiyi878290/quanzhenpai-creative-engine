@@ -20,6 +20,7 @@
     "verify:video": "node scripts/verify-video-node.mjs",
     "verify:canvas": "node scripts/verify-canvas-parity.mjs",
     "verify:vsr": "tsx scripts/verify-video-sr.mjs",
+    "verify:mcp": "tsx scripts/verify-mcp-cli.mjs",
     "verify:matte": "node scripts/verify-matte-ai.mjs",
     "verify:upscale": "node scripts/verify-upscale-ai.mjs",
     "verify:pose": "node scripts/verify-pose.mjs",

@@ -142,6 +142,17 @@ export const CH_MCP = {
   call: 'mcodex:mcp:call',
   catalog: 'mcodex:mcp:catalog',
   openDir: 'mcodex:mcp:open-dir',
+  /** 一次性连通性诊断：不落配置，返回握手结果与 stderr 尾部 */
+  test: 'mcodex:mcp:test',
+} as const;
+
+/** 小云雀 CLI：状态校验 / 安装 / 执行 */
+export const CH_CLI = {
+  status: 'mcodex:cli:status',
+  install: 'mcodex:cli:install',
+  run: 'mcodex:cli:run',
+  /** 安装与执行过程中的日志/输出推送 */
+  changed: 'mcodex:cli:changed',
 } as const;
 
 /** 原生桌面能力：状态 / 自检 / 总开关 */
@@ -288,6 +299,11 @@ export const CH_IPC = {
   mcodexMcpCall: 'mcodex:mcp:call',
   mcodexMcpCatalog: 'mcodex:mcp:catalog',
   mcodexMcpChanged: 'mcodex:mcp:changed',
+  mcodexMcpTest: 'mcodex:mcp:test',
+  mcodexCliStatus: 'mcodex:cli:status',
+  mcodexCliInstall: 'mcodex:cli:install',
+  mcodexCliRun: 'mcodex:cli:run',
+  mcodexCliChanged: 'mcodex:cli:changed',
   mcodexMcpList: 'mcodex:mcp:list',
   mcodexMcpOpenDir: 'mcodex:mcp:open-dir',
   mcodexMcpRemove: 'mcodex:mcp:remove',

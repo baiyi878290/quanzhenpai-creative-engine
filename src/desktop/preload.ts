@@ -349,11 +349,26 @@ contextBridge.exposeInMainWorld('studio', {
     call: (serverId: string, tool: string, args?: Record<string, unknown>) =>
       ipcRenderer.invoke(CH_IPC.mcodexMcpCall, { serverId, tool, args }),
     openDir: () => ipcRenderer.invoke(CH_IPC.mcodexMcpOpenDir),
+    /** 一次性连通性诊断：不写配置，返回 { ok, error?, tools?, stderr? } */
+    test: (payload: { command: string; args?: string; token?: string }) =>
+      ipcRenderer.invoke(CH_IPC.mcodexMcpTest, payload),
     catalog: () => ipcRenderer.invoke(CH_IPC.mcodexMcpCatalog),
     onChange: (cb: (states: unknown) => void) => {
       const fn = (_event: unknown, payload: unknown) => cb(payload);
       ipcRenderer.on(CH_IPC.mcodexMcpChanged, fn as never);
       return () => ipcRenderer.removeListener(CH_IPC.mcodexMcpChanged, fn as never);
+    },
+  },
+  /** 小云雀 CLI：状态 / 安装 / 执行，日志与输出走同一条 changed 事件 */
+  cli: {
+    status: () => ipcRenderer.invoke(CH_IPC.mcodexCliStatus),
+    install: () => ipcRenderer.invoke(CH_IPC.mcodexCliInstall),
+    run: (payload: { command?: string; args: string; cwd?: string; timeoutMs?: number }) =>
+      ipcRenderer.invoke(CH_IPC.mcodexCliRun, payload),
+    onChange: (cb: (payload: unknown) => void) => {
+      const fn = (_event: unknown, payload: unknown) => cb(payload);
+      ipcRenderer.on(CH_IPC.mcodexCliChanged, fn as never);
+      return () => ipcRenderer.removeListener(CH_IPC.mcodexCliChanged, fn as never);
     },
   },
   files: {

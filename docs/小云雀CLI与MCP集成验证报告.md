@@ -1,0 +1,134 @@
+# 小云雀 CLI 与 MCP 集成验证报告
+
+日期：2027-01-01
+范围：MCP 常驻会话链路修复、小云雀 CLI 固化集成、画布 CLI 节点、依赖管理入口
+
+## 一、结论摘要
+
+| 项目 | 状态 | 说明 |
+|---|---|---|
+| MCP 在 Windows 上启动即失败 | **已修复并验证** | 根因是 `spawn` 无法执行 `.cmd`，改为 `cmd.exe /d /s /c` 包装 |
+| MCP 失败原因不可见 | **已修复并验证** | stderr 尾部回流进 error 文案 |
+| MCP 常驻会话 → 工具调用全链路 | **已验证** | 夹具 server：握手 / tools/list / tools/call 全部通过 |
+| 小云雀 CLI 探测 | **已修复并验证** | 探测扩展到 5 路候选 + npx 回退 |
+| CLI 安装与版本校验 | **代码就绪，环境未装成** | 官方指令执行失败于 GitHub 下载超时，见第三节 |
+| 画布 CLI 节点 | **已实现，DOM 级验证** | 工具面板条目 / 拖拽 / 运行按钮 / 参数内联编辑 |
+| 真实小云雀子命令 | **未校准** | 原生二进制未装成，无法用 `--help` 取全集 |
+
+自动化验证：`npx tsx scripts/verify-mcp-cli.mjs` **10/10 通过**。
+
+## 二、修复内容与证据
+
+### 2.1 MCP Windows 命令解析（根因）
+
+`src/desktop/mcpSession.ts` 新增 `resolveSpawnSpec(command, args)`：
+
+- 非 Windows：原样返回，行为与改造前一致
+- Windows：`command` 命中 `.cmd/.bat`（或 `where` 解析到 `.cmd/.bat`）时返回
+  `cmd.exe /d /s /c "<命令行>"`，参数按需引号化，`windowsVerbatimArguments: true`
+- 配置格式不变，已有 MCP 配置零迁移
+
+`spawnSession()` 与新增的 `testConnection()` 都走这一套解析。
+
+### 2.2 失败原因回流
+
+- `Session` 新增 `stderrTail`（保留最近 4KB）
+- `start()` 的 catch 与子进程 `error` 事件都把 stderr 尾部拼进 `error`
+- `where` 探测加了 `stdio: ['ignore','pipe','ignore']`，不再把 "Could not find files..." 噪音打到日志
+
+### 2.3 CLI 探测与安装
+
+- `localTools.ts`：小云雀候选扩为 `where pippit-tool-cli` → `where pippit` → `%APPDATA%\npm\pippit-tool-cli.cmd` → trae 目录；都找不到时 `via: 'npx'` 并在 hint 里给出官方安装命令
+- 新增 `src/desktop/cliInstaller.ts`：
+  - `cliStatus()`：探测 + `--version` 实测 + 与 state.json 记录比对，产出 `drift`
+  - `installCli()`：执行 `npx --yes @pippit-dev/cli@latest install`，流式日志、180s 超时、取消杀进程树
+  - `runCli()`：有本地可执行就用它，否则回退 npx；统一 120s 超时、2MB 输出上限、白名单校验
+- 版本锁定**不写入 package.json**：`@pippit-dev/cli` 是全局工具，装进 `node_modules` 会与用户全局安装形成双份版本；改用 `dataDir()/cli/state.json` 记录 + 运行时漂移告警
+
+### 2.4 IPC 与前端入口
+
+- `channels.ts`：新增 `CH_CLI`（status/install/run/changed）与 `CH_MCP.test`
+- `main.ts`：注册三个 CLI handler 与 MCP 诊断 handler；启动时 `initCliInstaller(dataDir())`
+- `preload.ts`：暴露 `cli.{status,install,run,onChange}`、`mcp.test`
+- `studio.html` + `studio.js`：扩展接入页新增「安装小云雀 CLI」按钮，安装日志实时回显，成功后自动重新探测并并入接入列表
+
+### 2.5 画布 CLI 节点
+
+- 新节点类型 `type: 'cli'`，数据：`command / args / cwd / timeoutMs / preset / status / output / exitCode / lastRunAt`
+- 工具面板新增「外部 CLI」分组：小云雀 · 帮助、小云雀 · 版本、通用命令节点
+- **拖拽添加**：条目 `draggable`，`dragstart` 写入 `application/x-cv-cli`，画布 `drop` 创建节点
+- **参数配置**：命令与参数输入框内联在节点上，改动即保存
+- **连线编排**：运行前按入边收集上游文本/路径，替换参数里的 `{{input}}`
+- **运行与状态**：输出流式写回节点（按 150ms 节流重绘），结束按退出码置绿/红，失败显示退出码
+
+## 三、兼容性说明
+
+| 场景 | 处理 |
+|---|---|
+| Windows 下 MCP 命令是 `npx` / `.cmd` | 统一 `cmd.exe /d /s /c` 包装（已验证） |
+| Windows 下命令是 `.exe` 或绝对路径 | 原样直连，不加壳 |
+| 非 Windows | 行为与改造前完全一致 |
+| 未安装小云雀 CLI | 运行时回退 `npx --yes @pippit-dev/cli@latest`（首次慢，之后走 npm 缓存） |
+| CLI 版本漂移 | `state.json` 记录版本，实测不一致只告警不阻断 |
+| 节点自定义命令 | 白名单 `pippit-tool-cli / pippit / npx / ffmpeg`，主进程二次校验 |
+| 输出过大 | 单次执行输出上限 2MB，超限截断并标记 |
+| 长任务 | 默认 120s 超时（节点可配），超时杀进程树 |
+
+## 四、异常场景处理机制
+
+| 异常 | 表现 |
+|---|---|
+| MCP 命令不存在 | `error` 含 `ENOENT` + `stderr` 尾部，不再只有一句报错 |
+| MCP 握手超时 | 走请求级 `INIT_TIMEOUT`，超时即置 error 并杀子进程 |
+| MCP server 不是标准实现 | 握手抛错 → 状态 error → 前端「测试连接」可单独复现 |
+| CLI 未安装 | 状态 `found: false`、`via: 'npx'`，hint 给出官方安装命令 |
+| CLI 安装失败 | 抛出带退出码与 stderr 末 6 行的错误（本次实测即 GitHub 下载超时） |
+| 取消安装/执行 | AbortSignal → `taskkill /pid <pid> /T /F`，不留孤儿进程 |
+| 白名单外命令 | 直接返回 `code: -1` 与白名单提示，不进入 spawn |
+| 节点未填参数 | 运行前拦下并 toast 提示，不发请求 |
+
+## 五、功能测试用例
+
+### 5.1 MCP 与 CLI（`npx tsx scripts/verify-mcp-cli.mjs`，10/10）
+
+| # | 用例 | 结果 |
+|---|---|---|
+| 1 | `.cmd` 被包装成 `cmd.exe /c` | PASS |
+| 2 | 非壳命令保持原样直连 | PASS |
+| 3 | `testConnection` 对 node 直启夹具握手成功 | PASS |
+| 4 | `testConnection` 经 `.cmd` 包装也能握手（Windows 修复） | PASS |
+| 5 | 常驻会话进入 `ready` | PASS |
+| 6 | 工具清单含 `echo` | PASS |
+| 7 | `callTool` 返回夹具结果 `echo:hi` | PASS |
+| 8 | 命令不存在时返回可读错误 | PASS |
+| 9 | `cliStatus` 返回结构化状态 | PASS |
+| 10 | 白名单外命令被拒绝执行 | PASS |
+
+### 5.2 画布（`npm run verify:canvas`）
+
+| 用例 | 结果 |
+|---|---|
+| 工具面板出现「外部 CLI」分组（含小云雀 · 版本） | PASS |
+| CLI 条目可拖拽且带添加提示 | PASS |
+
+## 六、未完成与受限项（如实记录）
+
+1. **原生二进制未装成**：`npx --yes @pippit-dev/cli@latest install` 需从 GitHub Releases 下载 `pippit-tool-cli-1.0.58-windows-amd64.zip`（5.3MB），实测 600s 只下到 2.73MB 即超时，安装失败。这与本机此前下载 NanoVSR 权重遇到的网络问题同源。安装器已能正确报出该失败（含 stderr 末行）。
+2. **真实子命令未校准**：CLI 在原生二进制缺失时只放行 `--help` / `install` 等命令。因此画布预设只固化了已实测可用的 `--help`、`--version`，未臆造 `generate-image`/`generate-video` 之类子命令。网络恢复后可先跑 `pippit-tool-cli --help` 再补预设。
+3. **CLI 节点渲染只做到 DOM 断言级**：未做截图级视觉验收。
+4. **MCP 页「测试连接」按钮未接入 UI**：`mcp.test` IPC 与 `testConnection()` 已就绪并通过验证，前端按钮尚未添加。
+
+## 七、复现与使用
+
+```bash
+# MCP + CLI 集成验证
+npx tsx scripts/verify-mcp-cli.mjs
+
+# 画布回归
+npm run verify:canvas
+
+# 构建
+npm run typecheck && npm run build:app
+```
+
+界面入口：扩展接入页 →「安装小云雀 CLI」；画布工具面板 →「外部 CLI」分组拖拽或点击创建节点。

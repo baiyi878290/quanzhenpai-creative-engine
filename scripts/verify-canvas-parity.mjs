@@ -1096,10 +1096,12 @@ async function main() {
     })()`);
     const TOOL_ITEMS = ['画面裁切', '片段截图', '视频超分', '视频抠像', '创意片头', '逐帧拉片', '抽音轨',
       '变速', '自定义切分', '智能切分', '波形截取',
-      '宫格切分', '标注', '人像质感', '打光', '扩图', '全景浏览'];
-    check('工具箱按视频/音频/图片聚合 17 个入口且 Agent 只作收尾',
-      tbEntry && toolbox.open && toolbox.groups.length === 3
+      '宫格切分', '标注', '人像质感', '打光', '扩图', '全景浏览',
+      '小云雀 · 帮助', '小云雀 · 版本', '通用命令节点'];
+    check('工具箱按视频/音频/图片/外部 CLI 聚合 20 个入口且 Agent 只作收尾',
+      tbEntry && toolbox.open && toolbox.groups.length === 4
       && toolbox.groups[0] === '视频' && toolbox.groups[1] === '音频' && toolbox.groups[2] === '图片'
+      && toolbox.groups[3] === '外部 CLI'
       && TOOL_ITEMS.every((name) => toolbox.items.includes(name)) && toolbox.items.length === TOOL_ITEMS.length
       && toolbox.agent === '交给 Agent' && toolbox.agentOutside,
       JSON.stringify({ groups: toolbox.groups, count: toolbox.items.length }));
@@ -2526,6 +2528,25 @@ async function main() {
       tbMenu.inside && tbMenu.restoreDisabled === true && tbMenu.maxDisabled === false,
       JSON.stringify({ inside: tbMenu.inside, restoreDisabled: tbMenu.restoreDisabled }));
     check('右键菜单点外部即关闭', tbMenu.closed === true, `closed=${tbMenu.closed}`);
+
+    /* ── 外部 CLI 入口：工具面板分组与拖拽能力（节点渲染另由 verify:mcp 与实拍覆盖）── */
+    const cliToolbox = await cdp.evaluate(`(() => {
+      const items = [...document.querySelectorAll('#cvToolboxBody .cv-allf-item')];
+      const target = items.find((el) => el.textContent.trim() === '通用命令节点');
+      return {
+        names: items.map((el) => el.textContent.trim()),
+        draggable: Boolean(target && target.draggable),
+        title: target ? target.title : '',
+      };
+    })()`);
+    check('工具面板出现外部 CLI 分组',
+      Array.isArray(cliToolbox.names)
+        && cliToolbox.names.includes('通用命令节点')
+        && cliToolbox.names.includes('小云雀 · 版本'),
+      JSON.stringify(cliToolbox.names).slice(0, 160));
+    check('CLI 条目可拖拽且带添加提示',
+      cliToolbox.draggable === true && /添加/.test(cliToolbox.title),
+      JSON.stringify({ draggable: cliToolbox.draggable, title: cliToolbox.title }));
 
     // 自绘标题栏的窗口控制必须真的可用：最大化往返一次，验证 IPC 与主进程窗口状态同步
     const winCtrl = await cdp.evaluate(`(async () => {

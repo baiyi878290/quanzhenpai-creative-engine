@@ -16,6 +16,8 @@ export interface LocalToolProbe {
   args: string;
   /** 未找到时给用户的可操作提示 */
   hint: string;
+  /** 找到方式：path = 磁盘上的可执行文件；npx = 未安装，运行时用 npx 兜底 */
+  via?: 'path' | 'npx';
 }
 
 /** 更新器、安装器目录里的 exe 不是应用本体，扫到也不能用 */
@@ -137,8 +139,15 @@ function installRoots(): string[] {
 }
 
 export function detectLocalTools(): LocalToolProbe[] {
-  const pnpmBin = path.join(process.env.USERPROFILE || '', '.trae-cn', 'sdks', 'versions', 'node', 'current', 'pippit-tool-cli.cmd');
-  const xyq = whereCommand('pippit-tool-cli') || (fs.existsSync(pnpmBin) ? pnpmBin : '');
+  // 官方安装走 npx @pippit-dev/cli@latest install，落点通常是 npm 全局 bin；
+  // 只认 where 与 trae 目录会漏掉它，所以这里按优先级把已知位置都试一遍
+  const xyqCandidates = [
+    whereCommand('pippit-tool-cli'),
+    whereCommand('pippit'),
+    path.join(process.env.APPDATA || '', 'npm', 'pippit-tool-cli.cmd'),
+    path.join(process.env.USERPROFILE || '', '.trae-cn', 'sdks', 'versions', 'node', 'current', 'pippit-tool-cli.cmd'),
+  ].filter(Boolean);
+  const xyq = xyqCandidates.find((candidate) => fs.existsSync(candidate)) || '';
   const roots = installRoots();
   const libtv = findExeIn(roots, /^libtv/i, /^libtv.*\.exe$/i);
   const tapnow = findExeIn(roots, /^tapnow/i, /^tapnow.*\.exe$/i);
@@ -150,7 +159,9 @@ export function detectLocalTools(): LocalToolProbe[] {
       path: xyq,
       // {{input}} 会被拆成一整行参数，助手下发的任意子命令都能直接透传
       args: '{{input}}',
-      hint: xyq ? '已就绪' : '未找到 pippit-tool-cli，请先安装小云雀 CLI',
+      // 没装时也给出可执行的下一步：主进程会用 npx 兜底运行，或由用户点「安装 CLI」
+      via: xyq ? 'path' : 'npx',
+      hint: xyq ? '已就绪' : '未找到 pippit-tool-cli，可运行 npx @pippit-dev/cli@latest install，或点「安装 CLI」',
     },
     {
       id: 'libtv',

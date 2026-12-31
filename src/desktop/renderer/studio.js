@@ -3073,6 +3073,46 @@ $('igAddHttp').onclick = () => addIntegration('http');
 $('igAddCli').onclick = () => addIntegration('cli');
 $('igAddMcp').onclick = () => addIntegration('mcp');
 $('igPluginsDetect').onclick = () => connectLocalTools();
+
+/**
+ * 安装/修复小云雀 CLI：走主进程的官方安装指令，日志实时回显。
+ * 安装后自动重新探测，成功就直接并入接入列表，用户不用再点一次「接入本机工具」。
+ */
+const cliInstallBtn = $('igCliInstall');
+if (cliInstallBtn) cliInstallBtn.onclick = async () => {
+  const btn = cliInstallBtn;
+  if (!btn || btn.disabled) return;
+  if (!api.cli || typeof api.cli.install !== 'function') {
+    toast('当前环境不支持 CLI 安装');
+    return;
+  }
+  const originText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '安装中…';
+  let off = null;
+  try {
+    off = api.cli.onChange((payload) => {
+      if (payload && payload.kind === 'log' && payload.line) console.log('[cli]', payload.line.trim());
+    });
+    const res = await api.cli.install();
+    if (res && res.ok) {
+      toast(res.status && res.status.found ? `CLI 已就绪（${res.status.version || '版本未知'}）` : '安装完成，但未探测到可执行文件');
+      await connectLocalTools();
+    } else {
+      toast((res && res.error) || '安装失败');
+    }
+  } catch (error) {
+    toast(String((error && error.message) || error));
+  } finally {
+    try {
+      off && off();
+    } catch {
+      /* 已解绑 */
+    }
+    btn.disabled = false;
+    btn.textContent = originText;
+  }
+};
 api.onIntegrationLog((text) => {
   const out = $('igOut');
   if (!out.classList.contains('show')) return;

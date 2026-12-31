@@ -7,7 +7,7 @@
  *  · 支持启停、重启、鉴权 token、崩溃自动重连
  *  · stderr 落 traces/mcp-<id>.log，便于排查
  */
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -52,6 +52,8 @@ interface Session {
   nextId: number;
   pending: Map<number, (msg: any) => void>;
   deliberateStop: boolean;
+  /** 最近一段 stderr：失败时拼进 error 回给界面，全量仍写 trace 文件 */
+  stderrTail: string;
 }
 
 const PROTOCOL_VERSION = '2024-11-05';
@@ -68,6 +70,57 @@ export function tokenizeArgs(raw: string): string[] {
     out.push(match[1] ?? match[2] ?? match[3]);
   }
   return out;
+}
+
+/** stderr 只留最近这么多字节回流给界面，全量仍然写 trace 文件 */
+const STDERR_TAIL_LIMIT = 4096;
+
+export interface SpawnSpec {
+  file: string;
+  args: string[];
+  windowsVerbatimArguments?: boolean;
+}
+
+/** Windows 上 where 解析到 .cmd/.bat 才算「壳命令」，.exe 与绝对路径不需要额外包装 */
+function resolveWindowsShellTarget(command: string): string {
+  if (!command) return '';
+  if (/\.(cmd|bat)$/i.test(command)) return command;
+  try {
+    // where 找不到时会往 stderr 打 "Could not find files..."，对用户是噪音，直接吞掉
+    const out = execFileSync('where', [command], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 5000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const first = out.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)[0] || '';
+    return /\.(cmd|bat)$/i.test(first) ? first : '';
+  } catch {
+    return '';
+  }
+}
+
+/** 含空白或 shell 元字符的参数一律加引号，交给 cmd.exe 时才不会被拆碎 */
+function quoteForCmd(arg: string): string {
+  if (!/[\s"&|<>^]/.test(arg)) return arg;
+  return `"${arg.replace(/"/g, '\\"')}"`;
+}
+
+/**
+ * Windows 下 npx 与全局安装的 CLI 都是 .cmd 包装，Node 的 spawn 不带 shell 时无法执行，
+ * 会直接 ENOENT —— 这正是「MCP 添加后启动即失败」的根因。这里统一改走 cmd.exe。
+ *
+ * 非 Windows 或目标是 .exe 时原样返回，行为与改造前完全一致。
+ */
+export function resolveSpawnSpec(command: string, args: string[]): SpawnSpec {
+  if (process.platform !== 'win32' || !command) return { file: command, args };
+  if (!resolveWindowsShellTarget(command)) return { file: command, args };
+  const line = [command, ...args].map(quoteForCmd).join(' ');
+  return {
+    file: process.env.ComSpec || 'cmd.exe',
+    args: ['/d', '/s', '/c', line],
+    windowsVerbatimArguments: true,
+  };
 }
 
 function writeJsonAtomic(file: string, data: unknown): void {
@@ -186,7 +239,8 @@ export class McpSessionManager {
       session.restarts = 0;
     } catch (err) {
       session.status = 'error';
-      session.error = (err as Error).message;
+      const tail = session.stderrTail.trim();
+      session.error = `${(err as Error).message}${tail ? `：${tail.slice(-300)}` : ''}`;
       this.killChild(session);
     }
     this.emitChanged();
@@ -266,6 +320,71 @@ export class McpSessionManager {
     writeJsonAtomic(this.serversFile, this.configs);
   }
 
+  /**
+   * 一次性连通性诊断：不写配置、不进常驻会话，spawn → initialize → tools/list → 立刻关闭。
+   * 失败时把 stderr 尾部带回去，避免用户只看到一句 ENOENT 却无从下手。
+   */
+  async testConnection(input: { command: string; args?: string; token?: string }): Promise<{
+    ok: boolean;
+    error?: string;
+    tools?: string[];
+    stderr?: string;
+  }> {
+    const command = String(input?.command || '').trim();
+    if (!command) return { ok: false, error: '未填写启动命令' };
+    const args = String(input?.args || '');
+    const spec = resolveSpawnSpec(command, tokenizeArgs(args));
+    const child = spawn(spec.file, spec.args, {
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      ...(spec.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+      env: input.token ? { ...process.env, MCODE_MCP_TOKEN: input.token } : process.env,
+    });
+    const session: Session = {
+      config: { id: `probe-${Date.now().toString(36)}`, name: 'probe', command, args, enabled: false, token: input.token || '' },
+      child,
+      status: 'starting',
+      error: '',
+      tools: [],
+      restarts: 0,
+      buffer: '',
+      nextId: 1,
+      pending: new Map(),
+      deliberateStop: false,
+      stderrTail: '',
+    };
+    let spawnError = '';
+    child.on('error', (err) => {
+      spawnError = err.message;
+    });
+    child.stdout?.on('data', (chunk: Buffer) => this.onStdout(session, chunk));
+    child.stderr?.on('data', (chunk: Buffer) => {
+      const text = chunk.toString('utf8');
+      session.stderrTail = (session.stderrTail + text).slice(-STDERR_TAIL_LIMIT);
+    });
+    try {
+      await this.handshake(session);
+      return { ok: true, tools: session.tools.map((tool) => tool.name), stderr: session.stderrTail.slice(-300) };
+    } catch (error) {
+      // spawn 失败的 error 事件可能比握手失败晚一拍，给它一点时间再取详情
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const detail = spawnError || session.stderrTail.trim();
+      return {
+        ok: false,
+        error: `${(error as Error).message}${detail ? `：${detail.slice(-300)}` : ''}`,
+        stderr: session.stderrTail.slice(-300),
+      };
+    } finally {
+      for (const resolver of session.pending.values()) resolver({ error: { message: '诊断已结束' } });
+      session.pending.clear();
+      try {
+        child.kill();
+      } catch {
+        /* 已退出 */
+      }
+    }
+  }
+
   private ensureSession(config: McpServerConfig): Session {
     let session = this.sessions.get(config.id);
     if (!session) {
@@ -280,6 +399,7 @@ export class McpSessionManager {
         nextId: 1,
         pending: new Map(),
         deliberateStop: false,
+        stderrTail: '',
       };
       this.sessions.set(config.id, session);
     }
@@ -289,17 +409,26 @@ export class McpSessionManager {
 
   private spawnSession(session: Session): void {
     const { command, args, token } = session.config;
-    const child = spawn(command, tokenizeArgs(args), {
+    // Windows 下 npx / .cmd 必须经 cmd.exe 包装，否则 spawn 直接 ENOENT
+    const spec = resolveSpawnSpec(command, tokenizeArgs(args));
+    const child = spawn(spec.file, spec.args, {
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
+      ...(spec.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       env: token ? { ...process.env, MCODE_MCP_TOKEN: token } : process.env,
     });
 
     child.stdout?.on('data', (chunk: Buffer) => this.onStdout(session, chunk));
-    child.stderr?.on('data', (chunk: Buffer) => this.logTrace(session.config.id, chunk.toString('utf8')));
+    child.stderr?.on('data', (chunk: Buffer) => {
+      const text = chunk.toString('utf8');
+      this.logTrace(session.config.id, text);
+      // 同时留一段在内存里：失败时界面要能直接看到原因，而不是让用户去翻 trace
+      session.stderrTail = (session.stderrTail + text).slice(-STDERR_TAIL_LIMIT);
+    });
     child.on('error', (err) => {
       if (session.child !== child) return;
-      session.error = err.message;
+      const tail = session.stderrTail.trim();
+      session.error = `${err.message}${tail ? `：${tail.slice(-300)}` : ''}`;
       session.status = 'error';
       this.emitChanged();
     });

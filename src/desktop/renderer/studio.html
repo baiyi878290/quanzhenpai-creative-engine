@@ -373,6 +373,24 @@
   .tb-menu-item[disabled]:hover{background:none}
   .tb-menu-item.is-danger:hover{background:#c42b1c;color:#fff}
   .tb-menu-sep{height:1px;margin:5px 6px;background:var(--tb-border)}
+
+  /* ── 画布 CLI 节点 ──
+     不依赖具体主题变量，只用中性色与继承色，深浅主题下都不会跑色。 */
+  .cv-cli-body{display:flex;flex-direction:column;gap:6px;padding:0 10px 10px}
+  .cv-cli-bar{display:flex;align-items:center;gap:6px}
+  .cv-cli-dot{width:7px;height:7px;border-radius:50%;background:var(--muted)}
+  .cv-cli-dot.is-running{background:#e0a13a}
+  .cv-cli-dot.is-ok{background:#3aa76d}
+  .cv-cli-dot.is-error{background:#c42b1c}
+  .cv-cli-state{font-size:11px;color:var(--sub);margin-right:auto}
+  .cv-cli-run{height:22px;padding:0 10px;border-radius:6px;background:rgba(128,128,128,.28);color:inherit;font-size:11px}
+  .cv-cli-run:hover{background:rgba(128,128,128,.42)}
+  .cv-cli-run:disabled{opacity:.6;cursor:default}
+  .cv-cli-field{height:24px;padding:0 8px;border-radius:6px;border:1px solid rgba(128,128,128,.35);
+    background:transparent;color:inherit;font-size:11px;font-family:ui-monospace,Consolas,monospace}
+  .cv-cli-out{max-height:160px;overflow:auto;margin:0;padding:8px;border-radius:8px;
+    background:rgba(0,0,0,.28);color:var(--sub);font-size:10.5px;line-height:1.5;
+    white-space:pre-wrap;word-break:break-all;font-family:ui-monospace,Consolas,monospace}
   .page{display:none;padding:22px 26px 30px}
   .page.active{display:block}
   .page-head{display:flex;align-items:center;gap: var(--space-6);margin-bottom:18px;flex-wrap:nowrap}
@@ -2803,6 +2821,7 @@
           <div class="ig-plugins-title">AI 助手插件</div>
           <div class="ig-plugins-desc">被勾选且已就绪的插件才会注入给助手；未配置的点「添加」补齐</div>
           <button class="btn" id="igPluginsDetect">接入本机工具</button>
+          <button class="btn" id="igCliInstall" title="运行官方安装指令 npx @pippit-dev/cli@latest install">安装小云雀 CLI</button>
         </div>
         <div class="ig-plugins-grid" id="igPluginsGrid"></div>
       </div>

@@ -33,11 +33,12 @@ import { HermesRuntime } from './hermes.js';
 import { SkillLibrary } from './skills.js';
 import { CommandPolicy, type ApprovalScope } from './commandPolicy.js';
 import { McpSessionManager } from './mcpSession.js';
+import { cliStatus, initCliInstaller, installCli, runCli } from './cliInstaller.js';
 import { FileGrants, type AccessMode, type GrantMode } from './fileGrants.js';
 import { CaptureService } from './capture.js';
 import { DownloadQueue } from './downloads.js';
 import { Diagnostics } from './diagnostics.js';
-import { CH_BOX3D, CH_CAPTURE, CH_COMMAND, CH_DATA, CH_DESKTOP, CH_DIAG, CH_DOWNLOAD, CH_EVENT, CH_FILES, CH_IPC, CH_LEARN, CH_LOCAL, CH_MCP, CH_MEDIA, CH_PRODUCE } from './bridge/channels.js';
+import { CH_BOX3D, CH_CAPTURE, CH_CLI, CH_COMMAND, CH_DATA, CH_DESKTOP, CH_DIAG, CH_DOWNLOAD, CH_EVENT, CH_FILES, CH_IPC, CH_LEARN, CH_LOCAL, CH_MCP, CH_MEDIA, CH_PRODUCE } from './bridge/channels.js';
 import { runProduction, type RoleAgentRequest } from './production.js';
 import { emptyReport, machineCheck, writeQualityFiles } from './quality.js';
 import { learnStats, mineCandidates, recall, recallText } from './experience.js';
@@ -627,6 +628,8 @@ const hermes = new HermesRuntime(bus);
 const commandPolicy = new CommandPolicy(path.join(dataDir(), 'command-policy'));
 /** 常驻 MCP 会话：服务配置与 stderr 轨迹落盘到 dataDir()/mcp */
 const mcpManager = new McpSessionManager(path.join(dataDir(), 'mcp'));
+// CLI 安装状态落盘到数据目录，与 MCP 配置同级，便于随应用数据整体迁移
+initCliInstaller(dataDir());
 
 /**
  * 资源定位：开发态资源在仓库内，安装包里经 extraResources 放到 resourcesPath。
@@ -6080,6 +6083,43 @@ function mcpAgentTools(): AgentTool[] {
 }
 
 register(CH_MCP.list, () => mcpManager.listStates());
+
+register(
+  CH_MCP.test,
+  (_event, payload: { command: string; args?: string; token?: string }) => mcpManager.testConnection(payload || { command: '' }),
+);
+
+register(CH_CLI.status, () => cliStatus());
+
+register(CH_CLI.install, async (event) => {
+  const sender = event.sender;
+  try {
+    return {
+      ok: true,
+      status: await installCli((line) => {
+        if (!sender.isDestroyed()) sender.send(CH_CLI.changed, { kind: 'log', line });
+      }),
+    };
+  } catch (error) {
+    return { ok: false, error: (error as Error).message };
+  }
+});
+
+register(
+  CH_CLI.run,
+  async (event, payload: { command?: string; args: string; cwd?: string; timeoutMs?: number }) => {
+    const sender = event.sender;
+    const result = await runCli(String(payload?.args || ''), {
+      command: payload?.command,
+      cwd: payload?.cwd,
+      timeoutMs: payload?.timeoutMs,
+      onOutput: (chunk) => {
+        if (!sender.isDestroyed()) sender.send(CH_CLI.changed, { kind: 'output', chunk });
+      },
+    });
+    return { ok: result.code === 0, ...result };
+  },
+);
 
 register(
   CH_MCP.upsert,

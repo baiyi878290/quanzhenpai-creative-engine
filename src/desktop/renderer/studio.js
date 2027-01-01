@@ -3,6 +3,189 @@ window.__qfPerf && window.__qfPerf.mark('start:studio');
 const $ = (id) => document.getElementById(id);
 const api = window.studio;
 
+/* ── 跨页一致性公共层 qfUi ──
+   空态、失败态、忙态、Esc 层级原先在十几个列表页各写一份，文案与时长会随局部修改漂移；
+   后续画布 / 设置 / 助手三组都要用同一套，所以这里只留一份实现，
+   对外同时挂 window.qfUi（跨文件复用）和本地 ui（本文件直接用）。 */
+const ui = (() => {
+  const TOAST_MS = { ok: 1800, info: 2500, error: 4000 };
+  // 未显式分级时按文案兜底判错：失败类提示必须留够 4 秒，宁可多判也不要把报错压成 1.8 秒
+  const ERROR_HINT = /失败|出错|错误|异常|不可用|未授权|未配置|超时|拒绝|不存在/;
+
+  /** 单容器 toast：连续调用只替换文案与时长，避免多条叠在底部互相遮挡 */
+  function toast(text, kind) {
+    const el = $('toast');
+    if (!el) return null;
+    const raw = String(text == null ? '' : text);
+    const level = TOAST_MS[kind] ? kind : (ERROR_HINT.test(raw) ? 'error' : 'ok');
+    el.textContent = raw;
+    el.dataset.kind = level;
+    el.setAttribute('role', level === 'error' ? 'alert' : 'status');
+    el.classList.add('show');
+    el.classList.toggle('is-closable', level === 'error');
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove('show'), TOAST_MS[level]);
+    return el;
+  }
+
+  // 错误提示可以点掉：读者看完就走，不该被残留文字挡住界面
+  document.addEventListener('click', (event) => {
+    const el = event.target instanceof Element ? event.target.closest('#toast.is-closable') : null;
+    if (!el) return;
+    clearTimeout(el._t);
+    el.classList.remove('show');
+  });
+
+  /**
+   * 空态工厂。action 给的是「下一步该点哪里」，空列表最伤人的是让读者自己找入口。
+   * illu 传 assets/ui/empty 下的线稿名，传了就按插画版渲染。
+   */
+  function empty(options = {}) {
+    const node = document.createElement('div');
+    node.className = `empty${options.illu ? ' empty--illu' : ''}${options.cls ? ` ${options.cls}` : ''}`;
+    if (options.id) node.id = options.id;
+    if (options.illu) node.style.setProperty('--empty-img', `url('./assets/ui/empty/${options.illu}.webp')`);
+    if (options.title) {
+      const title = document.createElement('div');
+      title.className = 'ui-empty-title';
+      title.textContent = options.title;
+      node.appendChild(title);
+    }
+    if (options.desc) {
+      const desc = document.createElement('div');
+      desc.className = 'ui-empty-desc';
+      desc.textContent = options.desc;
+      node.appendChild(desc);
+    }
+    const actions = (Array.isArray(options.action) ? options.action : [options.action]).filter(Boolean);
+    if (actions.length) {
+      const bar = document.createElement('div');
+      bar.className = 'ui-empty-actions';
+      for (const action of actions) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `btn${action.primary ? ' primary' : ''}`;
+        btn.textContent = action.label || '继续';
+        btn.onclick = () => {
+          if (typeof action.onClick === 'function') action.onClick();
+        };
+        bar.appendChild(btn);
+      }
+      node.appendChild(bar);
+    }
+    return node;
+  }
+
+  /** 加载态：转圈 + 文案，替代各页「扫描中…」的裸灰字 */
+  function loading(text) {
+    const node = document.createElement('div');
+    node.className = 'ui-loading';
+    node.setAttribute('role', 'status');
+    node.setAttribute('aria-live', 'polite');
+    const spin = document.createElement('span');
+    spin.className = 'ui-spin';
+    spin.setAttribute('aria-hidden', 'true');
+    const label = document.createElement('span');
+    label.textContent = text || '加载中…';
+    node.append(spin, label);
+    return node;
+  }
+
+  /** 失败态：说清原因并原地给「重试」，只 toast 一句就结束的话读者无从下手 */
+  function error(options = {}) {
+    const node = document.createElement('div');
+    node.className = 'ui-error';
+    node.setAttribute('role', 'alert');
+    const text = document.createElement('div');
+    text.className = 'ui-error-text';
+    text.textContent = options.text || '加载失败';
+    node.appendChild(text);
+    if (typeof options.retry === 'function') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn ui-retry';
+      btn.textContent = options.retryLabel || '重试';
+      btn.onclick = () => {
+        busy(btn, true, '重试中…');
+        Promise.resolve()
+          .then(() => options.retry())
+          .catch(() => {})
+          .finally(() => busy(btn, false));
+      };
+      node.appendChild(btn);
+    }
+    return node;
+  }
+
+  /**
+   * 忙碌态：disabled + 文案替换 + aria-busy。
+   * 原文案按「有无子元素」分开记：纯文字按钮存 textContent，带图标的存 innerHTML，
+   * 否则 btnOpenData 这类图标按钮在恢复时会把 svg 抹掉。
+   */
+  function busy(button, on, busyText) {
+    const btn = button instanceof Element ? button : null;
+    if (!btn) return;
+    if (on) {
+      if (btn.dataset.uiBusy === '1') return;
+      const withIcons = btn.children.length > 0;
+      btn.dataset.uiBusy = '1';
+      btn.dataset.uiBusyIcons = withIcons ? '1' : '0';
+      if (withIcons) btn.dataset.uiBusyHtml = btn.innerHTML;
+      else btn.dataset.uiBusyLabel = btn.textContent;
+      btn.disabled = true;
+      btn.setAttribute('aria-busy', 'true');
+      btn.textContent = busyText || '处理中…';
+      return;
+    }
+    if (btn.dataset.uiBusy !== '1') return;
+    const withIcons = btn.dataset.uiBusyIcons === '1';
+    if (withIcons) btn.innerHTML = btn.dataset.uiBusyHtml || '';
+    else btn.textContent = btn.dataset.uiBusyLabel || '';
+    delete btn.dataset.uiBusy;
+    delete btn.dataset.uiBusyIcons;
+    delete btn.dataset.uiBusyHtml;
+    delete btn.dataset.uiBusyLabel;
+    btn.disabled = false;
+    btn.removeAttribute('aria-busy');
+  }
+
+  /**
+   * Esc 关闭栈：后注册的算更上层（弹窗 > 右键菜单 > 面板）。
+   * 处理器返回 false 表示「我这层没开着」，继续往下一层问；
+   * 消费成功才 stopPropagation，避免一次 Esc 连关两层。
+   */
+  const escapeHandlers = [];
+  function onEscape(handler) {
+    if (typeof handler !== 'function') return () => {};
+    escapeHandlers.push(handler);
+    return () => {
+      const index = escapeHandlers.indexOf(handler);
+      if (index >= 0) escapeHandlers.splice(index, 1);
+    };
+  }
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !escapeHandlers.length) return;
+    for (let i = escapeHandlers.length - 1; i >= 0; i -= 1) {
+      if (escapeHandlers[i](event) === false) continue;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+  }, true);
+
+  return { toast, empty, loading, error, busy, onEscape };
+})();
+window.qfUi = ui;
+
+/* 窄窗标记：布局仍由 CSS 媒体查询完成，这里只打类名给跨模块判断用，
+   避免各模块各自读 innerWidth 算出不一致的结论。 */
+(function syncNarrowFlag() {
+  const query = window.matchMedia('(max-width: 1100px)');
+  const apply = () => document.body.classList.toggle('is-narrow', query.matches);
+  apply();
+  if (typeof query.addEventListener === 'function') query.addEventListener('change', apply);
+})();
+
 /* ── 自绘玻璃标题栏 ──
    titleBarStyle:hidden 移除了系统标题栏：拖动由 CSS 的 app-region 提供，
    这里补上三键、双击最大化与还原态图标；关闭走 close()，复用主进程原有的托盘/退出询问。 */
@@ -109,28 +292,35 @@ const state = {
   integrations: [],
 };
 
-function toast(text) {
-  const el = $('toast');
-  el.textContent = text;
-  el.classList.add('show');
-  clearTimeout(el._t);
-  el._t = setTimeout(() => el.classList.remove('show'), 1800);
+/** 既有调用点保持不变，内部统一转调 ui.toast（kind 留给需要显式分级的调用方） */
+function toast(text, kind) {
+  return ui.toast(text, kind);
 }
 
 /**
  * 打开数据目录 / 专家包 / 具体文件。
  * 主进程约定：返回空串表示成功，返回字符串表示失败原因。
  * 之前各处直接调 api.open 丢弃返回值，目录被删或路径失效时用户只会看到「点了没反应」。
+ * 传了 button 就走忙碌态：系统对话框拉起前的空窗期，按钮不动会让人以为没点中。
  */
-async function openPath(which, target) {
+async function openPath(which, target, button) {
+  ui.busy(button, true, '打开中…');
   try {
     const reason = await api.open(which, target);
-    if (reason) toast(`打开失败：${reason}`);
+    if (reason) toast(`打开失败：${reason}`, 'error');
     return !reason;
   } catch (err) {
-    toast(`打开失败：${(err && err.message) || err}`);
+    toast(`打开失败：${(err && err.message) || err}`, 'error');
     return false;
+  } finally {
+    ui.busy(button, false);
   }
+}
+
+/** 空态里「去配置」类入口：设置是异步打开的，先打开再切页 */
+async function openSettingsPage(page) {
+  await openSettings();
+  if (page) switchSettingsPage(page);
 }
 
 window.mcodexAssistantHost = {
@@ -156,8 +346,18 @@ window.mcodexAssistantHost = {
     }
   },
   refreshProjects: () => loadProjects(),
-  toast,
+  // 助手复用同一套分级：kind 缺省时由 ui.toast 按文案判错，失败类提示在那边也留 4 秒
+  toast: (text, kind) => ui.toast(text, kind),
 };
+
+/* 助手面板是最底层浮层：先注册，后注册的弹窗与右键菜单才会优先消费 Esc */
+ui.onEscape(() => {
+  const panel = $('agentPanel');
+  if (!panel || !panel.classList.contains('show')) return false;
+  if (window.mcodexAssistant && typeof window.mcodexAssistant.toggle === 'function') window.mcodexAssistant.toggle(false);
+  else panel.classList.remove('show');
+  return true;
+});
 
 function fmtSize(bytes) {
   if (bytes < 1024) return bytes + ' B';
@@ -368,6 +568,14 @@ function closeProjMenu() {
   $('projMenu').classList.remove('show');
 }
 
+/* 右键菜单在面板之上、设置弹窗之下：Esc 先关掉它，而不是连带把助手面板一起收起 */
+ui.onEscape(() => {
+  const menu = $('projMenu');
+  if (!menu || !menu.classList.contains('show')) return false;
+  closeProjMenu();
+  return true;
+});
+
 // glyph 是卡片常态的单一符号（SVG path，24 网格）；线稿封面改为 hover 时才浮现的细节
 const HOME_TPL = [
   { t: '三集成片工作台', d: '剧本 → 资产 → 分镜 → 提示词，一条链跑完', badge: '全链路', cover: 'cover-01', glyph: 'M3 6h18v12H3z M7 6v12 M11 9h6 M11 12h6 M11 15h6', task: '按全帧派标准做三集成片：先立项，再剧本、资产板、分镜、提示词，每步落盘' },
@@ -462,13 +670,6 @@ function renderHome() {
   });
 }
 
-/** 把空态节点升级为「插画 + 文案」形态；图片走 assets/ui/empty 下的线稿 webp */
-function emptyIllu(el, name) {
-  el.className = 'empty empty--illu';
-  el.style.setProperty('--empty-img', `url('./assets/ui/empty/${name}.webp')`);
-  return el;
-}
-
 let projQuery = '';
 let projGroup = '全部';
 
@@ -498,15 +699,28 @@ function renderProjects() {
 
   $('projCount').textContent = `${list.length} / ${state.projects.length} 个项目 · 全部存在本地文件夹`;
   if (list.length === 0) {
-    const empty = document.createElement('div');
-    const searching = !!projQuery || projGroup !== '全部';
-    if (searching) {
-      empty.className = 'empty';
-    } else {
-      emptyIllu(empty, 'empty-projects');
-    }
-    empty.textContent = state.projects.length ? '没有匹配的项目' : '还没有项目，点右上「新建项目」';
-    grid.appendChild(empty);
+    // 一个项目都没有时，即使输入了搜索词也该引导新建，而不是让读者去「清除筛选」
+    const searching = state.projects.length > 0 && (!!projQuery || projGroup !== '全部');
+    grid.appendChild(searching
+      ? ui.empty({
+        title: '没有匹配的项目',
+        desc: '换个关键词，或切回「全部」分组',
+        action: {
+          label: '清除筛选',
+          onClick: () => {
+            projQuery = '';
+            projGroup = '全部';
+            $('projSearch').value = '';
+            renderProjects();
+          },
+        },
+      })
+      : ui.empty({
+        illu: 'empty-projects',
+        title: '还没有项目，点右上「新建项目」',
+        desc: '一个项目就是一个本地文件夹：剧本、素材、分镜都放在里面',
+        action: { label: '新建项目', primary: true, onClick: () => $('projNew').click() },
+      }));
     return;
   }
   list.forEach((meta) => grid.appendChild(projectCard(meta)));
@@ -599,14 +813,18 @@ function formatMtime(ms) {
 
 async function renderAssets() {
   const box = $('assetList');
-  box.innerHTML = '<div style="padding:12px;color:var(--gray-400);font-size:12px">扫描中…</div>';
+  box.textContent = '';
+  box.appendChild(ui.loading('正在扫描素材…'));
   try {
     const res = await api.assetsList();
     assetState.rows = res.rows || [];
     assetState.total = res.total || 0;
   } catch (err) {
-    box.innerHTML = '<div style="padding:12px;color:var(--danger-ink-muted);font-size:12px">读取失败：' +
-      (err && err.message ? err.message : String(err)) + '</div>';
+    box.textContent = '';
+    box.appendChild(ui.error({
+      text: '扫描素材失败：' + (err && err.message ? err.message : String(err)),
+      retry: renderAssets,
+    }));
     return;
   }
   drawAssets();
@@ -625,10 +843,15 @@ function drawAssets() {
 
   box.innerHTML = '';
   if (!rows.length) {
-    const empty = document.createElement('div');
-    emptyIllu(empty, 'empty-assets');
-    empty.textContent = '还没有素材，去项目里导入或生成';
-    box.appendChild(empty);
+    box.appendChild(ui.empty({
+      illu: 'empty-assets',
+      title: '还没有素材，去项目里导入或生成',
+      desc: '素材按项目归档，导入后可在分镜与时间线里直接引用',
+      action: [
+        { label: '去项目导入', primary: true, onClick: () => go('projects') },
+        { label: '重新扫描', onClick: renderAssets },
+      ],
+    }));
     return;
   }
 
@@ -682,18 +905,29 @@ function drawAssets() {
 
 async function runDupes() {
   const box = $('assetList');
-  box.innerHTML = '<div style="padding:12px;color:var(--gray-400);font-size:12px">按体积分组并计算哈希…</div>';
+  box.textContent = '';
+  box.appendChild(ui.loading('按体积分组并计算哈希…'));
+  ui.busy($('assetDupes'), true, '检测中…');
   let groups = [];
   try {
     groups = await api.assetsDupes();
   } catch (err) {
-    box.innerHTML = '<div style="padding:12px;color:var(--danger-ink-muted);font-size:12px">检测失败：' +
-      (err && err.message ? err.message : String(err)) + '</div>';
+    box.textContent = '';
+    box.appendChild(ui.error({
+      text: '重复文件检测失败：' + (err && err.message ? err.message : String(err)),
+      retry: runDupes,
+    }));
     return;
+  } finally {
+    ui.busy($('assetDupes'), false);
   }
   box.innerHTML = '';
   if (!groups.length) {
-    box.innerHTML = '<div style="padding:26px;text-align:center;color:var(--gray-400);font-size:12px">没有发现重复文件</div>';
+    box.appendChild(ui.empty({
+      title: '没有发现重复文件',
+      desc: '同一份内容只存了一份，缓存干净',
+      action: { label: '返回素材列表', primary: true, onClick: renderAssets },
+    }));
     return;
   }
   const wasted = groups.reduce((sum, g) => sum + g.size * (g.files.length - 1), 0);
@@ -746,6 +980,15 @@ function renderRoles() {
   $('teamDesc').textContent = state.roles.length
     ? `${state.roles.length} 个角色，来自专家包`
     : '未挂载专家包，可在设置里指定目录';
+  if (!state.roles.length) {
+    grid.appendChild(ui.empty({
+      illu: 'empty-roles',
+      title: '制作组还是空的：未挂载专家包',
+      desc: '专家包提供角色、知识库与质检脚本，挂载后这里会列出全部角色',
+      action: { label: '去配置专家包', primary: true, onClick: () => openSettingsPage('packs') },
+    }));
+    return;
+  }
   state.roles.forEach((role) => {
     const btn = document.createElement('button');
     btn.className = 'role';
@@ -802,9 +1045,19 @@ const ACADEMY = [
 function renderAcademy() {
   const grid = $('academyGrid');
   grid.innerHTML = '';
-  $('academyDesc').textContent = state.info?.packName
-    ? `内容来自 ${state.info.packName}（${state.info.packRoles} 个角色）`
+  const packName = state.info ? state.info.packName : '';
+  $('academyDesc').textContent = packName
+    ? `内容来自 ${packName}（${state.info.packRoles} 个角色）`
     : '未挂载专家包';
+  // 未挂载专家包时学院只有通用条目：给一块「去配置专家包」的引导，挂载后不再出现
+  if (!packName) {
+    grid.appendChild(ui.empty({
+      illu: 'empty-roles',
+      title: '还没挂载专家包',
+      desc: '学院的知识条目按专家包组织：挂载后这里会按角色与知识库重排生成',
+      action: { label: '去配置专家包', primary: true, onClick: () => openSettingsPage('packs') },
+    }));
+  }
   ACADEMY.forEach((item) => {
     const div = document.createElement('div');
     div.className = 'tool';
@@ -836,16 +1089,22 @@ async function renderSkillLib() {
     list = (await api.skillsLibList()) || [];
   } catch (err) {
     $('skillLibSub').textContent = '读取技能库失败';
+    grid.appendChild(ui.error({
+      text: '读取技能库失败：' + (err && err.message ? err.message : String(err)),
+      retry: renderSkillLib,
+    }));
     return;
   }
   const enabled = list.filter((item) => item.enabled).length;
   $('skillLibSub').textContent = `${list.length} 个技能 · ${enabled} 个已启用 · 启用的技能会注入 Agent 上下文`;
   if (!list.length) {
     grid.innerHTML = '';
-    const empty = document.createElement('div');
-    emptyIllu(empty, 'empty-skills');
-    empty.textContent = '还没有技能，点右上「新建技能」写一条';
-    grid.appendChild(empty);
+    grid.appendChild(ui.empty({
+      illu: 'empty-skills',
+      title: '还没有技能，点右上「新建技能」写一条',
+      desc: '技能是写给 Agent 的常驻指令，可随时停用或编辑',
+      action: { label: '新建技能', primary: true, onClick: () => $('skillNew').click() },
+    }));
     return;
   }
   list.forEach((item) => {
@@ -1003,13 +1262,22 @@ async function renderSkillScripts() {
     data = await api.skillsList();
   } catch (err) {
     $('skillDesc').textContent = '读取脚本目录失败';
+    grid.appendChild(ui.error({
+      text: '读取专家包脚本目录失败：' + (err && err.message ? err.message : String(err)),
+      retry: renderSkillScripts,
+    }));
+    return;
   }
   const scripts = data.scripts || [];
   $('skillDesc').textContent = scripts.length
     ? `${scripts.length} 个脚本 · 项目级脚本在当前项目目录执行，质检脚本留在专家包内`
     : '未找到专家包 scripts 目录，可在设置里指定专家包';
   if (!scripts.length) {
-    grid.innerHTML = '<div class="empty">没有可用的 Python 脚本</div>';
+    grid.appendChild(ui.empty({
+      title: '没有可用的 Python 脚本',
+      desc: '脚本来自专家包 scripts 目录，指定专家包后会自动出现',
+      action: { label: '去配置专家包', onClick: () => openSettingsPage('packs') },
+    }));
     return;
   }
   scripts.forEach((script) => {
@@ -1053,6 +1321,19 @@ function syncScriptEmpty() {
   const box = $('scriptEmpty');
   if (box) box.hidden = $('scriptText').value.trim().length > 0;
 }
+
+/* 剧本空态改用统一工厂重建：保留 #scriptEmpty 这个 id（显隐逻辑与 .script-empty 样式都按它走） */
+(function rebuildScriptEmpty() {
+  const box = $('scriptEmpty');
+  if (!box) return;
+  box.replaceWith(ui.empty({
+    id: 'scriptEmpty',
+    illu: 'empty-script',
+    cls: 'script-empty',
+    title: '还没有剧本：粘贴或导入剧本，或用「AI 拆解分镜」从零开始',
+    action: { label: '导入剧本', primary: true, onClick: () => $('scriptImport').click() },
+  }));
+})();
 
 async function loadScript() {
   const meta = $('scriptMeta');
@@ -1191,16 +1472,21 @@ function renderBoard() {
     const tr = document.createElement('tr');
     const td = document.createElement('td');
     td.colSpan = 9;
-    td.style.cssText = 'padding:18px;text-align:center;color:var(--gray-400);font-size:12px';
-    const empty = document.createElement('div');
-    if (state.current) {
-      emptyIllu(empty, 'empty-board');
-      empty.style.border = 'none';
-    }
-    empty.textContent = state.current
-      ? '还没有分镜：去「剧本」点 AI 拆解分镜，或点右上「加一镜」'
-      : '先在「项目」里打开一个项目';
-    td.appendChild(empty);
+    td.style.cssText = 'padding:18px;text-align:center';
+    td.appendChild(state.current
+      ? ui.empty({
+        illu: 'empty-board',
+        cls: 'is-flat',
+        title: '还没有分镜：去「剧本」点 AI 拆解分镜，或点右上「加一镜」',
+        action: [
+          { label: '去拆解剧本', primary: true, onClick: () => go('script') },
+          { label: '加一镜', onClick: () => addShot() },
+        ],
+      })
+      : ui.empty({
+        title: '先在「项目」里打开一个项目',
+        action: { label: '打开项目', primary: true, onClick: () => go('projects') },
+      }));
     tr.appendChild(td);
     tbody.appendChild(tr);
   }
@@ -1373,15 +1659,21 @@ function renderLibrary() {
     : '先在「项目」里打开一个项目';
 
   if (!state.current) {
-    grid.innerHTML = '<div class="empty">先在「项目」里打开一个项目</div>';
+    grid.appendChild(ui.empty({
+      title: '先在「项目」里打开一个项目',
+      desc: '角色与场景锚点按项目保存，生图时自动带上',
+      action: { label: '打开项目', primary: true, onClick: () => go('projects') },
+    }));
     return;
   }
   if (!state.library.length) {
     grid.innerHTML = '';
-    const empty = document.createElement('div');
-    emptyIllu(empty, 'empty-roles');
-    empty.textContent = '还没有角色/场景，点右上按钮新建';
-    grid.appendChild(empty);
+    grid.appendChild(ui.empty({
+      illu: 'empty-roles',
+      title: '还没有角色/场景，点右上按钮新建',
+      desc: '锚点写清外观与空间，跨镜才不撞脸',
+      action: { label: '新建角色', primary: true, onClick: () => $('libAddChar').click() },
+    }));
     return;
   }
 
@@ -1894,10 +2186,12 @@ function renderIntegrations() {
   grid.innerHTML = '';
   const items = state.integrations || [];
   if (!items.length) {
-    const empty = document.createElement('div');
-    emptyIllu(empty, 'empty-ext');
-    empty.textContent = '还没有扩展，点右上新建：HTTP API / CLI / MCP';
-    grid.appendChild(empty);
+    grid.appendChild(ui.empty({
+      illu: 'empty-ext',
+      title: '还没有扩展，点右上新建：HTTP API / CLI / MCP',
+      desc: '三种接入都能直接在页内运行，结果留在下方输出区',
+      action: { label: '新建 HTTP API', primary: true, onClick: () => $('igAddHttp').click() },
+    }));
     return;
   }
 
@@ -2316,19 +2610,362 @@ async function sendTask() {
 /* ── 设置中心 ── */
 window.__qfPerf && window.__qfPerf.mark('seg:设置中心');
 const SETTINGS_TITLES = {
-  general: '通用', account: '账号管理', storage: '存储', network: '网络', models: '模型接入',
-  memory: '记忆', assets: '资产库', comfy: 'ComfyUI', native: '本机能力', pet: '桌面精灵', advanced: '高级', presets: '预设与模板',
-  guide: '新手跟练', updates: '软件更新',
+  general: '通用', appearance: '外观与交互', account: '账号管理', storage: '存储', network: '网络',
+  models: '模型接入', memory: '记忆', assets: '资产库', comfy: 'ComfyUI', native: '本机能力',
+  pet: '桌面精灵', advanced: '高级', presets: '预设与模板', guide: '新手跟练', updates: '软件更新',
+  packs: '存储与能力包',
 };
+
+/* ── 设置分区：单一分组表 ──
+   左栏的分组标题、组内条目、脚本门禁与搜索范围都以这张表为准。
+   studio.html 里的静态条目保留原 id 与 data-settings-target（既有门禁按 id 断言），
+   scripts/verify-settings-meta.mjs 会双向比对，任何一边少一项都会失败。 */
+const SETTINGS_GROUPS = [
+  { id: 'basic', title: '通用', pages: ['general', 'account', 'pet'] },
+  { id: 'appearance', title: '外观与交互', pages: ['appearance'] },
+  { id: 'storage', title: '存储与缓存', pages: ['storage', 'assets', 'packs'] },
+  { id: 'models', title: '模型与能力', pages: ['models', 'comfy', 'native', 'memory'] },
+  { id: 'extension', title: '扩展', pages: ['network', 'advanced', 'presets'] },
+  { id: 'help', title: '更新与帮助', pages: ['updates', 'guide'] },
+];
+
+/* ── 设置元数据：一个控件登记「归属页 / 生效方式 / 默认值」 ──
+   为什么合成一张表：生效方式与默认值原先散落在十几个保存函数与 HTML 属性里，
+   改一处忘一处就会出现「说明说重启生效、实际即时生效」这类自相矛盾的页面。
+   items 每项 = [控件 id, 设置键, 默认值]；transient = 只是操作入口、不落盘的控件。 */
+const SETTINGS_META_ROWS = [
+  {
+    page: 'general', effect: 'instant',
+    items: [
+      ['sLanguage', 'language', 'zh-CN'],
+      ['sAiSuggestions', 'aiSuggestions', true],
+      ['sRemoveWatermark', 'removeWatermark', true],
+      ['sCloseBehavior', 'closeBehavior', 'ask'],
+      ['sOpenAtLogin', 'openAtLogin', false],
+      ['sTrayEnabled', 'trayEnabled', true],
+    ],
+  },
+  {
+    page: 'appearance', effect: 'instant',
+    items: [
+      ['sTheme', 'theme', 'system'],
+      ['sFloating', 'floatingLayout', true],
+      // 皮肤是按钮卡片而不是表单控件，但同样要能被「重置本页」还原成默认金色
+      ['skinGrid', 'skin', 'gold'],
+    ],
+  },
+  { page: 'account', effect: 'instant', items: [['sAccountName', 'accountName', '本机创作者']] },
+  { page: 'storage', effect: 'instant', items: [], transient: ['sDataMigrate'] },
+  {
+    page: 'network', effect: 'external',
+    items: [
+      ['sNetworkMode', 'networkMode', 'system'],
+      ['sProxyUrl', 'proxyUrl', ''],
+    ],
+  },
+  {
+    page: 'models', effect: 'external',
+    items: [
+      ['sChatPreset', 'apiConfig.llm.preset', ''],
+      ['sChatModel', 'chatModel', ''],
+      ['sChatKey', 'apiConfig.llm.apiKey', ''],
+      ['sImagePreset', 'apiConfig.image.preset', ''],
+      ['sImageModel', 'imageModel', 'Kwai-Kolors/Kolors'],
+      ['sImageKey', 'imageKey', ''],
+      ['sImageBase', 'imageBaseUrl', 'https://api.siliconflow.cn/v1'],
+      ['sVideoPreset', 'apiConfig.video.preset', ''],
+      ['sVideoModel', 'apiConfig.video.model', ''],
+      ['sVideoKey', 'apiConfig.video.apiKey', ''],
+      ['sGen3dProvider', 'apiConfig.gen3d.provider', 'tripo'],
+      ['sGen3dKey', 'apiConfig.gen3d.apiKey', ''],
+      ['sGen3dBase', 'apiConfig.gen3d.baseUrl', ''],
+      ['sGen3dWorkflow', 'apiConfig.gen3d.workflow', ''],
+      ['sWebProvider', 'apiConfig.web.provider', ''],
+      ['sWebKey', 'apiConfig.web.apiKey', ''],
+      ['sDeskInteract', 'desktopInteractionMode', 'background'],
+      ['sDeskMode', 'desktopAllowAll', 'allow'],
+      ['sDeskHotkey', 'desktopHotkey', 'Control+Alt+Shift+Escape'],
+      ['sDeskMaxActions', 'desktopMaxActions', 20],
+      ['sDeskMaxWall', 'desktopMaxWallSeconds', 60],
+      ['sDeskYield', 'desktopYieldToUser', 'on'],
+      ['sDeskAllowlist', 'desktopAllowlist', ''],
+      ['sDeskDeny', 'desktopDenyProcesses', ''],
+      ['sDeskProtect', 'desktopProtectSensitive', 'on'],
+      ['sSpeechVoice', 'ttsVoice', ''],
+      ['sTtsPreset', 'apiConfig.tts.preset', ''],
+      ['sTtsModel', 'apiConfig.tts.model', ''],
+      ['sTtsBase', 'apiConfig.tts.baseUrl', ''],
+      ['sTtsKey', 'apiConfig.tts.apiKey', ''],
+      ['sMusicPreset', 'apiConfig.music.preset', ''],
+      ['sMusicModel', 'apiConfig.music.model', ''],
+      ['sMusicBase', 'apiConfig.music.baseUrl', ''],
+      ['sMusicPath', 'apiConfig.music.path', '/audio/generations'],
+      ['sMusicKey', 'apiConfig.music.apiKey', ''],
+      ['sChatProvider', 'chatProvider', 'cloud'],
+      ['sOllamaModel', 'ollamaModel', 'qwen2.5:7b'],
+      ['sOllama', 'ollamaUrl', 'http://127.0.0.1:11434'],
+      ['sLlmBase', 'apiConfig.llm.baseUrl', ''],
+      ['sLlmPath', 'apiConfig.llm.path', ''],
+      ['sLlmModel', 'apiConfig.llm.customModel', ''],
+      ['sLlmKey', 'apiConfig.llm.customKey', ''],
+      ['sLlmMethod', 'apiConfig.llm.method', 'POST'],
+      ['sLlmHeaders', 'apiConfig.llm.headers', ''],
+      ['sLlmExtra', 'apiConfig.llm.extra', ''],
+      ['sLlmEnabled', 'apiConfig.llm.enabled', false],
+      ['sApiBase', 'apiConfig.slot.baseUrl', ''],
+      ['sApiPath', 'apiConfig.slot.path', ''],
+      ['sApiModel', 'apiConfig.slot.model', ''],
+      ['sApiKey', 'apiConfig.slot.apiKey', ''],
+      ['sApiMethod', 'apiConfig.slot.method', 'POST'],
+      ['sApiHeaders', 'apiConfig.slot.headers', ''],
+      ['sApiExtra', 'apiConfig.slot.extra', ''],
+      ['sApiEnabled', 'apiConfig.slot.enabled', false],
+    ],
+    transient: ['sApiSlot'],
+  },
+  { page: 'memory', effect: 'instant', items: [['sMemoryEnabled', 'memoryEnabled', true]], transient: ['sMemoryInput'] },
+  { page: 'assets', effect: 'instant', items: [] },
+  {
+    page: 'comfy', effect: 'external',
+    items: [
+      ['sComfy', 'comfyUrl', 'http://127.0.0.1:8188'],
+      ['sComfyDir', 'comfyDir', ''],
+    ],
+  },
+  { page: 'native', effect: 'external', items: [['npEnabled', 'nativeEnabled', true]] },
+  {
+    page: 'pet', effect: 'external',
+    items: [
+      ['sPetEnabled', 'pet.enabled', true],
+      ['sPetSize', 'pet.size', '128'],
+      ['sPetAlwaysOnTop', 'pet.alwaysOnTop', true],
+      ['sPetPauseHidden', 'pet.pauseWhenHidden', true],
+      ['sPetContextMenu', 'pet.contextMenu', true],
+      ['sPetClick', 'pet.clickAction', 'greet'],
+      ['sPetDblclick', 'pet.dblclickAction', 'float'],
+      ['sPetName', 'pet.name', '全崽'],
+      ['sPetGreeting', 'pet.greeting', '你好，我是全崽'],
+    ],
+  },
+  {
+    page: 'advanced', effect: 'external',
+    items: [
+      ['sPack', 'packDir', ''],
+      ['sHardwareAcceleration', 'hardwareAcceleration', true, 'restart'],
+      ['sCvSnap', 'canvasPrefs.snap', true],
+      ['sCvGrid', 'canvasPrefs.showGrid', true],
+      ['sCvEdges', 'canvasPrefs.showEdges', true],
+      ['sCvAutosave', 'canvasPrefs.autosaveMs', 1500],
+      ['sCvGenMode', 'canvasPrefs.defaultGenMode', 'cloud'],
+    ],
+  },
+  {
+    page: 'presets', effect: 'instant',
+    items: [
+      ['psDefImage', 'presetDefaults.imagePresetId', ''],
+      ['psDefRatio', 'presetDefaults.imageRatio', '1:1'],
+      ['psDefCount', 'presetDefaults.imageCount', '1'],
+      ['psDefVideo', 'presetDefaults.videoPresetId', ''],
+      ['psDefDuration', 'presetDefaults.videoDuration', '5'],
+      ['psDefAudio', 'presetDefaults.audioPresetId', ''],
+      ['psDefMusic', 'presetDefaults.musicPresetId', ''],
+      ['psDefTemplate', 'presetDefaults.templateId', ''],
+    ],
+    transient: ['psSearch', 'psKind'],
+  },
+  { page: 'guide', effect: 'instant', items: [] },
+  { page: 'updates', effect: 'instant', items: [] },
+  { page: 'packs', effect: 'instant', items: [] },
+];
+
+/** 控件 id → { page, effect, key, writable } */
+const SETTINGS_META = {};
+/** 设置键 → 默认值（「恢复默认」与「重置本页」的唯一来源） */
+const SETTINGS_DEFAULTS = {};
+SETTINGS_META_ROWS.forEach((row) => {
+  (row.items || []).forEach(([id, key, def, effect]) => {
+    // 第 4 位是逐项覆盖：硬件加速这类「写盘即时、生效要重启」的项不能跟着整页取外部条件
+    SETTINGS_META[id] = { page: row.page, effect: effect || row.effect, key, writable: true };
+    SETTINGS_DEFAULTS[key] = def;
+  });
+  (row.transient || []).forEach((id) => {
+    SETTINGS_META[id] = { page: row.page, effect: row.effect, key: '', writable: false };
+  });
+});
+
+/* 生效方式的严格度：立即 < 重启 < 外部条件。
+   外部条件排在最后，因为它不是「等一会儿就好」，而是应用自己没法满足；
+   分区顶部按本页最严格的一项显示，避免读者以为改完就生效。 */
+const SETTINGS_EFFECT_RANK = { instant: 0, restart: 1, external: 2 };
+const SETTINGS_EFFECT_TEXT = {
+  instant: { label: '立即生效', short: '立即生效', desc: '改完即时写入本机配置并生效，不需要重启应用。' },
+  restart: { label: '需重启应用', short: '需重启', desc: '配置会立刻写入，但要重启应用才真正生效。' },
+  external: { label: '需外部条件', short: '需外部条件', desc: '要本机服务、接口密钥或宿主能力就位才会生效，条件不满足时保存会被拦下。' },
+};
+
+/** 本页每种生效方式各有多少项（以 SETTINGS_META 的逐项 effect 为准，逐项覆盖优先于整行） */
+function settingsEffectCountsOf(page) {
+  const counts = { instant: 0, restart: 0, external: 0 };
+  const add = (effect) => { counts[effect] = (counts[effect] || 0) + 1; };
+  SETTINGS_META_ROWS.filter((row) => row.page === page).forEach((row) => {
+    (row.items || []).forEach((item) => add(item[3] || row.effect || 'instant'));
+    // 只做操作入口的控件（迁移 / 搜索）也算本页的一项，不然「含几项」会对不上用户看到的东西
+    (row.transient || []).forEach(() => add(row.effect || 'instant'));
+  });
+  return counts;
+}
+
+/* 最严格项：立即 < 重启 < 外部条件。
+   用逐项统计求，而不是直接读整行的 effect——同一页里逐项覆盖（硬件加速这种）必须被算进去。 */
+function settingsEffectsOf(page) {
+  const counts = settingsEffectCountsOf(page);
+  return Object.keys(counts)
+    .sort((a, b) => SETTINGS_EFFECT_RANK[b] - SETTINGS_EFFECT_RANK[a])
+    .find((effect) => counts[effect] > 0) || 'instant';
+}
+
+/* 漏登记的控件不能把页面打崩：按「立即生效」处理，
+   但把 id 记在 window.__qfSettingsMetaMissing 里，开发态在控制台提醒补表（门禁脚本会先失败）。 */
+const settingsMetaMissing = new Set();
+if (!Array.isArray(window.__qfSettingsMetaMissing)) window.__qfSettingsMetaMissing = [];
+const SETTINGS_DEV = /(?:^|[?&])dev(?:=|&|$)/.test(location.search);
+function settingsMetaOf(id) {
+  const hit = SETTINGS_META[id];
+  if (hit) return hit;
+  if (!settingsMetaMissing.has(id)) {
+    settingsMetaMissing.add(id);
+    window.__qfSettingsMetaMissing.push(id);
+    if (SETTINGS_DEV) console.warn('[settings] 控件未登记 SETTINGS_META，按立即生效处理：' + id);
+  }
+  return { page: settingsPageCurrent, effect: 'instant', key: '', writable: false };
+}
+
+/* 「改完立即落盘」的控件家族：其余控件要等本页保存按钮，
+   恢复默认时只回填不代按保存——否则会把用户还没确认的半套改动一起提交。 */
+const SETTINGS_AUTOSAVE = {
+  sLanguage: 'pref', sTheme: 'pref', sFloating: 'pref', sAiSuggestions: 'pref',
+  sRemoveWatermark: 'pref', sCloseBehavior: 'pref', sOpenAtLogin: 'pref', sTrayEnabled: 'pref',
+  sMemoryEnabled: 'memory',
+  sPetEnabled: 'pet', sPetSize: 'pet', sPetAlwaysOnTop: 'pet', sPetPauseHidden: 'pet',
+  sPetContextMenu: 'pet', sPetClick: 'pet', sPetDblclick: 'pet', sPetName: 'pet', sPetGreeting: 'pet',
+  sCvSnap: 'canvas', sCvGrid: 'canvas', sCvEdges: 'canvas', sCvAutosave: 'canvas', sCvGenMode: 'canvas',
+};
+const SETTINGS_CANVAS_KEYS = {
+  sCvSnap: 'snap', sCvGrid: 'showGrid', sCvEdges: 'showEdges',
+  sCvAutosave: 'autosaveMs', sCvGenMode: 'defaultGenMode',
+};
+
+/* ── 地址 / 端口 / 路径 / 数值的统一校验 ──
+   保存前拦下来并指明是哪一个字段：主进程只会回「设置字段类型无效」这类泛化报错，
+   用户拿不到「到底哪个框填错了」，改十次也改不对。 */
+const SETTINGS_URL_FIELDS = {
+  sProxyUrl: '代理地址', sComfy: 'ComfyUI 地址', sOllama: 'Ollama 地址',
+  sImageBase: '图片接口地址', sGen3dBase: '3D 生成接口地址', sTtsBase: '云端语音接口地址',
+  sMusicBase: '云端音乐接口地址', sLlmBase: '大语言模型接口地址', sApiBase: '自定义接口地址',
+};
+const SETTINGS_PATH_FIELDS = {
+  sComfyDir: 'ComfyUI 安装目录', sPack: '专家包目录', sGen3dWorkflow: '工作流 JSON',
+};
+const SETTINGS_NUMBER_FIELDS = {
+  sCvAutosave: [500, 10000, '自动保存间隔（毫秒）'],
+  sDeskMaxActions: [1, 200, '单任务最多动作数'],
+  sDeskMaxWall: [5, 600, '单任务最长秒数'],
+};
+
+/** 只做格式判断：拿不到真实文件系统时不假装能验证存在性 */
+function settingsUrlError(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '不能为空';
+  let url = null;
+  try {
+    url = new URL(raw);
+  } catch {
+    return '不是合法地址，需要形如 http://主机:端口';
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return '只支持 http / https';
+  if (!url.hostname) return '缺少主机名';
+  if (url.port) {
+    const port = Number(url.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return '端口必须落在 1–65535';
+  }
+  return '';
+}
+
+function settingsPathError(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  if (!/^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(raw)) return '要填绝对路径（例如 D:\\ComfyUI 或 /opt/comfy）';
+  if (/[<>|"?*]/.test(raw)) return '路径里不能出现 < > | " ? * 这些字符';
+  return '';
+}
+
+/**
+ * 逐个校验给定控件，返回第一个错误 { id, message }。
+ * 只校验「用户真的会在意」的字段：地址看协议/端口，路径看格式，数值看上下限。
+ */
+function settingsValidationError(ids) {
+  for (const id of ids) {
+    const control = $(id);
+    if (!control) continue;
+    let message = '';
+    if (SETTINGS_URL_FIELDS[id]) message = settingsUrlError(control.value);
+    else if (SETTINGS_PATH_FIELDS[id]) message = settingsPathError(control.value);
+    else if (SETTINGS_NUMBER_FIELDS[id]) {
+      const [min, max, label] = SETTINGS_NUMBER_FIELDS[id];
+      const value = Number(control.value);
+      if (!Number.isFinite(value)) message = `${label} 要填数字`;
+      else if (value < min || value > max) message = `${label} 需要在 ${min}–${max} 之间`;
+    }
+    if (message) return { id, message };
+  }
+  return null;
+}
+
+/** 字段的中文名：出错提示要说「代理地址」，不能只说「这一项」 */
+function settingsFieldLabel(id) {
+  return SETTINGS_URL_FIELDS[id] || SETTINGS_PATH_FIELDS[id] || (SETTINGS_NUMBER_FIELDS[id] ? SETTINGS_NUMBER_FIELDS[id][2] : '') || '这一项';
+}
+
+/** 标红出错字段并在同一行下方写出原因，滚回视野内 */
+function markSettingsInvalid(hit) {
+  document.querySelectorAll('.settings-input[aria-invalid],.settings-select[aria-invalid]').forEach((el) => {
+    el.removeAttribute('aria-invalid');
+    const err = el.parentElement && el.parentElement.querySelector('.settings-error');
+    if (err) err.remove();
+  });
+  if (!hit) return;
+  const control = $(hit.id);
+  if (!control) return;
+  control.setAttribute('aria-invalid', 'true');
+  const host = control.closest('.settings-row') || control.closest('.settings-field') || control.parentElement;
+  if (host) {
+    const note = document.createElement('span');
+    note.className = 'settings-error';
+    note.textContent = `${settingsFieldLabel(hit.id)}：${hit.message}`;
+    host.appendChild(note);
+  }
+  control.scrollIntoView({ block: 'center' });
+  toast(`${settingsFieldLabel(hit.id)}：${hit.message}`, 'error');
+}
+
+/** 保存前统一过一遍校验：不合法就拦下，不把必然失败的请求发给主进程 */
+function guardSettings(ids) {
+  const hit = settingsValidationError(ids);
+  markSettingsInvalid(hit);
+  return !hit;
+}
 let settingsPageCurrent = 'general';
 const systemThemeMedia = window.matchMedia('(prefers-color-scheme: dark)');
 
+/** 主题解析：system 走系统偏好，结果只认 dark / light（data-theme 就这两个值） */
+function resolvedTheme(theme) {
+  const wanted = theme === 'system' || !theme ? (systemThemeMedia.matches ? 'dark' : 'light') : theme;
+  return wanted === 'light' ? 'light' : 'dark';
+}
+
 function applyAppPreferences() {
   const info = state.info || {};
-  const theme = info.theme === 'system' || !info.theme
-    ? (systemThemeMedia.matches ? 'dark' : 'light')
-    : info.theme;
-  document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = resolvedTheme(info.theme);
   document.documentElement.dataset.skin = SKINS.some((s) => s.id === info.skin) ? info.skin : 'gold';
   document.body.classList.toggle('floating-layout', info.floatingLayout !== false);
   if (info.aiSuggestions === false) hideSuggestions();
@@ -2403,6 +3040,472 @@ function switchSettingsPage(page) {
   if (page === 'comfy') refreshComfyStatus();
   if (page === 'native') renderNativePage();
   if (page === 'presets') renderPresetsPage();
+  paintSettingsEffect(page);
+  paintSettingsGates();
+  // 选中项可能落在折叠组里：展开它并滚进视野，否则标题换了、左栏看不到高亮
+  const active = document.querySelector(`[data-settings-target="${page}"]`);
+  const group = active ? active.closest('[data-settings-group]') : null;
+  if (group && group.classList.contains('collapsed')) {
+    group.classList.remove('collapsed');
+    const head = group.querySelector('[data-settings-group-toggle]');
+    if (head) head.setAttribute('aria-expanded', 'true');
+  }
+  if (active && typeof active.scrollIntoView === 'function') active.scrollIntoView({ block: 'nearest' });
+}
+
+/* ── 前置条件门控 ──
+   只拦「保存必然失败」的情况：地址非法、必填缺失、本机宿主不在。
+   每道闸给 buttons（禁用哪些保存/测试按钮）、controls（禁用哪些开关）、
+   ok（是否满足）与 hint（怎么才能满足），不满足时在本页底部写明白。 */
+function desktopHostReady() {
+  const caps = (state.info && state.info.desktopCapabilities) || null;
+  const host = window.studio && window.studio.desktop;
+  const callable = Boolean(host && typeof host.capabilities === 'function');
+  const items = caps && Array.isArray(caps.items) ? caps.items : [];
+  return { ready: callable && items.length > 0, callable, count: items.length };
+}
+
+function petHostReady() {
+  const pet = window.studio && window.studio.pet;
+  return Boolean(pet && typeof pet.resetPosition === 'function' && state.info && state.info.pet);
+}
+
+/** 各模型卡片能否保存：地址与必填项齐了才放行，缺 Key 的卡片照常提示但不清空已存 Key */
+function modelCardGate(kind) {
+  const saved = apiConfigMap[kind] || {};
+  const val = (id) => ($(id) ? $(id).value.trim() : '');
+  if (kind === 'llm') {
+    const preset = currentPreset('llm', 'sChatPreset');
+    const base = preset ? preset.baseUrl : val('sLlmBase');
+    const keyed = val('sChatKey') || saved.apiKey || (state.info && state.info.hasKey);
+    if (!base) return { ok: false, hint: '对话模型：先选服务商模板，或在「高级设置」里填接口地址' };
+    if (settingsUrlError(base)) return { ok: false, hint: '对话模型：接口地址不是合法的 http/https 地址' };
+    if (!keyed) return { ok: false, hint: '对话模型：还缺 API Key，点「获取 Key」拿到后填入' };
+    return { ok: true };
+  }
+  if (kind === 'image') {
+    const preset = currentPreset('image', 'sImagePreset');
+    const base = preset ? preset.baseUrl : (val('sImageBase') || String((state.info && state.info.imageBaseUrl) || ''));
+    if (!base || settingsUrlError(base)) return { ok: false, hint: '图片模型：接口地址为空或不是合法的 http/https 地址' };
+    if (!val('sImageModel')) return { ok: false, hint: '图片模型：模型名不能为空' };
+    return { ok: true };
+  }
+  if (kind === 'video') {
+    const preset = currentPreset('video', 'sVideoPreset');
+    if (!preset) return { ok: false, hint: '视频模型：先选服务商模板，接口地址由模板带出' };
+    return { ok: true };
+  }
+  if (kind === 'tts' || kind === 'music') {
+    const preset = currentPreset(kind, kind === 'tts' ? 'sTtsPreset' : 'sMusicPreset');
+    const base = preset ? preset.baseUrl : val(kind === 'tts' ? 'sTtsBase' : 'sMusicBase');
+    if (!base || settingsUrlError(base)) return { ok: false, hint: `${kind === 'tts' ? '云端语音' : '云端音乐'}：接口地址为空或不是合法的 http/https 地址` };
+    return { ok: true };
+  }
+  return { ok: true };
+}
+
+const SETTINGS_GATES = {
+  network: () => [{
+    buttons: ['sNetworkSave', 'sNetworkTest'],
+    ok: $('sNetworkMode').value !== 'proxy' || !settingsUrlError($('sProxyUrl').value),
+    hint: '选「自定义代理」时必须填合法地址（例 http://127.0.0.1:7890），并先让代理软件跑起来；改用「跟随系统」或「直连」可以跳过这条。',
+  }],
+  comfy: () => [{
+    buttons: ['sComfySave', 'sTestComfy', 'sComfyStart'],
+    ok: !settingsUrlError($('sComfy').value),
+    hint: '先填本机 ComfyUI 的 http 地址（默认 http://127.0.0.1:8188）并启动 ComfyUI；地址非法时保存后测试必然失败。',
+  }],
+  native: () => [{
+    controls: ['npEnabled'],
+    ok: desktopHostReady().ready,
+    hint: '本机能力由 native 宿主执行：先跑 npm run build:native 构建宿主，再到「本机能力」页点「自检」确认宿主在线。',
+  }],
+  pet: () => [{
+    controls: ['sPetEnabled', 'sPetSize', 'sPetAlwaysOnTop', 'sPetPauseHidden', 'sPetContextMenu',
+      'sPetClick', 'sPetDblclick', 'sPetName', 'sPetGreeting'],
+    ok: petHostReady(),
+    hint: '桌面精灵需要主进程创建精灵窗口（pet 通道）：当前版本未暴露该通道，先升级或重新安装桌面版。',
+  }],
+  models: () => {
+    const gates = [];
+    const push = (buttons, result) => gates.push({ buttons, ok: result.ok, hint: result.hint || '' });
+    push(['sChatSaveTest'], modelCardGate('llm'));
+    push(['sImageSaveTest'], modelCardGate('image'));
+    push(['sVideoSaveTest'], modelCardGate('video'));
+    push(['sMusicSave'], modelCardGate('music'));
+    push(['sTtsSave'], modelCardGate('tts'));
+    const g3 = $('sGen3dBase');
+    const gen3dOk = $('sGen3dProvider').value === 'comfy'
+      ? !settingsUrlError(g3.value)
+      : Boolean($('sGen3dKey').value.trim() || (apiConfigMap.gen3d && apiConfigMap.gen3d.apiKey));
+    push(['sGen3dSave'], {
+      ok: gen3dOk,
+      hint: $('sGen3dProvider').value === 'comfy'
+        ? '3D 生成（ComfyUI）：接口地址要填本机 ComfyUI 的 http 地址，并选好 Hunyuan3D 工作流 JSON'
+        : '3D 生成：选云端服务商时要先填该服务商的 API Key',
+    });
+    push(['sDeskSave', 'sDeskTrip', 'sDeskReset'], {
+      ok: desktopHostReady().ready,
+      hint: '桌面操控权限依赖 native 宿主：先跑 npm run build:native 构建，再到「本机能力」页自检',
+    });
+    push(['sLlmSave', 'sLlmTest'], {
+      ok: !settingsUrlError($('sLlmBase').value),
+      hint: '大语言模型专属接口：接口地址为空或不是合法的 http/https 地址',
+    });
+    push(['sApiSave', 'sApiTest'], {
+      ok: !settingsUrlError($('sApiBase').value),
+      hint: '自定义接口：接口地址为空或不是合法的 http/https 地址',
+    });
+    return gates;
+  },
+  advanced: () => [{
+    buttons: ['sAdvancedSave'],
+    ok: selUploadOk(),
+    hint: '高级设置：自动保存间隔要在 500–10000 毫秒之间',
+  }],
+};
+
+function selUploadOk() {
+  const hit = settingsValidationError(['sCvAutosave']);
+  return !hit;
+}
+
+/** 把当前页各道闸的结论刷到按钮 / 开关与本页说明上 */
+function paintSettingsGates() {
+  const page = settingsPageCurrent;
+  const build = SETTINGS_GATES[page];
+  const gates = typeof build === 'function' ? build() : [];
+  const blocked = [];
+  gates.forEach((gate) => {
+    (gate.controls || []).forEach((id) => {
+      const el = $(id);
+      if (el) el.disabled = !gate.ok;
+    });
+    (gate.buttons || []).forEach((id) => {
+      const el = $(id);
+      if (!el) return;
+      if (!gate.ok) {
+        el.disabled = true;
+        el.dataset.gateBlocked = '1';
+        el.title = gate.hint;
+      } else if (el.dataset.gateBlocked === '1' && el.dataset.uiBusy !== '1') {
+        delete el.dataset.gateBlocked;
+        el.disabled = false;
+        el.removeAttribute('title');
+      }
+    });
+    if (!gate.ok && gate.hint) blocked.push(gate.hint);
+  });
+  const section = document.querySelector(`[data-settings-page="${page}"]`);
+  if (!section) return;
+  let note = section.querySelector('.settings-gate');
+  if (!blocked.length) {
+    if (note) note.remove();
+    return;
+  }
+  if (!note) {
+    note = document.createElement('div');
+    note.className = 'settings-gate';
+    section.appendChild(note);
+  }
+  note.textContent = '暂不可保存：' + blocked.join('；');
+}
+
+/** 分区顶部的生效方式说明：一页一行，先给最严格项，再列出本页其它生效方式
+ *  为什么不全写「立即生效」：一页里往往混着几种（高级页的硬件加速要重启，网络页要外部代理），
+ *  只写最严格那一条，用户会以为这页剩下的项也得等重启；只写「立即生效」更是直接答错。 */
+function paintSettingsEffect(page) {
+  const section = document.querySelector(`[data-settings-page="${page}"]`);
+  if (!section) return;
+  const node = section.querySelector('[data-settings-effect]');
+  if (!node) return;
+  const counts = settingsEffectCountsOf(page);
+  const effect = settingsEffectsOf(page);
+  const text = SETTINGS_EFFECT_TEXT[effect];
+  node.dataset.effect = effect;
+  node.textContent = '';
+  const label = document.createElement('b');
+  label.textContent = text.label;
+  const desc = document.createElement('span');
+  desc.textContent = text.desc;
+  node.append(label, desc);
+  // 其余生效方式按严格度倒序补在后面：条数写清，谁要重启、谁只是立即生效一眼能看出来
+  Object.keys(counts)
+    .filter((kind) => kind !== effect && counts[kind] > 0)
+    .sort((a, b) => SETTINGS_EFFECT_RANK[b] - SETTINGS_EFFECT_RANK[a])
+    .forEach((kind) => {
+      const extra = document.createElement('span');
+      extra.className = `settings-effect-extra ${kind}`;
+      extra.textContent = `· 另含 ${counts[kind]} 项${SETTINGS_EFFECT_TEXT[kind].short}`;
+      node.appendChild(extra);
+    });
+}
+
+/** 全部页面的说明一次性刷好：切页只重建最省事，但文字本身与页面无关，不必每次重算 */
+function paintAllSettingsEffects() {
+  Object.keys(SETTINGS_TITLES).forEach((page) => paintSettingsEffect(page));
+}
+
+/** 生效方式徽标：立即生效不加噪音，只标「需重启 / 需配置」 */
+function paintSettingsBadges() {
+  Object.entries(SETTINGS_META).forEach(([id, meta]) => {
+    if (meta.effect === 'instant' || meta.effect === undefined) return;
+    const control = $(id);
+    if (!control) return;
+    const host = control.closest('.settings-control') || control.parentElement;
+    if (!host || host.querySelector(`.settings-badge.effect[data-for="${id}"]`)) return;
+    const badge = document.createElement('span');
+    badge.className = `settings-badge effect ${meta.effect}`;
+    badge.dataset.for = id;
+    badge.textContent = meta.effect === 'restart' ? '需重启' : '需配置';
+    host.appendChild(badge);
+  });
+}
+
+/* 「恢复默认」的二次确认：第一次点只把按钮变成「恢复默认？」，3 秒内再点才执行。
+   不用 window.confirm：连着恢复几项时会变成弹窗地狱，还挡住要对照的页面。 */
+function armSettingsConfirm(btn, label, run) {
+  if (!btn) return;
+  if (btn.dataset.armed === '1') {
+    delete btn.dataset.armed;
+    clearTimeout(Number(btn.dataset.armTimer));
+    btn.classList.remove('is-confirm');
+    btn.textContent = btn.dataset.armBase === undefined ? '↺' : btn.dataset.armBase;
+    Promise.resolve().then(run).catch((err) => toast('恢复默认失败：' + errText(err), 'error'));
+    return;
+  }
+  if (btn.dataset.armBase === undefined) btn.dataset.armBase = btn.textContent;
+  btn.dataset.armed = '1';
+  btn.classList.add('is-confirm');
+  btn.textContent = `${label}？`;
+  clearTimeout(Number(btn.dataset.armTimer));
+  btn.dataset.armTimer = String(setTimeout(() => {
+    delete btn.dataset.armed;
+    btn.classList.remove('is-confirm');
+    btn.textContent = btn.dataset.armBase === undefined ? '↺' : btn.dataset.armBase;
+  }, 3000));
+}
+
+/**
+ * 把单个控件恢复成 SETTINGS_DEFAULTS 里的默认值。
+ * 自动落盘的控件（偏好 / 精灵 / 画布偏好 / 记忆）直接写；其余只填回值等本页保存，
+ * 免得不声不响替用户按下保存，把半套改动一起提交。
+ */
+async function settingsApplyDefault(id) {
+  const control = $(id);
+  const meta = SETTINGS_META[id];
+  if (!meta || !meta.writable) return 'skip';
+  const value = SETTINGS_DEFAULTS[meta.key];
+  if (id === 'skinGrid') {
+    await applySkin(String(value || 'gold'));
+    return 'saved';
+  }
+  if (!control) return 'skip';
+  if (control.type === 'checkbox') control.checked = Boolean(value);
+  else control.value = value === undefined || value === null ? '' : String(value);
+  const family = SETTINGS_AUTOSAVE[id];
+  if (family === 'pref') {
+    await savePreference(meta.key, control);
+    return 'saved';
+  }
+  if (family === 'pet') {
+    await savePetPatch({ [String(meta.key).replace(/^pet\./, '')]: value }, null);
+    return 'saved';
+  }
+  if (family === 'canvas') {
+    await saveCanvasPrefsPatch({ [SETTINGS_CANVAS_KEYS[id]]: value }, null);
+    return 'saved';
+  }
+  if (family === 'memory') {
+    await persistSettings({ memoryEnabled: Boolean(value) });
+    return 'saved';
+  }
+  return 'dirty';
+}
+
+async function resetSettingsPage(page) {
+  const ids = Object.entries(SETTINGS_META)
+    .filter(([, meta]) => meta.page === page && meta.writable)
+    .map(([id]) => id);
+  let saved = 0;
+  let dirty = 0;
+  for (const id of ids) {
+    const result = await settingsApplyDefault(id);
+    if (result === 'saved') saved += 1;
+    else if (result === 'dirty') dirty += 1;
+  }
+  paintSettingsGates();
+  toast(`已恢复 ${saved} 项默认值` + (dirty ? `；另 ${dirty} 项只填回默认值，需按本页保存按钮写入` : ''), 'info');
+}
+
+/** 每个控件右侧的「恢复默认」入口：hover / 键盘聚焦时才露头 */
+function paintSettingsResets() {
+  Object.entries(SETTINGS_META).forEach(([id, meta]) => {
+    if (!meta.writable) return;
+    const control = $(id);
+    if (!control || control.dataset.resetBound === '1') return;
+    control.dataset.resetBound = '1';
+    const anchor = control.closest('.settings-control') || control.parentElement;
+    if (!anchor) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'settings-reset';
+    if (!control.closest('.settings-row') && !control.closest('.settings-field')) btn.classList.add('is-always');
+    btn.dataset.resetFor = id;
+    btn.title = `恢复默认（${meta.key}）`;
+    btn.setAttribute('aria-label', `恢复默认：${meta.key}`);
+    btn.textContent = '↺';
+    btn.addEventListener('click', () => armSettingsConfirm(btn, '恢复默认', () => settingsApplyDefault(id)));
+    anchor.appendChild(btn);
+  });
+}
+
+/** 每个分区底部的「重置本页」：一次把本页可写项全部回到默认 */
+function paintSettingsPageResets() {
+  document.querySelectorAll('[data-settings-page]').forEach((section) => {
+    if (section.querySelector('.settings-page-reset')) return;
+    const page = section.dataset.settingsPage;
+    const count = Object.values(SETTINGS_META).filter((meta) => meta.page === page && meta.writable).length;
+    if (!count) return;
+    const bar = document.createElement('div');
+    bar.className = 'settings-page-reset';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn';
+    btn.dataset.resetPage = page;
+    btn.textContent = '重置本页';
+    btn.title = `把本页 ${count} 项设置恢复为默认值`;
+    btn.addEventListener('click', () => armSettingsConfirm(btn, `重置本页 ${count} 项`, () => resetSettingsPage(page)));
+    bar.appendChild(btn);
+    section.appendChild(bar);
+  });
+}
+
+/* ── 左栏搜索 ──
+   索引覆盖「分组名 + 页标题 + 本页所有控件标签」，所以搜「代理」能找到网络页的代理地址、
+   搜「通用」也只留下该组——按页名和控件名两套口径都能进。 */
+let settingsSearchIndex = null;
+
+function settingsSearchTexts() {
+  if (settingsSearchIndex) return settingsSearchIndex;
+  const index = new Map();
+  SETTINGS_GROUPS.forEach((group) => {
+    group.pages.forEach((page) => {
+      const section = document.querySelector(`[data-settings-page="${page}"]`);
+      const labels = [];
+      if (section) {
+        section.querySelectorAll('.settings-label,.settings-field > span,.settings-card-title,.settings-page-head').forEach((el) => {
+          const text = (el.textContent || '').trim();
+          if (text) labels.push(text);
+        });
+      }
+      index.set(page, { group: group.title, title: SETTINGS_TITLES[page] || page, labels });
+    });
+  });
+  settingsSearchIndex = index;
+  return index;
+}
+
+/** 把命中片段包成 <mark>：页标题命中就标标题，只有控件名命中就补一段标签并标它 */
+function settingsHighlight(text, query) {
+  const fragment = document.createDocumentFragment();
+  const lower = text.toLowerCase();
+  const at = query ? lower.indexOf(query) : -1;
+  if (at < 0) {
+    fragment.append(document.createTextNode(text));
+    return fragment;
+  }
+  const mark = document.createElement('mark');
+  mark.textContent = text.slice(at, at + query.length);
+  fragment.append(document.createTextNode(text.slice(0, at)), mark, document.createTextNode(text.slice(at + query.length)));
+  return fragment;
+}
+
+function filterSettingsNav(keyword) {
+  const raw = String(keyword || '').trim();
+  const query = raw.toLowerCase();
+  const index = settingsSearchTexts();
+  let visible = 0;
+  document.querySelectorAll('#settingsNav [data-settings-target]').forEach((item) => {
+    const page = item.dataset.settingsTarget;
+    const entry = index.get(page) || { group: '', title: SETTINGS_TITLES[page] || page, labels: [] };
+    const hit = !query || `${entry.group} ${entry.title} ${entry.labels.join(' ')}`.toLowerCase().includes(query);
+    item.hidden = !hit;
+    if (hit) visible += 1;
+    item.textContent = '';
+    if (query && entry.title.toLowerCase().includes(query)) {
+      item.append(settingsHighlight(entry.title, query));
+      return;
+    }
+    item.append(document.createTextNode(entry.title));
+    if (!query) return;
+    // 页标题没命中、但页里的控件名命中：把那条标签补在条目后面并高亮，读者才知道为什么它还在
+    const sub = entry.labels.find((text) => text.toLowerCase().includes(query));
+    if (!sub) return;
+    const tail = document.createElement('span');
+    tail.className = 'settings-nav-hit';
+    tail.append(document.createTextNode('· '), settingsHighlight(sub, query));
+    item.append(tail);
+  });
+  document.querySelectorAll('#settingsNav [data-settings-group]').forEach((group) => {
+    group.hidden = ![...group.querySelectorAll('[data-settings-target]')].some((item) => !item.hidden);
+  });
+  return visible;
+}
+
+function resetSettingsSearch() {
+  const search = $('settingsSearch');
+  if (search) search.value = '';
+  filterSettingsNav('');
+}
+
+/** 设置面板首次打开时补齐徽标 / 说明 / 重置入口，并绑一次交互（重复打开不重复绑） */
+let settingsUiReady = false;
+
+function initSettingsUi() {
+  settingsSearchIndex = null;
+  paintAllSettingsEffects();
+  paintSettingsBadges();
+  paintSettingsResets();
+  paintSettingsPageResets();
+  const content = document.querySelector('.settings-content');
+  if (content && content.dataset.gateBound !== '1') {
+    content.dataset.gateBound = '1';
+    content.addEventListener('input', paintSettingsGates);
+    content.addEventListener('change', paintSettingsGates);
+  }
+  paintSettingsGates();
+  if (settingsUiReady) return;
+  settingsUiReady = true;
+  const search = $('settingsSearch');
+  if (search) {
+    search.addEventListener('input', () => filterSettingsNav(search.value));
+    search.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      resetSettingsSearch();
+      search.blur();
+      event.stopPropagation();
+    });
+  }
+  document.querySelectorAll('[data-settings-group-toggle]').forEach((head) => {
+    head.addEventListener('click', () => {
+      const group = head.closest('[data-settings-group]');
+      if (!group) return;
+      const collapsed = group.classList.toggle('collapsed');
+      head.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    });
+  });
+  // Ctrl+F 只在设置面板开着时接管，其它页的既有快捷键不受影响
+  document.addEventListener('keydown', (event) => {
+    if (!(event.ctrlKey || event.metaKey) || String(event.key).toLowerCase() !== 'f') return;
+    const modal = $('modal');
+    if (!modal || !modal.classList.contains('show')) return;
+    event.preventDefault();
+    if (search) {
+      search.focus();
+      search.select();
+    }
+  });
 }
 
 /* ── 设置：本机能力 ──
@@ -2868,6 +3971,7 @@ async function openSettings() {
   applyAppPreferences();
   fillSettingsForm();
   renderSkinGrid();
+  initSettingsUi();
   $('modal').classList.add('show');
   switchSettingsPage(settingsPageCurrent);
   renderApiConfig();
@@ -2902,9 +4006,12 @@ async function savePreference(key, control) {
   const value = control.type === 'checkbox' ? control.checked : control.value;
   control.disabled = true;
   try {
-    await persistSettings({ [key]: value });
+    const info = await persistSettings({ [key]: value });
     $('sGeneralMsg').textContent = '✓ 已保存并立即应用';
     if (key === 'aiSuggestions' && value) renderSuggestions();
+    // 用返回值当场回显：改完主题后 data-theme 与三个控件必须同帧一致，
+    // 不能等下次 openSettings() 才纠正，否则界面会先闪一下旧状态
+    syncPreferenceControls(info);
   } catch (err) {
     if (control.type === 'checkbox') control.checked = Boolean(previous);
     else control.value = previous || (key === 'theme' ? 'system' : '');
@@ -2912,6 +4019,24 @@ async function savePreference(key, control) {
   } finally {
     control.disabled = false;
   }
+}
+
+/** 把偏好类控件按返回值重刷一遍（主题 / 皮肤 / 浮岛是三处联动的，缺一处就会不同步） */
+function syncPreferenceControls(info) {
+  const data = info || state.info || {};
+  const setValue = (id, value) => { if ($(id)) $(id).value = value; };
+  const setChecked = (id, value) => { if ($(id)) $(id).checked = Boolean(value); };
+  setValue('sLanguage', data.language || 'zh-CN');
+  setValue('sTheme', data.theme || 'system');
+  setChecked('sFloating', data.floatingLayout !== false);
+  setChecked('sAiSuggestions', data.aiSuggestions !== false);
+  setChecked('sRemoveWatermark', data.removeWatermark !== false);
+  setValue('sCloseBehavior', data.closeBehavior || 'ask');
+  setChecked('sOpenAtLogin', Boolean(data.openAtLogin));
+  setChecked('sTrayEnabled', data.trayEnabled !== false);
+  document.documentElement.dataset.theme = resolvedTheme(data.theme);
+  document.documentElement.dataset.skin = SKINS.some((skin) => skin.id === data.skin) ? data.skin : 'gold';
+  renderSkinGrid();
 }
 
 /* ── 画布偏好：与画布内「⚙ 画布设置」读写同一份 canvasPrefs ── */
@@ -3140,6 +4265,8 @@ function coreSettingsPayload() {
 }
 
 async function saveCoreSettings(extra) {
+  // 先把这一批会写盘的地址 / 路径过一遍校验：主进程只会回泛化报错，说不清是哪个框填错
+  if (!guardSettings(['sPack', 'sOllama', 'sComfy', 'sComfyDir'])) return null;
   const payload = { ...coreSettingsPayload(), ...(extra || {}) };
   await persistSettings(payload);
   state.roles = await api.roles();
@@ -3629,8 +4756,8 @@ api.onAgentLog((text) => agentLog(text));
 api.onAgentAsk((payload) => {
   if (window.mcodexAssistant) window.mcodexAssistant.showLegacyAsk(payload);
 });
-$('btnOpenData').onclick = () => openPath('data');
-$('academyOpen').onclick = () => openPath('pack');
+$('btnOpenData').onclick = (event) => openPath('data', undefined, event.currentTarget);
+$('academyOpen').onclick = (event) => openPath('pack', undefined, event.currentTarget);
 $('edImport').onclick = async () => {
   if (!state.current) return toast('先打开一个项目');
   const res = await api.importAssets(state.current.id);
@@ -3645,7 +4772,10 @@ $('edTask').addEventListener('keydown', (e) => {
   }
 });
 $('sSave').onclick = async () => {
-  try { await saveCoreSettings(); } catch (err) { $('sTestMsg').textContent = '✗ ' + (err.message || String(err)); }
+  try {
+    const info = await saveCoreSettings();
+    if (!info) return;
+  } catch (err) { $('sTestMsg').textContent = '✗ ' + (err.message || String(err)); }
 };
 document.querySelectorAll('[data-settings-target]').forEach((el) => {
   el.onclick = () => switchSettingsPage(el.dataset.settingsTarget);
@@ -3764,21 +4894,39 @@ $('sNetworkMode').addEventListener('change', () => {
   $('sProxyRow').style.display = $('sNetworkMode').value === 'proxy' ? '' : 'none';
 });
 async function saveNetworkSettings() {
+  // 代理地址只在「自定义代理」档位才校验：直连 / 跟随系统时留着旧地址不算错
+  if ($('sNetworkMode').value === 'proxy' && !guardSettings(['sProxyUrl'])) return false;
   await persistSettings({ networkMode: $('sNetworkMode').value, proxyUrl: $('sProxyUrl').value.trim() });
   $('sNetworkMsg').textContent = '✓ 网络设置已保存并应用';
+  return true;
 }
-$('sNetworkSave').onclick = async () => {
+$('sNetworkSave').onclick = async (event) => {
+  const btn = event.currentTarget;
   $('sNetworkMsg').textContent = '正在保存…';
-  try { await saveNetworkSettings(); } catch (err) { $('sNetworkMsg').textContent = '✗ ' + (err.message || String(err)); }
-};
-$('sNetworkTest').onclick = async () => {
-  $('sNetworkMsg').textContent = '正在保存并测试真实接口…';
+  ui.busy(btn, true, '保存中…');
   try {
-    await saveNetworkSettings();
-    const res = await api.settingsTest(state.info.hasKey ? 'chat' : 'image');
-    $('sNetworkMsg').textContent = (res.ok ? '✓ ' : '✗ ') + res.msg;
+    if (await saveNetworkSettings()) toast('网络设置已保存并应用');
   } catch (err) {
     $('sNetworkMsg').textContent = '✗ ' + (err.message || String(err));
+    toast('网络设置保存失败：' + errText(err), 'error');
+  } finally {
+    ui.busy(btn, false);
+  }
+};
+$('sNetworkTest').onclick = async (event) => {
+  const btn = event.currentTarget;
+  $('sNetworkMsg').textContent = '正在保存并测试真实接口…';
+  ui.busy(btn, true, '测试中…');
+  try {
+    if (!(await saveNetworkSettings())) return;
+    const res = await api.settingsTest(state.info.hasKey ? 'chat' : 'image');
+    $('sNetworkMsg').textContent = (res.ok ? '✓ ' : '✗ ') + res.msg;
+    toast((res.ok ? '网络可用：' : '网络测试未通过：') + res.msg, res.ok ? 'ok' : 'error');
+  } catch (err) {
+    $('sNetworkMsg').textContent = '✗ ' + (err.message || String(err));
+    toast('网络测试失败：' + errText(err), 'error');
+  } finally {
+    ui.busy(btn, false);
   }
 };
 $('sAccountSave').onclick = async () => {
@@ -3840,18 +4988,40 @@ $('sMemoryClear').onclick = async () => {
   renderMemories();
   $('sMemoryMsg').textContent = '✓ 已清空全部记忆';
 };
-$('sAdvancedSave').onclick = async () => {
+$('sAdvancedSave').onclick = async (event) => {
+  const btn = event.currentTarget;
+  if (!guardSettings(['sPack', 'sCvAutosave'])) return;
+  ui.busy(btn, true, '保存中…');
   try {
-    await saveCoreSettings({ hardwareAcceleration: $('sHardwareAcceleration').checked });
+    const info = await saveCoreSettings({ hardwareAcceleration: $('sHardwareAcceleration').checked });
+    if (!info) return;
     $('sAdvancedMsg').textContent = '✓ 已保存；硬件加速变更将在重启应用后生效';
-  } catch (err) { $('sAdvancedMsg').textContent = '✗ ' + (err.message || String(err)); }
+    paintSettingsGates();
+  } catch (err) {
+    $('sAdvancedMsg').textContent = '✗ ' + (err.message || String(err));
+    toast('高级设置保存失败：' + errText(err), 'error');
+  } finally {
+    ui.busy(btn, false);
+  }
 };
-$('sComfySave').onclick = async () => {
-  try { await saveCoreSettings(); $('sComfyState').textContent = '✓ ComfyUI 配置已保存'; }
-  catch (err) { $('sComfyState').textContent = '✗ ' + (err.message || String(err)); }
+$('sComfySave').onclick = async (event) => {
+  const btn = event.currentTarget;
+  if (!guardSettings(['sComfy', 'sComfyDir'])) return;
+  ui.busy(btn, true, '保存中…');
+  try {
+    const info = await saveCoreSettings();
+    if (!info) return;
+    $('sComfyState').textContent = '✓ ComfyUI 配置已保存';
+    toast('ComfyUI 配置已保存');
+  } catch (err) {
+    $('sComfyState').textContent = '✗ ' + (err.message || String(err));
+    toast('ComfyUI 配置保存失败：' + errText(err), 'error');
+  } finally {
+    ui.busy(btn, false);
+  }
 };
 $('sCheckUpdates').onclick = refreshUpdates;
-$('sOpenRelease').onclick = () => openPath('release');
+$('sOpenRelease').onclick = (event) => openPath('release', undefined, event.currentTarget);
 document.querySelectorAll('[data-guide]').forEach((el) => {
   el.onclick = async () => {
     const action = el.dataset.guide;
@@ -3875,16 +5045,18 @@ document.querySelectorAll('[data-guide]').forEach((el) => {
     }
   };
 });
+/* 设置弹窗是最上层浮层：Esc 一律先关它，而不是连带收起下面的面板 */
 $('modal').addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    e.preventDefault();
-    closeSettings();
-  }
   if (e.target.closest('.settings-content')) e.stopPropagation();
 });
-$('sOpenCfg').onclick = () => openPath('config');
-$('sOpenData').onclick = () => openPath('data');
-$('sOpenPack').onclick = () => openPath('pack');
+ui.onEscape(() => {
+  if (!$('modal').classList.contains('show')) return false;
+  closeSettings();
+  return true;
+});
+$('sOpenCfg').onclick = (event) => openPath('config', undefined, event.currentTarget);
+$('sOpenData').onclick = (event) => openPath('data', undefined, event.currentTarget);
+$('sOpenPack').onclick = (event) => openPath('pack', undefined, event.currentTarget);
 
 /* ── 专家包目录：选择 / 合规校验 / 空目录复制迁移 ── */
 $('sPackPick').onclick = async () => {
@@ -3942,6 +5114,15 @@ async function refreshDataRoot() {
   } catch (err) {
     const msg = $('sDataMsg');
     if (msg) msg.textContent = '读取数据目录信息失败：' + (err && err.message ? err.message : String(err));
+    // 磁盘列表是这一步的主产物，读不到就整块空着，读者会以为是没磁盘；给原因 + 重试
+    const list = $('sDataDrives');
+    if (list) {
+      list.textContent = '';
+      list.appendChild(ui.error({
+        text: '读取数据目录失败：' + (err && err.message ? err.message : String(err)),
+        retry: refreshDataRoot,
+      }));
+    }
   }
 }
 
@@ -3973,10 +5154,11 @@ function renderDataDrives(scan) {
     list.appendChild(row);
   }
   if (!rows.length) {
-    const empty = document.createElement('div');
-    empty.className = 'settings-drive';
-    empty.textContent = '未检测到可用磁盘';
-    list.appendChild(empty);
+    list.appendChild(ui.empty({
+      cls: 'settings-drive-empty',
+      title: '未检测到可用磁盘',
+      action: { label: '重新检测', onClick: refreshDataRoot },
+    }));
   }
 }
 
@@ -4623,6 +5805,7 @@ async function saveChatCard() {
   const savedKey = (apiConfigMap.llm && apiConfigMap.llm.apiKey) || '';
   const key = $('sChatKey').value.trim() || savedKey;
   if (!baseUrl) return setStatus(ids.status, false, '✗ 请先选择服务商模板，或在高级区填写接口地址');
+  if (!preset && !guardSettings(['sLlmBase'])) return;
   const btn = $(ids.save);
   if (btn) btn.disabled = true;
   setStatus(ids.status, null, '保存中…');
@@ -4637,10 +5820,16 @@ async function saveChatCard() {
     await refreshAfterModelSave();
     setStatus(ids.status, null, '已保存，正在测试连通…');
     const test = await api.apiConfigTest('llm');
-    if (test && test.ok) setStatus(ids.status, true, '✓ 已保存并连通 · ' + joinEndpoint(baseUrl, path));
-    else setStatus(ids.status, false, '✗ ' + ((test && test.msg) || '连通测试失败'));
+    if (test && test.ok) {
+      setStatus(ids.status, true, '✓ 已保存并连通 · ' + joinEndpoint(baseUrl, path));
+      toast('对话模型已保存并连通');
+    } else {
+      setStatus(ids.status, false, '✗ ' + ((test && test.msg) || '连通测试失败'));
+      toast('对话模型已保存，但连通测试未通过：' + ((test && test.msg) || '未知原因'), 'error');
+    }
   } catch (err) {
     setStatus(ids.status, false, '✗ ' + errText(err));
+    toast('对话模型保存失败：' + errText(err), 'error');
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -4654,6 +5843,7 @@ async function saveImageCard() {
   const model = $('sImageModel').value.trim();
   const key = $('sImageKey').value.trim();
   if (!baseUrl) return setStatus(ids.status, false, '✗ 请先选择服务商模板，或填写接口地址');
+  if (!preset && !guardSettings(['sImageBase'])) return;
   if (!model) return setStatus(ids.status, false, '✗ 请填写图片模型名');
   const btn = $(ids.save);
   if (btn) btn.disabled = true;
@@ -4669,8 +5859,10 @@ async function saveImageCard() {
     const test = await api.settingsTest('image');
     const ok = Boolean(test && test.ok);
     setStatus(ids.status, ok, (ok ? '✓ ' : '✗ ') + ((test && test.msg) || '测试失败'));
+    toast((ok ? '图片模型已保存并连通' : '图片模型已保存，但测试未通过：' + ((test && test.msg) || '未知原因')), ok ? 'ok' : 'error');
   } catch (err) {
     setStatus(ids.status, false, '✗ ' + errText(err));
+    toast('图片模型保存失败：' + errText(err), 'error');
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -4691,6 +5883,8 @@ async function saveSlotCard(name) {
   const model = $(ids.model).value.trim();
   const key = $(ids.key).value.trim() || String(saved.apiKey || '');
   if (!baseUrl) return setStatus(ids.status, false, '✗ 请先选择服务商模板，或填写接口地址');
+  if (!preset && name === 'tts' && !guardSettings(['sTtsBase'])) return;
+  if (!preset && name === 'music' && !guardSettings(['sMusicBase', 'sMusicPath'])) return;
   const btn = ids.save ? $(ids.save) : null;
   if (btn) btn.disabled = true;
   setStatus(ids.status, null, '保存中…');
@@ -4706,8 +5900,11 @@ async function saveSlotCard(name) {
       : (name === 'music'
         ? '已写入音乐槽位：画布「文字生音乐」与音频页「配乐」将优先走云端'
         : '当前版本仍使用本地 Edge-TTS，接入后生效')));
+    toast(`${name === 'video' ? '视频接口' : (name === 'music' ? '云端音乐' : '云端语音')}已保存`);
+    paintSettingsGates();
   } catch (err) {
     setStatus(ids.status, false, '✗ ' + errText(err));
+    toast('模型接口保存失败：' + errText(err), 'error');
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -5073,18 +6270,38 @@ $('sModelsAdvanced').addEventListener('toggle', () => {
   renderApiConfig();
 });
 
-$('sTestOllama').onclick = async () => {
+$('sTestOllama').onclick = async (event) => {
+  const btn = event.currentTarget;
   $('sTestMsg').textContent = '测试中…';
-  const res = await api.settingsTest('ollama');
-  $('sTestMsg').textContent = (res.ok ? '✓ ' : '✗ ') + res.msg;
-};
-$('sTestComfy').onclick = async () => {
-  $('sComfyState').textContent = '正在保存并测试…';
+  ui.busy(btn, true, '测试中…');
   try {
-    await saveCoreSettings();
+    const res = await api.settingsTest('ollama');
+    $('sTestMsg').textContent = (res.ok ? '✓ ' : '✗ ') + res.msg;
+    toast((res.ok ? 'Ollama 可用：' : 'Ollama 测试未通过：') + res.msg, res.ok ? 'ok' : 'error');
+  } catch (err) {
+    $('sTestMsg').textContent = '✗ ' + errText(err);
+    toast('Ollama 测试失败：' + errText(err), 'error');
+  } finally {
+    ui.busy(btn, false);
+  }
+};
+$('sTestComfy').onclick = async (event) => {
+  const btn = event.currentTarget;
+  if (!guardSettings(['sComfy', 'sComfyDir'])) return;
+  $('sComfyState').textContent = '正在保存并测试…';
+  ui.busy(btn, true, '测试中…');
+  try {
+    const info = await saveCoreSettings();
+    if (!info) return;
     const res = await api.settingsTest('comfy');
     $('sComfyState').textContent = (res.ok ? '✓ ' : '✗ ') + res.msg;
-  } catch (err) { $('sComfyState').textContent = '✗ ' + (err.message || String(err)); }
+    toast((res.ok ? 'ComfyUI 可用：' : 'ComfyUI 测试未通过：') + res.msg, res.ok ? 'ok' : 'error');
+  } catch (err) {
+    $('sComfyState').textContent = '✗ ' + errText(err);
+    toast('ComfyUI 测试失败：' + errText(err), 'error');
+  } finally {
+    ui.busy(btn, false);
+  }
 };
 $('sComfyStart').onclick = async () => {
   $('sComfyState').textContent = '正在保存并启动…';
@@ -5819,11 +7036,32 @@ function mcpNode(item) {
 
 async function renderMcp() {
   if (!api.mcp) return;
-  const list = await api.mcp.list();
+  const listBox = $('mcpList');
+  let list = [];
+  try {
+    list = await api.mcp.list();
+  } catch (err) {
+    $('mcpCount').textContent = '0';
+    listBox.textContent = '';
+    listBox.appendChild(ui.error({
+      text: '读取常驻服务失败：' + (err && err.message ? err.message : String(err)),
+      retry: renderMcp,
+    }));
+    // 容器级事件绑定与本次读取无关，失败时也要挂上，否则重试成功后再也点不动
+    mcpBind();
+    return;
+  }
   $('mcpCount').textContent = String(list.length);
-  $('mcpList').innerHTML = list.length
-    ? list.map(mcpNode).join('')
-    : '<div class="cmd-empty">还没有常驻服务，右侧填一条命令即可拉起</div>';
+  if (list.length) {
+    listBox.innerHTML = list.map(mcpNode).join('');
+  } else {
+    listBox.textContent = '';
+    listBox.appendChild(ui.empty({
+      title: '还没有常驻服务，右侧填一条命令即可拉起',
+      desc: '常驻服务启动后会把工具清单注入给 Agent，可随时停用或测试连接',
+      action: { label: '去填写命令', primary: true, onClick: () => $('mcpCommand').focus() },
+    }));
+  }
   mcpBind();
 }
 
@@ -5846,21 +7084,23 @@ function mcpBind() {
       else if (action === 'restart') await api.mcp.restart(targetId);
       else if (action === 'remove') await api.mcp.remove(targetId);
     } catch (err) {
-      toast('操作失败：' + (err?.message || err));
+      toast('操作失败：' + (err?.message || err), 'error');
     } finally {
       await renderMcp();
     }
   });
 
-  $('mcpSave').addEventListener('click', async () => {
+  $('mcpSave').addEventListener('click', async (event) => {
     const name = $('mcpName').value.trim();
     const command = $('mcpCommand').value.trim();
     const args = $('mcpArgs').value.trim();
     const token = $('mcpToken').value.trim();
     if (!name || !command) {
-      toast('名称与启动命令必填');
+      toast('名称与启动命令必填', 'info');
       return;
     }
+    const btn = event.currentTarget;
+    ui.busy(btn, true, '启动中…');
     try {
       const saved = await api.mcp.upsert({ name, command, args, token, enabled: true });
       // upsert 只落配置，显式 toggle(true) 才真正拉起会话
@@ -5871,7 +7111,9 @@ function mcpBind() {
       $('mcpToken').value = '';
       toast('已保存并启动 ' + saved.name);
     } catch (err) {
-      toast('保存失败：' + (err?.message || err));
+      toast('保存失败：' + (err?.message || err), 'error');
+    } finally {
+      ui.busy(btn, false);
     }
     await renderMcp();
   });
@@ -5883,22 +7125,19 @@ function mcpBind() {
   if (importBundleBtn) {
     importBundleBtn.addEventListener('click', async () => {
       if (importBundleBtn.disabled) return;
-      const origin = importBundleBtn.textContent;
-      importBundleBtn.disabled = true;
-      importBundleBtn.textContent = '导入中…';
+      ui.busy(importBundleBtn, true, '导入中…');
       try {
         const res = await api.mcp.importBundle({});
         if (res && res.ok) {
           toast('小云雀 MCP 已导入并启动');
           await renderMcp();
         } else {
-          toast((res && res.error) || '导入失败');
+          toast((res && res.error) || '导入失败', 'error');
         }
       } catch (err) {
-        toast('导入失败：' + ((err && err.message) || err));
+        toast('导入失败：' + ((err && err.message) || err), 'error');
       } finally {
-        importBundleBtn.disabled = false;
-        importBundleBtn.textContent = origin;
+        ui.busy(importBundleBtn, false);
       }
     });
   }
@@ -5916,28 +7155,37 @@ function mcpBind() {
 async function mcpTestRow(btn, id) {
   const row = btn.closest('.cmd-item');
   const slot = row ? row.querySelector('.mcp-test-result') : null;
-  const setSlot = (text, ok) => {
+  const setSlot = (text) => {
     if (!slot) return;
     slot.textContent = text;
-    slot.style.color = ok ? '' : '#e06c60';
+    slot.style.color = '';
   };
-  const origin = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = '测试中…';
-  setSlot('正在握手…', true);
+  // 失败时不再只塞一行红字：原因 + 原地重试，省得读者自己去翻日志
+  const setFailure = (text) => {
+    if (!slot) return;
+    slot.textContent = '';
+    slot.appendChild(ui.error({ text, retry: () => mcpTestRow(btn, id) }));
+  };
+  ui.busy(btn, true, '测试中…');
+  setSlot('正在握手…');
   try {
     const res = await api.mcp.test({ id });
     const ok = Boolean(res && res.ok);
     const tools = (res && res.tools) || [];
-    setSlot(ok ? `握手成功，${tools.length} 个工具${tools.length ? '：' + tools.slice(0, 6).join(' / ') : ''}`
-      : `失败：${(res && res.error) || '未知原因'}`, ok);
-    toast(ok ? `连接正常（${tools.length} 个工具）` : '测试失败，原因见该服务下方');
+    if (ok) {
+      setSlot(`握手成功，${tools.length} 个工具${tools.length ? '：' + tools.slice(0, 6).join(' / ') : ''}`);
+      toast(`连接正常（${tools.length} 个工具）`);
+    } else {
+      const reason = (res && res.error) || '未知原因';
+      setFailure(`测试失败：${reason}`);
+      toast('测试失败，原因见该服务下方', 'error');
+    }
   } catch (err) {
-    setSlot('测试失败：' + ((err && err.message) || err), false);
-    toast('测试失败');
+    const reason = (err && err.message) || String(err);
+    setFailure('测试失败：' + reason);
+    toast('测试失败：' + reason, 'error');
   } finally {
-    btn.disabled = false;
-    btn.textContent = origin;
+    ui.busy(btn, false);
   }
 }
 
@@ -5960,12 +7208,32 @@ function grantNode(item) {
 
 async function renderGrants() {
   if (!api.files) return;
-  const policy = await api.files.policy();
+  const listBox = $('grantList');
+  let policy = null;
+  try {
+    policy = await api.files.policy();
+  } catch (err) {
+    $('grantCount').textContent = '0';
+    listBox.textContent = '';
+    listBox.appendChild(ui.error({
+      text: '读取授权列表失败：' + (err && err.message ? err.message : String(err)),
+      retry: renderGrants,
+    }));
+    grantBind();
+    return;
+  }
   const grants = policy.grants || [];
   $('grantCount').textContent = String(grants.length);
-  $('grantList').innerHTML = grants.length
-    ? grants.map(grantNode).join('')
-    : '<div class="cmd-empty">没有额外授权的目录</div>';
+  if (grants.length) {
+    listBox.innerHTML = grants.map(grantNode).join('');
+  } else {
+    listBox.textContent = '';
+    listBox.appendChild(ui.empty({
+      title: '没有额外授权的目录',
+      desc: 'Agent 默认只能读写工作区，其它目录要在这里显式授权',
+      action: { label: '选择目录', primary: true, onClick: () => $('grantPick').click() },
+    }));
+  }
   $('grantMode').value = policy.mode || 'granted';
   grantBind();
 }
@@ -6002,18 +7270,22 @@ function grantBind() {
     if (picked) $('grantPath').value = picked;
   });
 
-  $('grantAdd').addEventListener('click', async () => {
+  $('grantAdd').addEventListener('click', async (event) => {
     const target = $('grantPath').value.trim();
     if (!target) {
-      toast('请填写目录路径');
+      toast('请填写目录路径', 'info');
       return;
     }
+    const btn = event.currentTarget;
+    ui.busy(btn, true, '授权中…');
     try {
       await api.files.grant(target, $('grantAccess').value, Number($('grantTtl').value) || 0);
       $('grantPath').value = '';
       toast('已授权');
     } catch (err) {
-      toast('授权失败：' + (err?.message || err));
+      toast('授权失败：' + (err?.message || err), 'error');
+    } finally {
+      ui.busy(btn, false);
     }
     await renderGrants();
   });
@@ -6108,21 +7380,53 @@ function diagTraceNode(entry) {
 
 async function renderDownloads() {
   if (!api.downloads) return;
-  const [items, perf, trace, caps, storage] = await Promise.all([
-    api.downloads.list(),
-    api.diag.perf(),
-    api.diag.trace(20),
-    api.local ? api.local.capabilities() : Promise.resolve(null),
-    api.local ? api.local.storage() : Promise.resolve(null),
-  ]);
+  let data = null;
+  try {
+    data = await Promise.all([
+      api.downloads.list(),
+      api.diag.perf(),
+      api.diag.trace(20),
+      api.local ? api.local.capabilities() : Promise.resolve(null),
+      api.local ? api.local.storage() : Promise.resolve(null),
+    ]);
+  } catch (err) {
+    ['dlList', 'diagPerf', 'localCaps', 'diagTrace'].forEach((id) => {
+      const box = $(id);
+      if (box) box.textContent = '';
+    });
+    $('dlList').appendChild(ui.error({
+      text: '读取下载队列失败：' + (err && err.message ? err.message : String(err)),
+      retry: renderDownloads,
+    }));
+    return;
+  }
+  const [items, perf, trace, caps, storage] = data;
   $('dlCount').textContent = String(items.length);
-  $('dlList').innerHTML = items.length ? items.map(dlNode).join('') : '<div class="cmd-empty">队列为空</div>';
+  const dlBox = $('dlList');
+  if (items.length) {
+    dlBox.innerHTML = items.map(dlNode).join('');
+  } else {
+    dlBox.textContent = '';
+    dlBox.appendChild(ui.empty({
+      title: '队列为空',
+      desc: '把文件地址贴到上方输入框，支持断点续传与取消清理',
+      action: { label: '填写下载地址', primary: true, onClick: () => $('dlUrl').focus() },
+    }));
+  }
   $('diagPerf').innerHTML = diagPerfNode(perf);
   $('localCaps').innerHTML = localCapsNode(caps, storage);
   $('diagCount').textContent = String(trace.length);
-  $('diagTrace').innerHTML = trace.length
-    ? trace.slice().reverse().map(diagTraceNode).join('')
-    : '<div class="cmd-empty">还没有轨迹</div>';
+  const traceBox = $('diagTrace');
+  if (trace.length) {
+    traceBox.innerHTML = trace.slice().reverse().map(diagTraceNode).join('');
+  } else {
+    traceBox.textContent = '';
+    traceBox.appendChild(ui.empty({
+      title: '还没有轨迹',
+      desc: '助手的每次调用都会在这里留下本机记录，不对外上报',
+      action: { label: '记录一条标记', onClick: () => $('diagMark').click() },
+    }));
+  }
   dlBind();
 }
 
@@ -6174,17 +7478,21 @@ function dlBind() {
     }
   });
 
-  $('dlAdd').addEventListener('click', async () => {
+  $('dlAdd').addEventListener('click', async (event) => {
     const url = $('dlUrl').value.trim();
     if (!url) {
-      toast('请填写下载地址');
+      toast('请填写下载地址', 'info');
       return;
     }
+    const btn = event.currentTarget;
+    ui.busy(btn, true, '添加中…');
     try {
       await api.downloads.enqueue(url);
       $('dlUrl').value = '';
     } catch (err) {
-      toast('添加失败：' + (err?.message || err));
+      toast('添加失败：' + (err?.message || err), 'error');
+    } finally {
+      ui.busy(btn, false);
     }
     await renderDownloads();
   });
@@ -6308,10 +7616,11 @@ async function renderProduce() {
   const roleBox = $('pdRoles');
   roleBox.innerHTML = '';
   if (!roles.length) {
-    const empty = document.createElement('div');
-    empty.className = 'pd-item pd-dim';
-    empty.textContent = '开始制片后，这里会显示编剧 / 分镜 / 评审角色的协同记录与经验召回';
-    roleBox.appendChild(empty);
+    roleBox.appendChild(ui.empty({
+      title: '开始制片后，这里会显示编剧 / 分镜 / 评审角色的协同记录与经验召回',
+      desc: '先在左侧写好剧本或一句创意，再点右上「开始制片」',
+      action: { label: '开始制片', primary: true, onClick: () => $('pdStart').click() },
+    }));
   }
   for (const role of roles) {
     const item = document.createElement('div');
@@ -6360,8 +7669,16 @@ async function refreshLearnPanel(latest) {
       item.textContent = text;
       box.appendChild(item);
     }
-  } catch {
-    /* 统计不可用不阻塞 */
+  } catch (err) {
+    /* 统计读不到时不再静默：学习成效是这块面板的唯一内容，空着等于没做完 */
+    const box = $('pdLearn');
+    if (box) {
+      box.innerHTML = '';
+      box.appendChild(ui.error({
+        text: '读取学习成效失败：' + (err && err.message ? err.message : String(err)),
+        retry: () => refreshLearnPanel(latest),
+      }));
+    }
   }
 }
 
@@ -6382,23 +7699,38 @@ function setProduceHint(text, busy) {
 
 if ($('pdStart')) {
   $('pdStart').onclick = async () => {
-    const projectId = await pdEnsureProject();
-    if (!projectId) return setProduceHint('已取消：一键成片需要先有一个项目，请先在「项目」里新建或打开', false);
-    const res = await api.produce.start({
-      projectId,
-      script: $('pdScript').value.trim(),
-      instruction: $('pdInstruction').value.trim(),
-    });
-    if (!res || res.ok === false) {
-      const reason = (res && res.error) || '无法开始制片';
+    if ($('pdStart').disabled) return;
+    // 先建项目再开跑：这段时间按钮必须有反馈，否则连点会重复起两个作业
+    ui.busy($('pdStart'), true, '启动中…');
+    try {
+      const projectId = await pdEnsureProject();
+      if (!projectId) {
+        setProduceHint('已取消：一键成片需要先有一个项目，请先在「项目」里新建或打开', false);
+        return;
+      }
+      const res = await api.produce.start({
+        projectId,
+        script: $('pdScript').value.trim(),
+        instruction: $('pdInstruction').value.trim(),
+      });
+      if (!res || res.ok === false) {
+        const reason = (res && res.error) || '无法开始制片';
+        setProduceHint(reason, false);
+        toast(reason, 'error');
+        return;
+      }
+      setProduceHint('');
+      $('pdLog').innerHTML = '';
+      pdLogCount = 0;
+      pdMarkStage('script');
+      toast('制片已开始');
+    } catch (err) {
+      const reason = `制片启动失败：${(err && err.message) || err}`;
       setProduceHint(reason, false);
-      return toast(reason);
+      toast(reason, 'error');
+    } finally {
+      ui.busy($('pdStart'), false);
     }
-    setProduceHint('');
-    $('pdLog').innerHTML = '';
-    pdLogCount = 0;
-    pdMarkStage('script');
-    toast('制片已开始');
   };
 }
 if ($('pdCancel')) $('pdCancel').onclick = () => api.produce.cancel();
@@ -6407,9 +7739,7 @@ if ($('pdCheck')) {
     if ($('pdCheck').disabled) return;
     const projectId = await pdEnsureProject();
     if (!projectId) return setProduceHint('已取消：质检需要先有一个项目，请先在「项目」里新建或打开', false);
-    const origin = $('pdCheck').textContent;
-    $('pdCheck').disabled = true;
-    $('pdCheck').textContent = '质检中…';
+    ui.busy($('pdCheck'), true, '质检中…');
     setProduceHint('正在读取分镜并逐镜质检，请稍候', true);
     try {
       const res = await api.produce.check(projectId);
@@ -6436,10 +7766,9 @@ if ($('pdCheck')) {
     } catch (err) {
       const reason = `质检失败：${(err && err.message) || err}`;
       setProduceHint(reason, false);
-      toast(reason);
+      toast(reason, 'error');
     } finally {
-      $('pdCheck').disabled = false;
-      $('pdCheck').textContent = origin;
+      ui.busy($('pdCheck'), false);
     }
   };
 }
@@ -6479,10 +7808,11 @@ async function renderLearnCandidates() {
     $('learnStatsLine').textContent = `作业 ${stats.runs} 次 · 一次通过率 ${Math.round((stats.avgFirstPassRate || 0) * 100)}% · 候选 ${stats.candidates} · 已常驻 ${stats.adopted}`;
     box.innerHTML = '';
     if (!list.length) {
-      const empty = document.createElement('div');
-      empty.className = 'pd-item pd-dim';
-      empty.textContent = '暂无候选；同类修正成功 3 次后会自动生成，采纳才会常驻';
-      box.appendChild(empty);
+      box.appendChild(ui.empty({
+        title: '暂无候选；同类修正成功 3 次后会自动生成，采纳才会常驻',
+        desc: '采纳后会写进技能库，下一轮作业直接生效',
+        action: { label: '查看技能库', onClick: () => $('skillLibGrid').scrollIntoView({ block: 'start', behavior: 'smooth' }) },
+      }));
       return;
     }
     for (const item of list) {
@@ -6515,8 +7845,13 @@ async function renderLearnCandidates() {
       row.append(title, body, ops);
       box.appendChild(row);
     }
-  } catch {
-    /* 读取失败不阻塞技能页 */
+  } catch (err) {
+    /* 读取失败不阻塞技能页，但要留痕：进化候选读不到时给出原因与重试 */
+    box.innerHTML = '';
+    box.appendChild(ui.error({
+      text: '读取进化候选失败：' + (err && err.message ? err.message : String(err)),
+      retry: renderLearnCandidates,
+    }));
   }
 }
 
@@ -6635,10 +7970,26 @@ async function renderLearnCandidates() {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
       open();
-      return;
     }
-    // 面板打开时 Esc 一律关闭，不依赖焦点是否落在输入框
-    if (event.key === 'Escape' && panel && panel.classList.contains('show')) close();
+  });
+
+  // 面板打开时 Esc 一律关闭，不依赖焦点是否落在输入框；走统一栈保证它比设置弹窗更靠上
+  ui.onEscape(() => {
+    if (!panel || !panel.classList.contains('show')) return false;
+    close();
+    return true;
+  });
+
+  /* 图标按钮补 aria-label：自绘控件只有 title 时读屏念不出名字。
+     统一在启动时从这里补，不必逐个改上百个按钮的标记。 */
+  document.querySelectorAll('button[title]:not([aria-label])').forEach((btn) => {
+    const label = String(btn.getAttribute('title') || '').trim();
+    if (label) btn.setAttribute('aria-label', label);
+  });
+  /* 窄窗只留图标时，侧栏靠 title 悬停提示补回文字语义 */
+  document.querySelectorAll('#nav .nav-item').forEach((btn) => {
+    const text = String(btn.textContent || '').replace(/\s+/g, '');
+    if (text && !btn.getAttribute('title')) btn.title = text;
   });
 
   // 供首页「命令」入口复用同一套命令面板

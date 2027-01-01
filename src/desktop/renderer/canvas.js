@@ -10,6 +10,147 @@
   // 缩略图懒加载（lazy-thumbs.js 提供），滚到附近才加载图片
   const thumbLazy = window.qfThumbs;
 
+  /* ── 拆分模块加载器（A4）──
+     canvas.js 是普通脚本（不是 ES module），页面 CSP 只允许自源外链脚本，
+     所以拆出去的 canvas/*.js 不进 HTML、也不用 import：这里按需注入 <script>，
+     等 load 事件后从 window.qfCanvasExt 上取该模块。
+     约束：首屏核心路径（节点渲染 / 连线 / 主交互）一律不 await 它，
+     只有「打开某个面板 / 执行某次操作」时才 await，拿到后同步用完。 */
+  const extLoading = new Map();
+  /* 模块名 → 文件名：拆包时文件名用了 kebab-case（ui-data.js / camera-art.js / pixel-ops.js），
+     而注册键是 camelCase（ext.uiData / ext.cameraArt / ext.pixelOps）。
+     之前直接拿注册键当文件名，三个扩展全部 404，导致「全部功能 / 快捷键 / 工具箱 / 打光」
+     打开后都是空面板——这里显式映射一次，不再靠命名巧合。 */
+  const EXT_FILE = { uiData: 'ui-data', cameraArt: 'camera-art', pixelOps: 'pixel-ops', panoViewer: 'pano-viewer' };
+  function ensureExt(name) {
+    const cached = extLoading.get(name);
+    if (cached) return cached;
+    const pending = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = `./canvas/${EXT_FILE[name] || name}.js`;
+      script.async = true;
+      script.addEventListener('load', () => {
+        const mod = window.qfCanvasExt ? window.qfCanvasExt[name] : null;
+        if (mod) resolve(mod);
+        else reject(new Error(`画布扩展未注册：${name}`));
+      });
+      script.addEventListener('error', () => {
+        // 注入失败要丢掉缓存，否则同一模块永远拿不到重试机会
+        extLoading.delete(name);
+        reject(new Error(`画布扩展加载失败：${name}`));
+      });
+      document.head.appendChild(script);
+    });
+    extLoading.set(name, pending);
+    return pending;
+  }
+
+  /* ── 关键图片资源预加载（A6）──
+     同一 URL 只排一次队：Promise 结果按 URL 缓存，重复调用直接复用；
+     同时往 head 注入 <link rel="preload" as="image">，让浏览器把这张图
+     放进比业务 <img> 更早的下载队列（首屏 / 面板打开时不再空一拍）。
+     预加载失败只影响「提前」这件事，业务侧自己的 onerror 回退链照旧生效，
+     所以这里把拒绝吞掉、统一返回 false，不让一个 404 变成未捕获拒绝。 */
+  const preloadCache = new Map();
+  const preloadLimit = 64;
+
+  function preloadImage(url) {
+    const href = String(url || '');
+    if (!href) return Promise.resolve(false);
+    const cached = preloadCache.get(href);
+    if (cached) return cached;
+    if (preloadCache.size >= preloadLimit) return Promise.resolve(false);
+    const link = document.createElement('link');
+    link.rel = 'preload';
+    link.as = 'image';
+    link.href = href;
+    document.head.appendChild(link);
+    const pending = new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(true);
+      img.onerror = () => resolve(false);
+      img.src = href;
+    });
+    preloadCache.set(href, pending);
+    return pending;
+  }
+
+  /** 批量预加载：不关心顺序，也不因为某一张失败而中断 */
+  function preloadImages(urls) {
+    return Promise.all((urls || []).map((url) => preloadImage(url)));
+  }
+
+  /** 缩略图统一入口：交给 lazy-thumbs.js 判断是否进视口；脚本缺失时退回直接赋值 */
+  function setThumbSrc(img, src) {
+    if (!img) return false;
+    if (thumbLazy && typeof thumbLazy.setSrc === 'function') return thumbLazy.setSrc(img, src);
+    img.src = src;
+    return false;
+  }
+  /* ── 公共 UI 工厂（D 组 qfUi）──
+     空态 / 加载态 / 失败态 / 忙态 / Esc 栈在 studio.js 里只留了一份实现，
+     画布不重复写一套：拿到就用，拿不到（单文件调试、脚本注入）就退化成最小等价物，
+     保证任何一条路径都不会因为工厂缺失而抛错。 */
+  const ui = window.qfUi || (() => {
+    const node = (cls, text) => {
+      const el = document.createElement('div');
+      el.className = cls;
+      if (text) el.textContent = text;
+      return el;
+    };
+    return {
+      toast: (text) => {
+        const el = $('toast');
+        if (!el) return null;
+        el.textContent = String(text == null ? '' : text);
+        el.classList.add('show');
+        clearTimeout(el._t);
+        el._t = setTimeout(() => el.classList.remove('show'), 2200);
+        return el;
+      },
+      empty: (opts = {}) => {
+        const el = node('empty');
+        if (opts.title) el.appendChild(node('ui-empty-title', opts.title));
+        if (opts.desc) el.appendChild(node('ui-empty-desc', opts.desc));
+        const actions = (Array.isArray(opts.action) ? opts.action : [opts.action]).filter(Boolean);
+        if (actions.length) {
+          const bar = node('ui-empty-actions');
+          actions.forEach((action) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `btn${action.primary ? ' primary' : ''}`;
+            btn.textContent = action.label || '继续';
+            btn.onclick = () => { if (typeof action.onClick === 'function') action.onClick(); };
+            bar.appendChild(btn);
+          });
+          el.appendChild(bar);
+        }
+        return el;
+      },
+      loading: (text) => node('ui-loading', text || '加载中…'),
+      error: (opts = {}) => {
+        const el = node('ui-error');
+        el.setAttribute('role', 'alert');
+        el.appendChild(node('ui-error-text', opts.text || '加载失败'));
+        if (typeof opts.retry === 'function') {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn ui-retry';
+          btn.textContent = opts.retryLabel || '重试';
+          btn.onclick = () => { Promise.resolve().then(() => opts.retry()).catch(() => {}); };
+          el.appendChild(btn);
+        }
+        return el;
+      },
+      busy: (btn, on) => {
+        if (!(btn instanceof Element)) return;
+        btn.disabled = !!on;
+        btn.setAttribute('aria-busy', on ? 'true' : 'false');
+      },
+      onEscape: () => () => {},
+    };
+  })();
+
   /* ── 帧统计探针（B5）──
      在 rAF 里只累加时间戳，热路径不打印任何东西（console 本身就会拖慢帧）；
      对外只暴露一个只读取样函数 window.__qfFrameStats()，供
@@ -96,203 +237,40 @@
     requestAnimationFrame(tick);
   })();
 
-  /* 快捷键面板唯一数据源：仅收录 onKey 中真实生效的键位 */
-  const CANVAS_SHORTCUTS = [
-    { keys: 'V / H', desc: '选择工具 / 抓手工具' },
-    { keys: 'F、Shift+1', desc: '适应视图看全部节点' },
-    { keys: '1', desc: '居中到选中节点' },
-    { keys: 'Ctrl+0', desc: '缩放回到 100%' },
-    { keys: '方向键', desc: '微移节点（Shift 加速）' },
-    { keys: 'Delete、Backspace', desc: '删除选中节点' },
-    { keys: 'Ctrl+Z、Ctrl+Shift+Z', desc: '撤销 / 重做' },
-    { keys: 'Ctrl+Y', desc: '重做' },
-    { keys: 'Ctrl+A', desc: '全选画布节点' },
-    { keys: 'Ctrl+C、Ctrl+V', desc: '复制 / 粘贴节点' },
-    { keys: 'Ctrl+D', desc: '创建选中节点的副本' },
-    { keys: 'Ctrl+G、Ctrl+Shift+G', desc: '打组 / 解组' },
-    { keys: 'L', desc: '锁定 / 解锁选中节点' },
-    { keys: 'F2', desc: '重命名单个选中节点' },
-    { keys: 'M', desc: '显示 / 隐藏小地图' },
-    { keys: 'Ctrl+F', desc: '搜索画布节点与项目素材' },
-    { keys: 'Esc', desc: '取消选择并关闭弹出面板' },
-    { keys: 'Alt+Shift+F', desc: '整理画布（自动排列节点）' },
+  /* ── 节点类型唯一清单（A3）──
+     全部功能面板、画布空白右键菜单、添加节点菜单三处的「新建节点」列表都由这张表生成，
+     顺序即数字快捷键 1–9、0 的顺序；need 声明该节点运行时要用的能力，交给 nodeCapability 判定。
+     以前三处各写一份清单，加一种节点要改三遍且顺序会漂——这里只留一份。 */
+  const NODE_TYPE_SPECS = [
+    { type: 'text', label: '文本', icon: 'T', key: '1', need: '' },
+    { type: 'script', label: '脚本', icon: '≣', key: '2', need: 'llm' },
+    { type: 'director', label: '导演台', icon: '◈', key: '3', need: '' },
+    { type: 'box3d', label: '3D-BOX', icon: '□', key: '4', need: '' },
+    { type: 'imageGen', label: '图片生成', icon: '图', key: '5', need: 'image' },
+    { type: 'image', label: '图片', icon: '▧', key: '6', need: '' },
+    { type: 'video', label: '视频', icon: '▶', key: '7', need: 'video' },
+    { type: 'audio', label: '音频', icon: '♪', key: '8', need: 'audio' },
+    { type: 'subject', label: '主体', icon: '☺', key: '9', need: '' },
+    { type: 'table', label: '表格', icon: '▦', key: '0', need: '' },
   ];
 
-  /* 「全部功能」面板唯一数据源：分组、条目与顺序对齐参照画布，
-     状态与证据见 .trae/spec/canvas-reference/features.json（按 name 一一对应）。
-     act 只指向本仓已有的实现；缺失项不绑定任何行为。 */
-  const CV_ALL_FEATURES = [
-    {
-      group: '视频',
-      items: [
-        { name: '多语种翻配', status: '一致', act: 'videoai:dub' },
-        { name: '抠图', status: '部分', act: 'cloud:cutout' },
-        { name: '视频编辑', status: '一致', act: 'video' },
-        { name: '高清', status: '一致', act: 'cloud:hd' },
-        { name: '去字幕', status: '一致', act: 'video' },
-        { name: '片段重拍', status: '需云端或模型' },
-        { name: '分离音视频', status: '一致', act: 'video' },
-        { name: '逐帧拉片', status: '一致', act: 'framestep' },
-        { name: '片段截图', status: '一致', act: 'video' },
-        { name: '元素替换', status: '部分', act: 'cloud:replace' },
-        { name: '深度动作捕捉', status: '部分', act: 'videoai:mocap' },
-        { name: '创意片头', status: '一致', act: 'videoai:intro' },
-        { name: '画面裁切', status: '一致', act: 'video' },
-        { name: '智能续写', status: '需云端或模型' },
-        { name: '主体消除', status: '部分', act: 'cloud:remove' },
-        { name: '片段截取', status: '一致', act: 'video' },
-        { name: '智能抠像', status: '部分', act: 'cloud:matting' },
-        { name: '视频提示词反推', status: '一致', act: 'videoai:vprompt' },
-      ],
-    },
-    {
-      group: '图片',
-      items: [
-        { name: '元素编辑', status: '一致', act: 'element' },
-        { name: '多角度', status: '一致', act: 'cloud:angle' },
-        { name: '宫格切分', status: '一致', act: 'gridsplit' },
-        { name: '图层分离', status: '一致', act: 'cloud:layers' },
-        { name: '720度全景图', status: '一致', act: 'pano' },
-        { name: '人像质感调节', status: '一致', act: 'portrait' },
-        { name: '旋转', status: '一致', act: 'transform' },
-        { name: '标注', status: '一致', act: 'annotate' },
-        { name: '扩图', status: '一致', act: 'image' },
-        { name: '九宫格', status: '一致', act: 'gridsplit' },
-        { name: '打光', status: '一致', act: 'light' },
-        { name: '擦除', status: '一致', act: 'image' },
-        { name: '重绘', status: '一致', act: 'cloud:inpaint' },
-        { name: '裁剪', status: '一致', act: 'transform' },
-        { name: '图片提示词反推', status: '部分', act: 'cloud:reverse' },
-      ],
-    },
-    {
-      group: '音频',
-      items: [
-        { name: '截取', status: '一致', act: 'audio' },
-        { name: '自定义切分', status: '一致', act: 'audio' },
-        { name: '智能切分', status: '一致', act: 'audio' },
-        { name: '变速', status: '一致', act: 'audio' },
-      ],
-    },
-    {
-      group: '小工具',
-      items: [
-        { name: '角色造型室', status: '一致', act: 'charroom' },
-        { name: '3D-Box', status: '一致', act: '3d' },
-        { name: '剧本设定器', status: '一致', act: 'scriptset' },
-        { name: '工具箱', status: '一致', act: 'toolbox' },
-      ],
-    },
+  /* ── 对齐 / 分布唯一清单（A4）──
+     min 是生效所需的最少选中数：对齐两个就够，等距分布至少要三个（首尾固定，中间才有可挪的）。
+     group 决定它落在「对齐」还是「分布」分组里：节点右键菜单和画布空白菜单都按这张表分组渲染，
+     按钮可用态与执行也读同一份定义，不会再出现「菜单能点但没效果」或者「某个菜单里根本没有这一组」。 */
+  const ALIGN_ACTIONS = [
+    { id: 'left', label: '左对齐', min: 2, group: 'align' },
+    { id: 'hcenter', label: '水平居中', min: 2, group: 'align' },
+    { id: 'right', label: '右对齐', min: 2, group: 'align' },
+    { id: 'top', label: '顶对齐', min: 2, group: 'align' },
+    { id: 'vcenter', label: '垂直居中', min: 2, group: 'align' },
+    { id: 'bottom', label: '底对齐', min: 2, group: 'align' },
+    { id: 'hdist', label: '水平等距', min: 3, group: 'dist' },
+    { id: 'vdist', label: '垂直等距', min: 3, group: 'dist' },
   ];
 
-  /* 需云端或模型：只说明真实原因，不创建占位产物 */
-  const CV_ALLF_CLOUD_REASON = {
-    智能续写: '智能续写依赖外部视频生成接口，需先在设置 → 模型接入配置接口地址与 Key',
-    片段重拍: '片段重拍需要视频生成接口重跑该片段，需先在设置 → 模型接入配置接口地址与 Key',
-  };
-
-  /* 可点条目的去向说明，避免与参照画布的完整能力混淆 */
-  const CV_ALLF_ACT_TITLE = {
-    video: '打开视频工具面板（裁剪 / 变速 / 调色 / 去字幕 / 分离音轨 / 转场 / 画面裁切 / 片段截图）',
-    audio: '打开本地处理面板（波形选区截取 / 音频变速 / 自定义切分 / 智能切点微调）',
-    image: '打开图片工具面板（超分 / 擦除 / 扩图 / 局部重绘）',
-    transform: '打开变换面板（裁剪比例 / 旋转 / 翻转 / 缩放）',
-    pano: '打开全景拼接面板（需选中 2 张以上图片）',
-    gridsplit: '打开宫格切分面板（2×2 / 3×3 / 4×4，每格落成新图片节点）',
-    annotate: '打开图片标注编辑器（箭头 / 矩形 / 椭圆 / 文字 / 画笔）',
-    story: '打开分镜批量生成（3x3 九宫格 + 自动拼接）',
-    storyboard: '打开分镜组管理（整组重跑 = 重拍分镜静帧）',
-    timeline: '打开时间线坞（拖动片段改起点与时长）',
-    framestep: '打开逐帧拉片面板（镜头切分 + 镜头表 + 跳转 / 截首帧）',
-    portrait: '打开人像质感面板（磨皮 / 肤色冷暖 / 亮度 / 对比度 / 高光柔化，本地像素处理）',
-    light: '打开打光面板（8 向光源 / 强度 / 色温 / 边缘光，本地 canvas 渲染）',
-    presets: '前往预设与模板（提示词模板）',
-    '3d': '打开 3D-BOX（把画布节点映射到三维空间盒，含当前机位视锥）',
-    charroom: '打开角色造型室（换装条目 / 四视角生成 / 三视图合成），需选中角色节点',
-    scriptset: '打开剧本设定器（题材 / 基调 / 时长 / 角色 / 禁忌），需选中脚本节点',
-    toolbox: '打开工具箱（视频 / 音频 / 图片本地处理入口，直接开对应面板）',
-    element: '打开元素编辑（框选对象后提取 / 移动 / 复制 / 删除，按原图像素计算）',
-  };
-
-  /* 角色造型室：四视角固定顺序与视角提示词，多视图与三视图都按这张表取视角 */
-  const CV_CHAR_VIEWS = [
-    { key: 'front', label: '正面', prompt: '正对镜头、正面全身站姿、视线平视、双臂自然下垂' },
-    { key: 'quarter', label: '3/4 侧', prompt: '身体与镜头成 45° 的 3/4 侧面、头部略转向镜头' },
-    { key: 'side', label: '侧面', prompt: '正侧 90° 侧面全身、面朝画面右侧、侧脸轮廓完整' },
-    { key: 'back', label: '背面', prompt: '背面 180° 全身、背对镜头、展示后脑与背部造型' },
-  ];
-  /* 三视图取这三个视角（缺哪个就按生成顺序补足前三张） */
-  const CV_CHAR_TRIVIEW = ['front', 'side', 'back'];
-
-  /* 工具箱：分组 → 入口。need 声明所需节点类型，anchor/act 指向已有真实实现 */
-  const CV_TOOLBOX = [
-    {
-      group: '视频',
-      items: [
-        { name: '画面裁切', need: 'video', anchor: 'vdRunCrop' },
-        { name: '片段截图', need: 'video', anchor: 'vdRunShot' },
-        { name: '视频超分', need: 'video', anchor: 'vdRunUpscale' },
-        { name: '视频抠像', need: 'video', anchor: 'vdRunChroma' },
-        { name: '创意片头', need: 'video', anchor: 'vdCardTitle' },
-        { name: '逐帧拉片', need: 'video', act: 'shots' },
-        { name: '抽音轨', need: 'video', anchor: 'vdRunAudio' },
-      ],
-    },
-    {
-      group: '音频',
-      items: [
-        { name: '变速', need: 'audio', anchor: 'vdRunAudioSpeed' },
-        { name: '自定义切分', need: 'audio', anchor: 'vdRunSplit' },
-        { name: '智能切分', need: 'audio', anchor: 'vdCutDetect' },
-        { name: '波形截取', need: 'audio', anchor: 'vdWave' },
-      ],
-    },
-    {
-      group: '图片',
-      items: [
-        { name: '宫格切分', need: 'image', act: 'grid' },
-        { name: '标注', need: 'image', act: 'annotate' },
-        { name: '人像质感', need: 'image', act: 'portrait' },
-        { name: '打光', need: 'image', act: 'light' },
-        { name: '扩图', need: 'image', act: 'outpaint' },
-        { name: '全景浏览', need: 'image', act: 'pano' },
-      ],
-    },
-    {
-      // 不需要选中节点：点一下或拖到画布就落一个新节点。
-      // 子命令按 pippit-tool-cli --help 实测校准（v1.0.58），不是猜的
-      group: '外部 CLI',
-      items: [
-        { name: '小云雀 · 出图', kind: 'cli', preset: 'xyq-image' },
-        { name: '小云雀 · 出视频', kind: 'cli', preset: 'xyq-video' },
-        { name: '小云雀 · 短剧提交', kind: 'cli', preset: 'xyq-short-drama' },
-        { name: '小云雀 · 短剧上传', kind: 'cli', preset: 'xyq-short-drama-upload' },
-        { name: '小云雀 · 上传素材', kind: 'cli', preset: 'xyq-upload' },
-        { name: '小云雀 · 视频超分', kind: 'cli', preset: 'xyq-vsr' },
-        { name: '小云雀 · 擦字幕', kind: 'cli', preset: 'xyq-erase-subtitle' },
-        { name: '小云雀 · 营销生成', kind: 'cli', preset: 'xyq-marketing-generate' },
-        { name: '小云雀 · 营销上传', kind: 'cli', preset: 'xyq-marketing-upload' },
-        { name: '小云雀 · 线程详情', kind: 'cli', preset: 'xyq-thread' },
-        { name: '小云雀 · 线程文件', kind: 'cli', preset: 'xyq-thread-files' },
-        { name: '小云雀 · 下载结果', kind: 'cli', preset: 'xyq-download' },
-        { name: '小云雀 · 画布命令', kind: 'cli', preset: 'xyq-canvas-commands' },
-        { name: '小云雀 · 查余额', kind: 'cli', preset: 'xyq-credits' },
-        { name: '小云雀 · 积分明细', kind: 'cli', preset: 'xyq-run-credits' },
-        { name: '小云雀 · 营销余额', kind: 'cli', preset: 'xyq-marketing-credits' },
-        { name: '小云雀 · 视频模型', kind: 'cli', preset: 'xyq-models-video' },
-        { name: '小云雀 · 图片模型', kind: 'cli', preset: 'xyq-models-image' },
-        { name: '小云雀 · 空间列表', kind: 'cli', preset: 'xyq-spaces' },
-        { name: '小云雀 · 切换空间', kind: 'cli', preset: 'xyq-space-use' },
-        { name: '小云雀 · 水印查询', kind: 'cli', preset: 'xyq-watermark' },
-        { name: '小云雀 · 开启水印', kind: 'cli', preset: 'xyq-watermark-on' },
-        { name: '小云雀 · 关闭水印', kind: 'cli', preset: 'xyq-watermark-off' },
-        { name: '小云雀 · 出口 IP', kind: 'cli', preset: 'xyq-ip' },
-        { name: '小云雀 · 登录状态', kind: 'cli', preset: 'xyq-status' },
-        { name: '通用命令节点', kind: 'cli', preset: 'custom' },
-      ],
-    },
-  ];
-
+  /* 快捷键 / 全部功能 / 工具箱 / 角色四视角的数据表已拆到 canvas/ui-data.js（A4）
+     读取处统一走 ensureExt('uiData')，首屏不加载这一块。 */
   /* 剧本设定器字段固定顺序：套用提示词时按这个顺序与标签拼装 */
   const CV_SCRIPT_SETTING_FIELDS = [
     ['genre', '题材'],
@@ -895,6 +873,7 @@
     }
     if (el) el.textContent = '已保存';
     $('cvEmpty').style.display = cv.nodes.length ? 'none' : 'block';
+    syncEmptyCards();
     return res;
   }
 
@@ -1935,10 +1914,15 @@
       }
     };
 
-    /* 加载提示带秒数：首次拉模型与参数可能持续数秒，
-       只写「正在读取…」容易被当成卡死，计时器每秒刷新一次给出进展感 */
+    /* 参数卡三态（A1）：加载 / 失败 / 就绪，同一块 note 位置依次换内容。
+       - 加载态保留原有计时文案（首次拉模型要几秒，只写「读取中」会被当成卡死）；
+       - 失败态换成 ui.error：原因 + 「重试」+「去配置」，重试走原 load（fresh 保留当前选择）；
+       - 就绪态什么都不留，避免面板上常驻一行灰字。
+       只重建内容，不重建节点本身：计时器每秒刷新时改的只是文字。 */
     let noteTimer = null;
     let noteStart = 0;
+    let noteKind = '';        // 'loading' | 'error' | ''：用来判断要不要重建 DOM
+    let noteErrorText = '';
     const stopNoteTimer = () => {
       if (!noteTimer) return;
       clearInterval(noteTimer);
@@ -1946,19 +1930,46 @@
     };
     const paintNote = () => {
       const loading = !state.error && state.loading;
-      if (!loading) {
+      if (loading) {
         stopNoteTimer();
-        note.textContent = state.error || '';
-      } else {
+        if (noteKind !== 'loading') {
+          noteKind = 'loading';
+          note.textContent = '';
+          note.append(ui.loading('正在读取模型与参数…'), document.createElement('span'));
+        }
+        const label = note.lastElementChild;
         if (!noteTimer) {
           noteStart = Date.now();
           noteTimer = setInterval(paintNote, 400);
         }
         const seconds = Math.floor((Date.now() - noteStart) / 1000);
-        note.textContent = seconds >= 1 ? `正在读取模型与参数…（已 ${seconds} 秒）` : '正在读取模型与参数…';
+        if (label) label.textContent = seconds >= 1 ? `（已 ${seconds} 秒）` : '';
+        note.style.display = '';
+        return;
       }
-      note.classList.toggle('is-error', Boolean(state.error));
-      note.style.display = note.textContent ? '' : 'none';
+      stopNoteTimer();
+      if (state.error) {
+        // 原因会随重试变化，文案不同才重建，避免每帧把按钮重建一遍（会吃掉点击）
+        if (noteKind !== 'error' || noteErrorText !== state.error) {
+          noteKind = 'error';
+          noteErrorText = state.error;
+          note.textContent = '';
+          note.appendChild(ui.error({ text: state.error, retry: () => reload(true) }));
+          const goConfig = document.createElement('button');
+          goConfig.type = 'button';
+          goConfig.className = 'btn cv-cap-goconf';
+          goConfig.textContent = '去配置';
+          goConfig.title = '打开 设置 → 模型接入';
+          goConfig.onclick = () => openCapConfig();
+          note.appendChild(goConfig);
+        }
+        note.style.display = '';
+        return;
+      }
+      noteKind = '';
+      noteErrorText = '';
+      note.textContent = '';
+      note.style.display = 'none';
     };
 
     const paintAll = () => {
@@ -2143,6 +2154,9 @@
     head.querySelector('.nm').textContent =
       node.title || (node.type === 'subject' ? node.name || '主体' : (node.type === 'image' ? `图片节点 ${imageIndex}` : (node.type === 'text' ? `文本节点 ${textIndex}` : (node.type === 'video' ? `视频节点 ${videoIndex}` : typeLabel(node.type)))));
     el.appendChild(head);
+    // 能力缺失时在卡片顶部插一条黄色提示（已配置时不生成任何元素，卡片外观不变）
+    const capBar = capHintBar(node);
+    if (capBar) el.appendChild(capBar);
     (node.tags || []).forEach((tag) => {
       const chip = document.createElement('span');
       chip.className = 'hd-tagc';
@@ -2506,12 +2520,115 @@
     });
     pout.addEventListener('mousedown', (e) => startConnect(e, node));
     grip.addEventListener('mousedown', (e) => startResize(e, node, el));
+    // 缺能力时把运行按钮置灰并写明原因；已配置时不动原有 disabled 逻辑
+    disableByCapability(el, node);
     return el;
   }
 
   /* ── 图片 / 视频生成器节点 ── */
   function hasImageKey() {
     return !!(typeof state !== 'undefined' && state.info && state.info.hasImageKey);
+  }
+
+  /* ── 能力前置校验（A2）──
+     数据只来自两处已有接口：info() 里的 hasKey / hasImageKey，以及 api.apiConfigList()
+     返回的槽位配置（cloudVideoConfigs / cloudVideoSlotReady 是本文件早就有的读取与判定）。
+     查询失败一律当作「不知道」：ready=null 时 nodeCapability 认为已就绪、不显示任何提示，
+     宁可少提示，也不要在画布上挂一条自己猜出来的警告。
+     audio 用本机 TTS 入口是否存在来判定：本地 Edge-TTS 只要 api.ttsSpeak 在就算可用。 */
+  const CAP_LABEL = { image: '图像接口', video: '视频接口', audio: '音频接口', llm: '大语言模型' };
+  const CAP_MISSING_HINT = { image: '未配置图片生成接口', video: '未配置视频生成接口', audio: '未配置音频接口', llm: '未配置大语言模型' };
+  const capState = { ready: null, at: 0, pending: null };
+
+  async function probeCapabilities() {
+    const info = (typeof state !== 'undefined' && state.info) || {};
+    const ready = {
+      image: !!info.hasImageKey,
+      llm: !!info.hasKey,
+      video: null,
+      audio: !!(api && typeof api.ttsSpeak === 'function'),
+    };
+    try {
+      const configs = await cloudVideoConfigs();
+      ready.video = !!cloudVideoPick(configs);
+      ready.llm = ready.llm || cloudVideoSlotReady(configs.llm);
+      ready.audio = ready.audio || cloudVideoSlotReady(configs.tts);
+    } catch {
+      // 槽位读取失败：video / llm / audio 保持未知，只保留 info() 那两项的判断
+    }
+    return ready;
+  }
+
+  /** 能力快照：30 秒内复用同一次探测结果，避免每次 renderAll 都拉一遍配置 */
+  function refreshCapabilities(force) {
+    const now = Date.now();
+    if (!force && capState.ready && now - capState.at < 30000) return Promise.resolve(capState.ready);
+    if (capState.pending) return capState.pending;
+    capState.pending = probeCapabilities()
+      .then((ready) => {
+        capState.ready = ready;
+        capState.at = Date.now();
+        return ready;
+      })
+      .catch(() => capState.ready)
+      .finally(() => { capState.pending = null; });
+    return capState.pending;
+  }
+
+  /** 节点需要什么能力、是否已就绪；返回 null 表示这类节点不需要能力 */
+  function nodeCapability(node) {
+    const spec = node && NODE_TYPE_SPECS.find((item) => item.type === node.type);
+    // imageGen 在 addNode 里会被并入 image，两种类型都算图片能力
+    const need = (spec && spec.need) || (node && node.type === 'image' ? 'image' : '');
+    if (!need) return null;
+    const ready = capState.ready ? capState.ready[need] : null;
+    return {
+      need,
+      label: CAP_LABEL[need] || need,
+      hint: CAP_MISSING_HINT[need] || `${CAP_LABEL[need]}未配置`,
+      // null = 查不到：当作已就绪，不显示提示（不让画布因为能力查询失败而变成一片黄条）
+      ready: ready === null || ready === undefined ? true : !!ready,
+    };
+  }
+
+  /** 「去配置」统一入口：设置中心的模型接入页（宿主已提供该跳转） */
+  function openCapConfig() {
+    const host = window.mcodexAssistantHost;
+    if (!host || typeof host.openPage !== 'function') {
+      toast('设置中心未加载，请手动打开 设置 → 模型接入');
+      return;
+    }
+    Promise.resolve(host.openPage('settings', { page: 'models' }))
+      .catch(() => toast('设置中心打开失败，请手动打开 设置 → 模型接入'));
+  }
+
+  /** 节点卡顶部的黄色能力提示条；已配置时不生成任何节点 */
+  function capHintBar(node) {
+    const cap = nodeCapability(node);
+    if (!cap || cap.ready) return null;
+    const bar = document.createElement('div');
+    bar.className = 'cv-cap-hint';
+    bar.setAttribute('role', 'status');
+    bar.title = `运行这个节点需要${cap.label}，当前未配置`;
+    const text = document.createElement('span');
+    text.textContent = `${cap.hint} · 去配置`;
+    bar.appendChild(text);
+    bar.onclick = (event) => {
+      event.stopPropagation();
+      openCapConfig();
+    };
+    bar.onmousedown = (event) => event.stopPropagation();
+    return bar;
+  }
+
+  /** 运行按钮置灰：缺能力时给出 title 原因，其余情况不动它原有的 disabled 逻辑 */
+  function disableByCapability(el, node) {
+    const cap = nodeCapability(node);
+    if (!cap || cap.ready) return;
+    el.querySelectorAll('.cv-img-run,.cv-vid-run,.cv-text-run,.cv-tts-run').forEach((btn) => {
+      btn.disabled = true;
+      btn.title = `需要${cap.label}：请先在 设置 → 模型接入 完成配置`;
+    });
   }
 
   function generatorSelect(values, current, suffix) {
@@ -2744,101 +2861,7 @@
   ];
 
 
-  /* ── 滚轮矢量图：机身 / 镜头 / 光圈叶片（参照画布原图为远端素材，这里用等效矢量图） ── */
-  function cameraArtSvg(inner) {
-    return `<svg viewBox="0 0 64 44" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
-  }
-
-  const CAMERA_BODY_ART = {
-    auto: () => cameraArtSvg('<rect x="8" y="16" width="48" height="20" rx="3.5" fill="rgba(255,255,255,.10)"/><path d="M24 16v-4h9l2 4"/><circle cx="30" cy="26" r="6.4"/><circle cx="30" cy="26" r="2.7"/><path d="M45 19h6"/>'),
-    fullframe: () => cameraArtSvg('<path d="M5 20h54v14.5a3.5 3.5 0 0 1-3.5 3.5h-47A3.5 3.5 0 0 1 5 34.5z" fill="rgba(255,255,255,.10)"/><path d="M23 20v-5.5h18V20"/><circle cx="32" cy="28.5" r="7.4" fill="rgba(255,255,255,.16)"/><circle cx="32" cy="28.5" r="3.1"/><path d="M51 22.5h5.5v8H51"/>'),
-    mediumformat: () => cameraArtSvg('<rect x="8" y="13" width="48" height="24" rx="3.5" fill="rgba(255,255,255,.10)"/><circle cx="32" cy="25" r="9" fill="rgba(255,255,255,.16)"/><circle cx="32" cy="25" r="4"/><path d="M25 13V9h14v4"/><path d="M8 20h-4v10h4"/>'),
-    cinema: () => cameraArtSvg('<rect x="9" y="16" width="40" height="20" rx="3" fill="rgba(255,255,255,.10)"/><path d="M14 16V11h26v5"/><path d="M14 12h26"/><circle cx="41" cy="26" r="6.5" fill="rgba(255,255,255,.16)"/><circle cx="41" cy="26" r="2.6"/><path d="M49 20h6v12h-6"/>'),
-    mirrorless: () => cameraArtSvg('<path d="M7 21h50v13a3 3 0 0 1-3 3H10a3 3 0 0 1-3-3z" fill="rgba(255,255,255,.10)"/><circle cx="34" cy="28.5" r="7.6" fill="rgba(255,255,255,.16)"/><circle cx="34" cy="28.5" r="3.2"/><path d="M11 21v-5h9v5"/><path d="M45 22h6"/>'),
-    super35: () => cameraArtSvg('<rect x="10" y="17" width="38" height="18" rx="2.5" fill="rgba(255,255,255,.10)"/><path d="M15 17v-4h24v4"/><circle cx="42" cy="26" r="6" fill="rgba(255,255,255,.16)"/><circle cx="42" cy="26" r="2.4"/><path d="M48 21h6v10h-6"/>'),
-    film16: () => cameraArtSvg('<rect x="14" y="20" width="34" height="13" rx="2.5" fill="rgba(255,255,255,.10)"/><circle cx="23" cy="13" r="6"/><circle cx="43" cy="13" r="5"/><circle cx="49" cy="26" r="4.5"/><path d="M14 24h-4v6h4"/>'),
-    imax65: () => cameraArtSvg('<rect x="6" y="14" width="44" height="22" rx="3" fill="rgba(255,255,255,.10)"/><circle cx="20" cy="11" r="6"/><circle cx="38" cy="11" r="5"/><circle cx="44" cy="25" r="7" fill="rgba(255,255,255,.16)"/><circle cx="44" cy="25" r="3"/><path d="M50 19h7v12h-7"/>'),
-    polaroid: () => cameraArtSvg('<rect x="12" y="12" width="40" height="26" rx="3.5" fill="rgba(255,255,255,.10)"/><circle cx="32" cy="23" r="6.5"/><circle cx="32" cy="23" r="2.8"/><rect x="20" y="32" width="24" height="3" rx="1.5"/>'),
-    ccd: () => cameraArtSvg('<rect x="8" y="16" width="48" height="18" rx="3.5" fill="rgba(255,255,255,.10)"/><circle cx="30" cy="25" r="6" fill="rgba(255,255,255,.16)"/><circle cx="30" cy="25" r="2.6"/><rect x="43" y="19" width="8" height="4" rx="1.4"/>'),
-    bwfilm: () => cameraArtSvg('<path d="M7 22h50v12a3 3 0 0 1-3 3H10a3 3 0 0 1-3-3z" fill="rgba(255,255,255,.10)"/><circle cx="30" cy="28.5" r="6.6" fill="rgba(255,255,255,.16)"/><circle cx="30" cy="28.5" r="2.8"/><circle cx="47" cy="19" r="4"/><circle cx="16" cy="19" r="3"/>'),
-  };
-
-  /** 镜头图按「筒长 + 口径 + 特殊结构」参数化，鱼眼/移轴/变形宽银幕/探针各有区分 */
-  const CAMERA_LENS_ART = {
-    'zoom-14-24': { len: 16, r: 12 },
-    'zoom-16-35': { len: 20, r: 10.5 },
-    'zoom-24-70': { len: 26, r: 9.5 },
-    'zoom-70-200': { len: 32, r: 9.5, collar: true },
-    'prime-35': { len: 20, r: 8.5 },
-    'prime-50': { len: 22, r: 8 },
-    'prime-85': { len: 26, r: 8.5 },
-    'prime-135': { len: 30, r: 8.5 },
-    'macro-100': { len: 28, r: 7.6, macro: true },
-    'fisheye-8': { len: 15, r: 13, fisheye: true },
-    'tilt-90': { len: 22, r: 8.4, tilt: true },
-    'anamorphic-40': { len: 32, r: 9, square: true },
-    'probe-macro': { len: 34, r: 4.2, probe: true },
-  };
-
-  function cameraLensArt(id) {
-    const cfg = CAMERA_LENS_ART[id];
-    if (!cfg) {
-      return cameraArtSvg('<rect x="52" y="17.5" width="5" height="9" rx="1.5"/><rect x="20" y="15" width="32" height="14" rx="2.5" fill="rgba(255,255,255,.10)"/><circle cx="20" cy="22" r="8.4" fill="rgba(255,255,255,.14)"/><circle cx="20" cy="22" r="3.6"/>');
-    }
-    const cy = 22;
-    const x = 52 - cfg.len;
-    const bodyH = cfg.r * 1.6;
-    let s = `<rect x="52" y="${cy - 4.5}" width="5" height="9" rx="1.5" fill="rgba(255,255,255,.10)"/>`;
-    s += `<rect x="${x}" y="${cy - bodyH / 2}" width="${cfg.len}" height="${bodyH}" rx="2.5" fill="rgba(255,255,255,.10)"/>`;
-    s += `<rect x="${x + cfg.len * 0.46}" y="${cy - bodyH / 2 - 1}" width="3" height="${bodyH + 2}" rx="1.2"/>`;
-    s += `<circle cx="${x}" cy="${cy}" r="${cfg.r}" fill="rgba(255,255,255,.14)"/>`;
-    s += `<circle cx="${x}" cy="${cy}" r="${Math.max(2.6, cfg.r * 0.46)}"/>`;
-    if (cfg.fisheye) s += `<path d="M${x - cfg.r + 4} ${cy - cfg.r * 0.55}a${cfg.r} ${cfg.r} 0 0 1 ${cfg.r * 0.6} ${-cfg.r * 0.5}"/>`;
-    if (cfg.macro) s += `<path d="M${x + 7} ${cy - bodyH / 2 + 1}v${bodyH - 2}"/>`;
-    if (cfg.collar) s += `<rect x="${x + cfg.len - 10}" y="${cy - bodyH / 2 - 2}" width="5" height="${bodyH + 4}" rx="1.6"/>`;
-    if (cfg.tilt) s += `<path d="M${x} ${cy + cfg.r}l5 7h${cfg.len + 1}"/>`;
-    if (cfg.square) s += `<rect x="${x - 4}" y="${cy - cfg.r - 3}" width="8" height="${cfg.r * 2 + 6}" rx="1.6"/>`;
-    if (cfg.probe) s += `<rect x="${x - 14}" y="${cy - 2.6}" width="16" height="5.2" rx="2.6"/>`;
-    return cameraArtSvg(s);
-  }
-
-  /** 光圈图：6 片叶片，开孔随 f 值变化（f0.95 全开 → f22 极小孔） */
-  const CAMERA_APERTURE_HOLE = {
-    '': 11,
-    '0.95': 13.4,
-    '1.0': 13,
-    '1.2': 12.2,
-    '1.4': 11.4,
-    '1.8': 10.4,
-    '2': 9.8,
-    '2.8': 8.6,
-    '3.5': 7.8,
-    '4': 7.2,
-    '5.6': 6.2,
-    '6.3': 5.6,
-    '8': 4.8,
-    '11': 3.9,
-    '16': 3,
-    '22': 2.2,
-  };
-
-  function cameraApertureArt(id) {
-    const hole = CAMERA_APERTURE_HOLE[id] == null ? 8 : CAMERA_APERTURE_HOLE[id];
-    const r = 15;
-    const cx = 32;
-    const cy = 22;
-    const point = (angle, radius) => [cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius];
-    let d = '';
-    for (let i = 0; i < 6; i++) {
-      const a = (Math.PI / 3) * i - Math.PI / 2;
-      const inner = point(a, hole);
-      const outer = point(a, r);
-      const next = point(a + Math.PI / 3, hole);
-      d += `${i ? 'L' : 'M'}${inner[0].toFixed(1)} ${inner[1].toFixed(1)}L${outer[0].toFixed(1)} ${outer[1].toFixed(1)}L${next[0].toFixed(1)} ${next[1].toFixed(1)}`;
-    }
-    return cameraArtSvg(`<circle cx="${cx}" cy="${cy}" r="${r}"/><path d="${d}Z" fill="rgba(255,255,255,.14)"/>`);
-  }
-
+  /* 相机滚轮的矢量美术与回退映射已拆到 canvas/camera-art.js（A4），入口 cameraVectorArt 走 ensureExt('cameraArt') */
   const CAMERA_MOVES = [
     { id: 'static', name: '固定', affix: '固定机位运镜，镜头稳定不动，画面仅保留主体自然运动' },
     { id: 'push', name: '推镜', affix: '推镜运镜，镜头持续向前推进，主体逐渐放大，情绪逐步逼近' },
@@ -3321,6 +3344,12 @@
     $('cvPresetGallery').classList.add('show');
     renderPresetGallery();
     $('cvPresetGallerySearch').focus();
+    // 首屏可见的几张内置缩略图先预加载（A6）：网格一出现就有图，不逐张等解码。
+    // 只预加载前 12 张，后面的交给 lazy-thumbs 按视口加载，避免一次排几十张。
+    preloadImages(category.options
+      .filter((item) => item.thumbPrompt)
+      .slice(0, 12)
+      .map((item) => BUNDLED_THUMB_DIR + encodeURIComponent(item.id) + '.jpg'));
     void ensurePresetThumbnailDir().then(() => {
       if (presetGalleryState.category === category && category.options.some((item) => item.thumbPrompt)) renderPresetGalleryGrid();
     }).catch((err) => {
@@ -3677,54 +3706,8 @@
     return '';
   }
 
-  /** 品牌型号找不到实拍图时，按机型归类的矢量回退 */
-  const CAMERA_ART_FALLBACK = {
-    'arri-alexa-35': 'cinema',
-    'arri-alexa-mini-lf': 'cinema',
-    'sony-venice-2': 'cinema',
-    'sony-fx9': 'cinema',
-    'sony-fx3': 'cinema',
-    'red-v-raptor': 'cinema',
-    'red-komodo-x': 'cinema',
-    'bmd-ursa-12k': 'cinema',
-    'bmd-pocket-6k': 'cinema',
-    'canon-eos-c400': 'cinema',
-    'canon-eos-c70': 'cinema',
-    'panasonic-varicam': 'cinema',
-    'kodak-16mm': 'film16',
-    'imax-65': 'imax65',
-  };
-
-  const CAMERA_LENS_ART_FALLBACK = {
-    'arri-signature-47': 'prime-50',
-    'arri-ultra-24': 'prime-35',
-    'cooke-s4-50': 'prime-50',
-    'cooke-s5-32': 'prime-35',
-    'zeiss-supreme-35': 'prime-35',
-    'zeiss-cp3-50': 'prime-50',
-    'angenieux-24-290': 'zoom-70-200',
-    'angenieux-15-40': 'zoom-16-35',
-    'sony-cinealta-50': 'prime-50',
-    'canon-cne-50': 'prime-50',
-    'sigma-cine-35': 'prime-35',
-    'dzofilm-vespid-25': 'prime-35',
-    'tokina-vista-50': 'prime-50',
-    'panavision-anamorphic': 'anamorphic-40',
-    'laowa-24-probe': 'probe-macro',
-    'laowa-8-fisheye': 'fisheye-8',
-  };
-
-  function cameraVectorArt(groupKey, option) {
-    if (groupKey === 'body') {
-      const id = CAMERA_ART_FALLBACK[option.id] || option.id;
-      return (CAMERA_BODY_ART[id] || CAMERA_BODY_ART.auto)();
-    }
-    if (groupKey === 'lens') return cameraLensArt(CAMERA_LENS_ART_FALLBACK[option.id] || option.id);
-    return cameraApertureArt(option.id);
-  }
-
   /** 滚轮单项内容：焦距用大号数字，机身/镜头用实拍图，光圈用叶片矢量图 */
-  function cameraWheelItemContent(group, option) {
+  function cameraWheelItemContent(group, option, cameraArt) {
     const wrap = document.createElement('span');
     wrap.className = 'cv-cam-wheel-face';
     if (group.key === 'focal') {
@@ -3749,12 +3732,14 @@
       const box = document.createElement('span');
       box.className = 'cv-cam-wheel-photo';
       const img = document.createElement('img');
-      img.src = photo;
+      // 整轮几十项一起设 src 会同时占满解码队列：滚到附近再真加载（A6），
+      // 当前选中的几张已由 renderCameraSetup 预加载，打开时不会空一拍
+      setThumbSrc(img, photo);
       img.alt = option.name;
       img.draggable = false;
       img.onerror = () => {
         box.className = 'cv-cam-wheel-icon';
-        box.innerHTML = cameraVectorArt(group.key, option);
+        box.innerHTML = cameraArt.cameraVectorArt(group.key, option);
       };
       box.appendChild(img);
       wrap.appendChild(box);
@@ -3762,14 +3747,15 @@
     }
     const art = document.createElement('span');
     art.className = 'cv-cam-wheel-icon';
-    art.innerHTML = cameraVectorArt(group.key, option);
+    art.innerHTML = cameraArt.cameraVectorArt(group.key, option);
     wrap.appendChild(art);
     return wrap;
   }
 
-  function buildCameraSetupDials() {
+  async function buildCameraSetupDials() {
     const host = $('cvCamDials');
     if (host.dataset.ready === '1') return;
+    const cameraArt = await ensureExt('cameraArt');
     host.replaceChildren();
     CAMERA_SETUP_GROUPS.forEach((group) => {
       const col = document.createElement('div');
@@ -3807,7 +3793,7 @@
         item.dataset.value = option.id;
         item.setAttribute('role', 'option');
         item.title = option.name;
-        item.append(cameraWheelItemContent(group, option));
+        item.append(cameraWheelItemContent(group, option, cameraArt));
         // 焦距项本身已是「数字 + mm」，不再重复显示名称
         if (group.key !== 'focal') {
           const label = document.createElement('span');
@@ -3919,7 +3905,7 @@
     if (picked) picked.scrollIntoView({ block: 'nearest' });
   }
 
-  function openCameraSetup(node, prompt, onApplied) {
+  async function openCameraSetup(node, prompt, onApplied) {
     if (!node) return;
     closeImageNodePopovers();
     cameraSetupState.node = node;
@@ -3928,10 +3914,12 @@
     cameraSetupState.returnFocus = document.activeElement;
     cameraSetupState.setup = normalizeCameraSetup(node.cameraSetup, node);
     // 先建好滚轮并定位再显示，避免每次打开都播放一次滚动动画
-    buildCameraSetupDials();
+    await buildCameraSetupDials();
     closeCameraSetupOptions();
     renderCameraSetup();
     paintCameraSetupShot();
+    // 四个滚轮当前选中的实拍图先排队预加载（A6）：打开面板时立刻可见，不等 img 自己解码
+    preloadImages(CAMERA_SETUP_GROUPS.map((group) => cameraPhotoPath(group.key, cameraSetupState.setup[group.key])).filter(Boolean));
     $('cvCameraSetup').classList.add('show');
     $('cvCamApply').focus();
   }
@@ -7068,6 +7056,40 @@
     });
   }
 
+  /* ── 空画布引导（A6）──
+     空画布原只有一行灰字提示，读者还得自己找入口。
+     这里给三个起步卡片（新建文本 / 生成图片 / 导入素材），任何节点出现就整体移除。
+     提前 return 的意义：非空时不进这段逻辑，视口裁剪与小地图按原节奏跑，
+     不会因为一个覆盖层多算一次布局。 */
+  function syncEmptyCards() {
+    const host = $('cvEmptyCards');
+    if (!host) return;
+    if (cv.nodes.length) {
+      // 有任何节点：一次性清空并隐藏，后面不再重复处理
+      if (host.classList.contains('show')) {
+        host.classList.remove('show');
+        host.textContent = '';
+      }
+      return;
+    }
+    if (host.classList.contains('show')) return; // 已渲染过，不重建（重建会打断点击）
+    host.textContent = '';
+    const cards = [
+      { title: '新建文本节点', desc: '写提示词或剧本，连线驱动下游生成', run: () => addText() },
+      { title: '生成图片节点', desc: '按提示词与比例出图，走设置里的图片接口', run: () => addKind('imageGen') },
+      { title: '导入素材', desc: '把本机图片 / 视频 / 音频放进画布', run: () => void addMedia() },
+    ];
+    cards.forEach((card) => {
+      host.appendChild(ui.empty({
+        cls: 'cv-start-card',
+        title: card.title,
+        desc: card.desc,
+        action: { label: card.title, primary: true, onClick: card.run },
+      }));
+    });
+    host.classList.add('show');
+  }
+
   function renderAll() {
     pruneGroups();
     [...wd().querySelectorAll('.cv-node')].forEach((el) => el.remove());
@@ -7084,6 +7106,18 @@
     scheduleMeasure();
     applySelection();
     $('cvEmpty').style.display = cv.nodes.length ? 'none' : 'block';
+    syncEmptyCards();
+    // 能力提示依赖异步探测：这里发起一次（30 秒内复用），结果变化时补一次重绘让提示生效。
+    // 只在结果真的变了、且没有拖拽在跑的时候补——否则会把正在进行的拖拽元素换掉。
+    refreshCapabilities(false).then((ready) => {
+      if (!ready) return;
+      const signature = Object.keys(ready).map((key) => `${key}:${ready[key]}`).join(',');
+      if (capState.applied === signature) return;
+      capState.applied = signature;
+      if (dragIds.size) return;
+      const page = $('page-canvas');
+      if (page && page.classList.contains('active') && cv.nodes.length) renderAll();
+    });
     const count = $('cvNodeCount');
     if (count) count.textContent = '节点 ' + cv.nodes.length;
     const setInfo = $('cvSetInfo');
@@ -7944,6 +7978,108 @@
     fit();
   }
 
+  /* ── 对齐 / 分布（A4）──
+     只动选中节点，锁定节点不参与（锁定的意义就是「别动我」）。
+     对齐以选中集合的包围盒为基准；等距分布固定首尾两个节点，只把中间的按等距摆开——
+     这是唯一不会让整组漂走的口径。位置改完统一 renderAll + pushHistory，
+     和拖拽、整理走同一套撤销栈，不需要另一条历史通道。 */
+  function alignTargets() {
+    return cv.nodes.filter((node) => cv.sel.has(node.id) && !node.locked);
+  }
+
+  /* 对齐要按屏幕上此刻的尺寸算：cv.sizes 只是拖拽结束时量的缓存，
+     文本、表格节点的内容后来变高时缓存会落后，按缓存对齐会出现「底部对齐后还是差一截」「居中线不重合」。
+     DOM 里量不到（节点被视口裁剪掉）才回落到缓存。 */
+  function alignSize(node) {
+    const el = document.querySelector(`.cv-node[data-id="${node.id}"]`);
+    if (el && el.offsetWidth > 0 && el.offsetHeight > 0) return { w: el.offsetWidth, h: el.offsetHeight };
+    return nodeSize(node);
+  }
+
+  function applyAlignAction(id) {
+    const action = ALIGN_ACTIONS.find((item) => item.id === id);
+    if (!action) return;
+    const picked = alignTargets();
+    if (picked.length < action.min) {
+      toast(action.min === 3 ? '分布至少选中 3 个节点' : '对齐至少选中 2 个节点');
+      return;
+    }
+    if (action.id === 'hdist' || action.id === 'vdist') {
+      const horizontal = action.id === 'hdist';
+      const sorted = [...picked].sort((a, b) => (horizontal ? a.x - b.x : a.y - b.y));
+      const first = sorted[0];
+      const last = sorted[sorted.length - 1];
+      const start = horizontal ? first.x : first.y;
+      const end = horizontal ? last.x + alignSize(last).w : last.y + alignSize(last).h;
+      const total = sorted.reduce((sum, node) => sum + (horizontal ? alignSize(node).w : alignSize(node).h), 0);
+      // 间隙可能为负（节点本身比可用跨度还大）：那时按 0 处理，节点会紧贴，不再重叠也做不到
+      const gap = Math.max(0, (end - start - total) / (sorted.length - 1));
+      let cursor = start;
+      sorted.forEach((node) => {
+        if (horizontal) node.x = Math.round(cursor);
+        else node.y = Math.round(cursor);
+        cursor += (horizontal ? alignSize(node).w : alignSize(node).h) + gap;
+      });
+    } else {
+      const minX = Math.min(...picked.map((node) => node.x));
+      const maxX = Math.max(...picked.map((node) => node.x + alignSize(node).w));
+      const minY = Math.min(...picked.map((node) => node.y));
+      const maxY = Math.max(...picked.map((node) => node.y + alignSize(node).h));
+      picked.forEach((node) => {
+        const size = alignSize(node);
+        if (action.id === 'left') node.x = Math.round(minX);
+        else if (action.id === 'right') node.x = Math.round(maxX - size.w);
+        else if (action.id === 'hcenter') node.x = Math.round((minX + maxX - size.w) / 2);
+        else if (action.id === 'top') node.y = Math.round(minY);
+        else if (action.id === 'bottom') node.y = Math.round(maxY - size.h);
+        else if (action.id === 'vcenter') node.y = Math.round((minY + maxY - size.h) / 2);
+      });
+    }
+    renderAll();
+    pushHistory();
+    scheduleSave();
+    toast(`已${action.label}`);
+  }
+
+  /** 菜单项的可用态：按 ALIGN_ACTIONS 的 min 与已选数量算，不然会出现「点了没反应」。
+      两个菜单（节点右键 / 画布空白）里的按钮都吃这一份状态，所以这里按 data-align-act 全局找，
+      不再只认某一个容器 id——否则新加的入口永远停在渲染时的初始态。 */
+  function syncAlignState() {
+    const count = alignTargets().length;
+    document.querySelectorAll('button[data-align-act]').forEach((btn) => {
+      const action = ALIGN_ACTIONS.find((item) => item.id === btn.dataset.alignAct);
+      if (!action) return;
+      const ok = count >= action.min;
+      btn.disabled = !ok;
+      btn.title = ok
+        ? action.label
+        : (action.min === 3
+          ? `分布需要选中 3 个以上（未锁定）节点，当前 ${count} 个`
+          : `对齐需要选中 2 个以上（未锁定）节点，当前 ${count} 个`);
+    });
+  }
+
+  /** group 缺省时渲染全部（画布空白菜单是一整块），给了就只渲染该分组 */
+  function renderAlignActions(host, group) {
+    if (!host) return;
+    host.textContent = '';
+    ALIGN_ACTIONS.filter((action) => !group || action.group === group).forEach((action) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.alignAct = action.id;
+      btn.dataset.alignGroup = action.group || 'align';
+      btn.textContent = action.label;
+      btn.onclick = (event) => {
+        event.stopPropagation();
+        // 两个菜单互斥：点完按钮菜单要收起，否则撤销后菜单还挂在画布上
+        closeMenu();
+        closeCanvasMenu();
+        applyAlignAction(action.id);
+      };
+      host.appendChild(btn);
+    });
+  }
+
   function focusSelected() {
     const picked = cv.nodes.filter((n) => cv.sel.has(n.id));
     if (!picked.length) return toast('先选中节点再居中');
@@ -8717,6 +8853,9 @@
     if (ungroupBtn) {
       ungroupBtn.style.display = cv.nodes.some((n) => cv.sel.has(n.id) && n.group) ? '' : 'none';
     }
+    // 对齐 / 分布是按「已选几个」决定的：菜单每次打开都要重算可用态，
+    // 只按选 1 个时的状态渲染一次，多选后这里会一直是灰的，看起来就像功能不存在
+    syncAlignState();
     placeMenu(menu, x, y);
   }
 
@@ -8724,7 +8863,7 @@
     $('cvMenu').classList.remove('show');
   }
 
-  /* ── 画布空白右键菜单：新建 / 粘贴 / 全选 / 整理 / 适应 / 设置 / 快捷键 ── */
+  /* ── 画布空白右键菜单：新建 / 粘贴 / 全选 / 对齐 / 整理 / 适应 / 设置 / 快捷键 ── */
   let canvasMenuPoint = { x: 0, y: 0 };
 
   function openCanvasMenu(x, y) {
@@ -8732,6 +8871,7 @@
     if (!menu) return;
     closeMenu();
     canvasMenuPoint = { x, y };
+    syncAlignState();
     placeMenu(menu, x, y);
   }
 
@@ -8802,23 +8942,15 @@
   function bindAddMenu() {
     const menu = $('cvAddMenu');
     if (!menu) return;
+    // 「新建节点」清单由 NODE_TYPE_SPECS 生成（列表项自带点击处理）
+    renderNodeSpecList($('cvAddNodes'), 'cv-cm-node');
     menu.addEventListener('mousedown', (e) => e.stopPropagation());
     menu.addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-add]');
       if (!btn) return;
       const kind = btn.dataset.add;
       closeAddMenu();
-      if (kind === 'text') return addText();
-      if (kind === 'script') return addKind('script');
-      if (kind === 'image') return void addMedia();
-      if (kind === 'imageGen') return addKind('imageGen');
-      if (kind === 'video') return void addVideoNode();
-      if (kind === 'videoGen') return addKind('video');
-      if (kind === 'audio') return void addAudioNode();
       if (kind === 'tts') return openTtsPanel();
-      if (kind === 'director') return addKind('director');
-      if (kind === 'box3d') return addKind('box3d');
-      if (kind === 'subject') return addKind('subject');
       if (kind === '3d') return open3D();
       if (kind === 'timeline') return openCvTimeline();
       if (kind === 'comfy') return $('cvComfy') ? $('cvComfy').click() : undefined;
@@ -8857,6 +8989,14 @@
   function bindCanvasMenu() {
     const menu = $('cvCanvasMenu');
     if (!menu) return;
+    // 「新建节点」「对齐 / 分布」都由同一组常量生成，菜单里只留容器
+    renderNodeSpecList($('cvCanvasNew'), 'cv-cm-node');
+    renderAlignActions($('cvCanvasAlign'));
+    // 节点右键菜单里的对齐 / 分布：与画布空白菜单同一份 ALIGN_ACTIONS，只是按 group 拆成两块，
+    // 少了这一处渲染，多选后右键就永远找不到对齐入口
+    renderAlignActions($('cvNodeAlign'), 'align');
+    renderAlignActions($('cvNodeDist'), 'dist');
+    syncAlignState();
     // 菜单内的按下不再冒泡到 document，否则会被「点外部关闭」立刻关掉
     menu.addEventListener('mousedown', (e) => e.stopPropagation());
     menu.addEventListener('click', (e) => {
@@ -9226,6 +9366,7 @@
       positionEditorCards();
     });
     $('cvEmpty').style.display = 'none';
+    syncEmptyCards();
     const count = $('cvNodeCount');
     if (count) count.textContent = '节点 ' + cv.nodes.length;
     const setInfo = $('cvSetInfo');
@@ -9343,6 +9484,52 @@
         w: 280,
       });
     }
+  }
+
+  /* ── 节点创建唯一入口（A3）──
+     三处入口（全部功能面板 / 空白右键菜单 / 添加节点菜单）与数字快捷键都走这里，
+     保证「清单里有什么」和「点了会不会建节点」永远一致：
+     清单来自 NODE_TYPE_SPECS，这里只负责把 type 映射到本文件已有的创建函数。 */
+  function createNodeByType(type) {
+    if (!projectId()) {
+      toast('先打开或新建一个项目');
+      return;
+    }
+    if (type === 'text') return addText();
+    if (type === 'image') return void addMedia();
+    if (type === 'video') return void addVideoNode();
+    if (type === 'audio') return void addAudioNode();
+    if (type === 'imageGen') return addKind('imageGen');
+    if (type === 'script') return addKind('script');
+    if (type === 'director') return addKind('director');
+    if (type === 'box3d') return addKind('box3d');
+    if (type === 'subject') return addKind('subject');
+    if (type === 'table') return addKind('table');
+    return undefined;
+  }
+
+  /** 把 NODE_TYPE_SPECS 渲染成一组按钮：容器决定样式，类名由调用方给 */
+  function renderNodeSpecList(host, className) {
+    if (!host) return;
+    host.textContent = '';
+    NODE_TYPE_SPECS.forEach((spec) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = className || 'cv-spec-item';
+      btn.dataset.nodeType = spec.type;
+      btn.title = `${spec.label} · 快捷键 ${spec.key}${spec.need ? ` · 需要${CAP_LABEL[spec.need] || spec.need}` : ''}`;
+      btn.textContent = className === 'cv-rb'
+        ? `${spec.icon}<span>${spec.label}</span>`
+        : `${spec.icon} ${spec.label}`;
+      btn.onclick = (event) => {
+        event.stopPropagation();
+        closeCanvasMenu();
+        closeAddMenu();
+        closeAllFeatures();
+        createNodeByType(spec.type);
+      };
+      host.appendChild(btn);
+    });
   }
 
   async function addAudioNode() {
@@ -13065,8 +13252,9 @@
 
   /* ── 720° 全景：本地投影生成（等距圆柱 / 小行星），纯重采样不生成新内容 ── */
   /** 平面图 → 2:1 等距圆柱：横向铺满 360°，纵向按球面纬度（y = sin(lat)）取样 */
-  function equirectFromImage(img) {
-    const src = scaledCanvas(img, 4096);
+  async function equirectFromImage(img) {
+    const pixelOps = await ensureExt('pixelOps');
+    const src = pixelOps.scaledCanvas(img, 4096);
     const outW = 2048;
     const outH = 1024;
     const canvas = document.createElement('canvas');
@@ -13128,7 +13316,7 @@
     $('panoStatus').textContent = '本地投影生成中…';
     try {
       const img = await loadSourceImage(node);
-      const eq = equirectFromImage(img);
+      const eq = await equirectFromImage(img);
       const canvas = kind === 'tiny' ? tinyPlanetFromEquirect(eq) : eq;
       const dataUrl = toDataUrlSafe(canvas);
       if (dataUrl.length * 0.75 > 30 * 1024 * 1024) throw new Error('结果超过 30MB 限制');
@@ -13392,12 +13580,7 @@
     ['rtHl', 'rtHlV'],
     ['rtPower', 'rtPowerV'],
   ];
-  const RT_DIRS = {
-    lt: [-0.72, -0.7], t: [0, -1], rt: [0.72, -0.7],
-    l: [-1, 0], r: [1, 0],
-    lb: [-0.72, 0.7], b: [0, 1], rb: [0.72, 0.7],
-  };
-  const RT_TEMPS = { cool: [150, 190, 255], neutral: [255, 246, 236], warm: [255, 196, 132] };
+  /* 打光 / 人像质感的像素处理与 RT_DIRS、RT_TEMPS 已拆到 canvas/pixel-ops.js（A4），走 ensureExt('pixelOps') */
   const RT_DEFAULTS = { rtSmooth: 40, rtWarm: 50, rtBright: 50, rtContrast: 50, rtHl: 30, rtPower: 55 };
 
   let rtTarget = null;
@@ -13420,174 +13603,6 @@
     const img = await loadSourceImage(node);
     rtSource = { id: node.id, img };
     return img;
-  }
-
-  /** 按长边上限等比缩放绘制（不会放大） */
-  function scaledCanvas(img, maxLong) {
-    const iw = img.naturalWidth || 1;
-    const ih = img.naturalHeight || 1;
-    const k = Math.min(1, maxLong / Math.max(iw, ih));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(iw * k));
-    canvas.height = Math.max(1, Math.round(ih * k));
-    const ctx = canvas.getContext('2d');
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    return canvas;
-  }
-
-  /** 低通副本像素：先缩小再放大做模糊（不依赖 ctx.filter，行为在各版本都一致） */
-  function blurredPixels(canvas, radius) {
-    const k = Math.max(2, Math.round(radius));
-    const sw = Math.max(1, Math.round(canvas.width / k));
-    const sh = Math.max(1, Math.round(canvas.height / k));
-    const small = document.createElement('canvas');
-    small.width = sw;
-    small.height = sh;
-    const sctx = small.getContext('2d');
-    sctx.imageSmoothingEnabled = true;
-    sctx.imageSmoothingQuality = 'high';
-    sctx.drawImage(canvas, 0, 0, sw, sh);
-    const layer = document.createElement('canvas');
-    layer.width = canvas.width;
-    layer.height = canvas.height;
-    const ctx = layer.getContext('2d');
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(small, 0, 0, canvas.width, canvas.height);
-    return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-  }
-
-  /** 人像质感：边缘保护磨皮 + 肤色冷暖 + 亮度 + 对比度 + 高光柔化，一遍遍历完成 */
-  function retouchPortrait(canvas, p) {
-    const ctx = canvas.getContext('2d');
-    const w = canvas.width;
-    const h = canvas.height;
-    const smooth = Math.max(0, Math.min(100, p.smooth)) / 100;
-    const warm = Math.max(0, Math.min(100, p.warm));
-    const bright = Math.max(0, Math.min(100, p.bright));
-    const contrast = Math.max(0, Math.min(100, p.contrast));
-    const highlight = Math.max(0, Math.min(100, p.highlight)) / 100;
-    const frame = ctx.getImageData(0, 0, w, h);
-    const data = frame.data;
-    const radius = Math.max(1.2, Math.min(w, h) * 0.004 + smooth * Math.min(w, h) * 0.012);
-    const blurred = smooth > 0.01 ? blurredPixels(canvas, radius) : null;
-    const gain = 1 + ((bright - 50) / 50) * 0.4;
-    const contrastK = 0.55 + (contrast / 100) * 0.9; // 50 → 1.0（中性），不改动原图反差
-    const tint = ((warm - 50) / 50) * 0.22;
-    const knee = 0.72;
-    for (let i = 0; i < data.length; i += 4) {
-      let r = data[i];
-      let g = data[i + 1];
-      let b = data[i + 2];
-      if (blurred) {
-        const br = blurred[i];
-        const bg = blurred[i + 1];
-        const bb = blurred[i + 2];
-        const diff = (Math.abs(r - br) + Math.abs(g - bg) + Math.abs(b - bb)) / 3;
-        // 细节越大越少磨：皮肤纹理被压平，五官边缘保留
-        let weight = smooth * (1 - Math.min(1, diff / 34));
-        if (highlight > 0) {
-          const luma = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
-          if (luma > knee) weight = Math.min(1, weight + highlight * ((luma - knee) / (1 - knee)) * 0.8);
-        }
-        if (weight > 0) {
-          r += (br - r) * weight;
-          g += (bg - g) * weight;
-          b += (bb - b) * weight;
-        }
-      }
-      if (tint !== 0) {
-        // 肤色（r>g>b 且不太暗）全量偏移，其余像素按 30% 权重，避免整幅偏色
-        const skin = r > 70 && r >= g && g >= b - 6 ? 1 : 0.3;
-        r *= 1 + tint * skin;
-        g *= 1 + tint * skin * 0.18;
-        b *= 1 - tint * skin * 0.75;
-      }
-      r = (r * gain - 128) * contrastK + 128;
-      g = (g * gain - 128) * contrastK + 128;
-      b = (b * gain - 128) * contrastK + 128;
-      data[i] = r < 0 ? 0 : r > 255 ? 255 : r;
-      data[i + 1] = g < 0 ? 0 : g > 255 ? 255 : g;
-      data[i + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
-    }
-    ctx.putImageData(frame, 0, 0);
-    return canvas;
-  }
-
-  /** 局部画布：径向渐变层，alpha 随半径衰减 */
-  function lightLayer(w, h, cx, cy, radius, rgb, alpha) {
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
-    grad.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${Math.min(1, alpha).toFixed(3)})`);
-    grad.addColorStop(0.45, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${Math.min(1, alpha * 0.55).toFixed(3)})`);
-    grad.addColorStop(1, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0)`);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-    return canvas;
-  }
-
-  /** 打光：径向渐变 screen / overlay 叠加 + 对侧 multiply 压暗 + 可选边缘光（纯合成，不读像素） */
-  function relightCanvas(canvas, p) {
-    const ctx = canvas.getContext('2d');
-    const w = canvas.width;
-    const h = canvas.height;
-    const dir = RT_DIRS[p.dir] || RT_DIRS.l;
-    const power = Math.max(0, Math.min(100, p.power)) / 100;
-    if (power <= 0.01) return canvas;
-    const rgb = RT_TEMPS[p.temp] || RT_TEMPS.neutral;
-    const diag = Math.hypot(w, h);
-    const cx = w / 2 + dir[0] * w * 0.62;
-    const cy = h / 2 + dir[1] * h * 0.62;
-    const radius = diag * (0.62 + power * 0.18);
-    const light = lightLayer(w, h, cx, cy, radius, rgb, 0.22 + power * 0.55);
-    ctx.save();
-    // 主光：screen 提亮
-    ctx.globalCompositeOperation = 'screen';
-    ctx.drawImage(light, 0, 0);
-    // 层次：overlay 让亮部更有质感，暗部不过曝
-    ctx.globalCompositeOperation = 'overlay';
-    ctx.globalAlpha = 0.35 * power;
-    ctx.drawImage(light, 0, 0);
-    ctx.globalAlpha = 1;
-    // 对侧压暗：制造方向感与体积
-    const darkLayer = lightLayer(w, h, w - cx, h - cy, radius * 0.95, [10, 12, 16], 0.35 * power);
-    ctx.globalCompositeOperation = 'multiply';
-    ctx.drawImage(darkLayer, 0, 0);
-    if (p.rim) {
-      // 边缘光：沿画面外圈勾一圈，靠光源一侧更亮
-      const ring = document.createElement('canvas');
-      ring.width = w;
-      ring.height = h;
-      const rctx = ring.getContext('2d');
-      const outer = diag / 2;
-      const grad = rctx.createRadialGradient(w / 2, h / 2, outer * 0.55, w / 2, h / 2, outer);
-      grad.addColorStop(0, 'rgba(0,0,0,0)');
-      grad.addColorStop(0.72, 'rgba(0,0,0,0)');
-      grad.addColorStop(1, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.55 * power).toFixed(3)})`);
-      rctx.fillStyle = grad;
-      rctx.fillRect(0, 0, w, h);
-      rctx.globalCompositeOperation = 'destination-in';
-      const mask = rctx.createLinearGradient(
-        w / 2 - dir[0] * w * 0.5, h / 2 - dir[1] * h * 0.5,
-        w / 2 + dir[0] * w * 0.5, h / 2 + dir[1] * h * 0.5,
-      );
-      mask.addColorStop(0, 'rgba(0,0,0,0)');
-      mask.addColorStop(1, '#ffffff');
-      rctx.fillStyle = mask;
-      rctx.fillRect(0, 0, w, h);
-      ctx.globalCompositeOperation = 'screen';
-      ctx.drawImage(ring, 0, 0);
-    }
-    ctx.restore();
-    return canvas;
-  }
-
-  function applyRetouchOp(canvas, mode, params) {
-    return mode === 'light' ? relightCanvas(canvas, params) : retouchPortrait(canvas, params);
   }
 
   function rtNum(id, fallback) {
@@ -13657,10 +13672,11 @@
     if (!node || cv.nodes.indexOf(node) < 0) return;
     const token = ++rtPreviewToken;
     try {
+      const pixelOps = await ensureExt('pixelOps');
       const img = await retouchSource(node);
       if (token !== rtPreviewToken) return;
-      const canvas = scaledCanvas(img, RT_PREVIEW_MAX);
-      applyRetouchOp(canvas, rtMode, rtParams());
+      const canvas = pixelOps.scaledCanvas(img, RT_PREVIEW_MAX);
+      pixelOps.applyRetouchOp(canvas, rtMode, rtParams());
       if (token !== rtPreviewToken) return;
       $('rtPreview').src = canvas.toDataURL('image/png');
       $('rtSize').textContent = `原图 ${img.naturalWidth}×${img.naturalHeight} · 预览 ${canvas.width}×${canvas.height}`;
@@ -13712,6 +13728,7 @@
     $('rtApply').disabled = true;
     $('rtStatus').textContent = '正在按原图全尺寸处理…';
     try {
+      const pixelOps = await ensureExt('pixelOps');
       const img = await retouchSource(node);
       const longSide = Math.max(img.naturalWidth || 1, img.naturalHeight || 1);
       if (rtMode === 'portrait' && longSide > RT_CANVAS_MAX) {
@@ -13725,9 +13742,9 @@
         toast('已生成' + title + '结果');
         return;
       }
-      const canvas = scaledCanvas(img, longSide);
+      const canvas = pixelOps.scaledCanvas(img, longSide);
       if (canvas.width * canvas.height > 40000000) throw new Error('原图超过 4000 万像素，请先缩图再处理');
-      applyRetouchOp(canvas, rtMode, params);
+      pixelOps.applyRetouchOp(canvas, rtMode, params);
       const src = await savePngAsset(toDataUrlSafe(canvas), rtMode === 'light' ? 'relight' : 'portrait');
       const created = addRetouchNode(node, src, title);
       if (!created) throw new Error('画布节点已达上限，结果未加入画布');
@@ -13740,200 +13757,10 @@
     }
   }
 
-  /* ── 全景浏览：等距圆柱投影片元取样（WebGL 自研，不引三方库） ── */
-  const PNO_FOV_MIN = 30;
-  const PNO_FOV_MAX = 100;
-  const PNO_PITCH_LIMIT = 85;
-  const PNO_VS = 'attribute vec2 aPos;void main(){gl_Position=vec4(aPos,0.0,1.0);}';
-  const PNO_FS = [
-    'precision mediump float;',
-    'uniform sampler2D uTex;',
-    'uniform vec2 uRes;',
-    'uniform float uYaw;',
-    'uniform float uPitch;',
-    'uniform float uFov;',
-    'uniform float uAspect;',
-    'const float PI = 3.14159265;',
-    'void main(){',
-    '  vec2 p = (gl_FragCoord.xy / uRes) * 2.0 - 1.0;',
-    '  p.x *= uAspect;',
-    '  float t = tan(radians(uFov) * 0.5);',
-    '  vec3 dir = normalize(vec3(p.x * t, p.y * t, -1.0));',
-    '  float cp = cos(uPitch), sp = sin(uPitch);',
-    '  dir = vec3(dir.x, dir.y * cp - dir.z * sp, dir.y * sp + dir.z * cp);',
-    '  float cy = cos(uYaw), sy = sin(uYaw);',
-    '  dir = vec3(dir.x * cy + dir.z * sy, dir.y, dir.z * cy - dir.x * sy);',
-    '  float lon = atan(dir.x, -dir.z);',
-    '  float lat = asin(clamp(dir.y, -1.0, 1.0));',
-    '  vec2 uv = vec2(lon / (2.0 * PI) + 0.5, 0.5 - lat / PI);',
-    '  uv.y = clamp(uv.y, 0.0015, 0.9985);',
-    '  gl_FragColor = texture2D(uTex, uv);',
-    '}',
-  ].join('\n');
-
-  let pno = null;
-  let pnoBound = false;
-  let pnoSource = null; // { id, img }
-
-  function pnoShader(gl, type, source) {
-    const shader = gl.createShader(type);
-    gl.shaderSource(shader, source);
-    gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-      throw new Error('全景着色器编译失败：' + gl.getShaderInfoLog(shader));
-    }
-    return shader;
-  }
-
-  /** 贴图取 2 的幂并水平 REPEAT：全景左右环绕没有接缝 */
-  function pnoTexture(gl, img) {
-    const max = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096);
-    const pot = (value) => {
-      let size = 2;
-      const want = Math.max(2, value);
-      while (size < want && size < max) size *= 2;
-      return Math.min(max, size);
-    };
-    const w = pot(img.naturalWidth || 2);
-    const h = pot(img.naturalHeight || 2);
-    const stage = document.createElement('canvas');
-    stage.width = w;
-    stage.height = h;
-    const ctx = stage.getContext('2d');
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img, 0, 0, w, h);
-    const tex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, stage);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    return tex;
-  }
-
-  function pnoInit(canvas, img) {
-    const gl = canvas.getContext('webgl', { antialias: false, alpha: false, preserveDrawingBuffer: true });
-    if (!gl) return null;
-    const program = gl.createProgram();
-    gl.attachShader(program, pnoShader(gl, gl.VERTEX_SHADER, PNO_VS));
-    gl.attachShader(program, pnoShader(gl, gl.FRAGMENT_SHADER, PNO_FS));
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      throw new Error('全景着色器链接失败：' + gl.getProgramInfoLog(program));
-    }
-    gl.useProgram(program);
-    const buffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-    const aPos = gl.getAttribLocation(program, 'aPos');
-    gl.enableVertexAttribArray(aPos);
-    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
-    const tex = pnoTexture(gl, img);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    const state = {
-      canvas,
-      gl,
-      program,
-      tex,
-      uTex: gl.getUniformLocation(program, 'uTex'),
-      uRes: gl.getUniformLocation(program, 'uRes'),
-      uAspect: gl.getUniformLocation(program, 'uAspect'),
-      uYaw: gl.getUniformLocation(program, 'uYaw'),
-      uPitch: gl.getUniformLocation(program, 'uPitch'),
-      uFov: gl.getUniformLocation(program, 'uFov'),
-      yaw: 0,
-      pitch: 0,
-      fov: 75,
-      dirty: true,
-      frames: 0,
-      drag: null,
-      raf: 0,
-    };
-    gl.uniform1i(state.uTex, 0);
-    return state;
-  }
-
-  /** 只在视角变化后重绘（rAF 驱动），避免空转与撕裂 */
-  function pnoRender() {
-    const st = pno;
-    if (!st) return;
-    const { gl, canvas } = st;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const rect = canvas.getBoundingClientRect();
-    const w = Math.max(1, Math.round((rect.width || 1) * dpr));
-    const h = Math.max(1, Math.round((rect.height || 1) * dpr));
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
-    }
-    gl.viewport(0, 0, w, h);
-    gl.uniform2f(st.uRes, w, h);
-    gl.uniform1f(st.uAspect, w / h);
-    gl.uniform1f(st.uYaw, (st.yaw * Math.PI) / 180);
-    gl.uniform1f(st.uPitch, (st.pitch * Math.PI) / 180);
-    gl.uniform1f(st.uFov, st.fov);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    st.frames += 1;
-    st.dirty = false;
-    // 自检可读：当前视角与累计渲染帧数
-    canvas.dataset.yaw = st.yaw.toFixed(2);
-    canvas.dataset.pitch = st.pitch.toFixed(2);
-    canvas.dataset.fov = st.fov.toFixed(0);
-    canvas.dataset.frames = String(st.frames);
-  }
-
-  function pnoLoop() {
-    if (!pno) return;
-    if (pno.dirty) pnoRender();
-    pno.raf = requestAnimationFrame(pnoLoop);
-  }
-
-  /** 交互即重绘：窗口被遮挡时 rAF 会被节流，直接补一帧保证拖拽不断帧 */
-  function pnoKick() {
-    if (!pno) return;
-    pno.dirty = true;
-    pnoRender();
-  }
-
-  function bindPanoEvents(canvas) {
-    canvas.addEventListener('pointerdown', (e) => {
-      if (!pno) return;
-      pno.drag = { x: e.clientX, y: e.clientY };
-      canvas.style.cursor = 'grabbing';
-      try {
-        canvas.setPointerCapture(e.pointerId);
-      } catch {
-        /* 合成事件没有真实 pointerId，忽略 */
-      }
-    });
-    canvas.addEventListener('pointermove', (e) => {
-      if (!pno || !pno.drag) return;
-      const rect = canvas.getBoundingClientRect();
-      const k = (pno.fov / Math.max(1, rect.height)) * 0.9;
-      pno.yaw -= (e.clientX - pno.drag.x) * k;
-      pno.pitch = Math.max(-PNO_PITCH_LIMIT, Math.min(PNO_PITCH_LIMIT, pno.pitch + (e.clientY - pno.drag.y) * k));
-      pno.drag = { x: e.clientX, y: e.clientY };
-      pnoKick();
-    });
-    const end = () => {
-      if (pno) pno.drag = null;
-      canvas.style.cursor = 'grab';
-    };
-    canvas.addEventListener('pointerup', end);
-    canvas.addEventListener('pointercancel', end);
-    canvas.addEventListener('pointerleave', end);
-    canvas.addEventListener('wheel', (e) => {
-      if (!pno) return;
-      e.preventDefault();
-      pno.fov = Math.max(PNO_FOV_MIN, Math.min(PNO_FOV_MAX, pno.fov + (e.deltaY > 0 ? 4 : -4)));
-      pnoKick();
-    }, { passive: false });
-    window.addEventListener('resize', () => {
-      if (pno) pnoKick();
-    });
-  }
+  /* ── 全景浏览：等距圆柱投影片元取样（WebGL 自研，不引三方库） ──
+     着色器 / 贴图 / RAF 循环整块搬到 canvas/pano-viewer.js（A4 拆包），
+     这里只留「选节点 → 读源图 → 调模块」和 Esc 的同步返回值。 */
+  let panoSource = null; // { id, img }：同一节点重复打开不重复读源图
 
   async function openPanoView() {
     const pics = cv.nodes.filter((n) => cv.sel.has(n.id) && n.type === 'image' && n.src);
@@ -13945,22 +13772,22 @@
     $('cvPanoStatus').textContent = '正在载入全景图…';
     stage.classList.add('show');
     try {
-      if (!pnoSource || pnoSource.id !== node.id) {
-        pnoSource = { id: node.id, img: await loadSourceImage(node) };
+      const viewer = await ensureExt('panoViewer');
+      // 等脚本注入的这段时间里用户可能已经按 Esc 收起，别再把它点亮
+      if (!stage.classList.contains('show')) return;
+      if (!panoSource || panoSource.id !== node.id) {
+        panoSource = { id: node.id, img: await loadSourceImage(node) };
       }
       const canvas = $('cvPanoCanvas');
-      const state = pnoInit(canvas, pnoSource.img);
-      if (!state) throw new Error('当前环境不支持 WebGL，无法进行全景浏览');
-      pno = state;
-      if (!pnoBound) {
-        bindPanoEvents(canvas);
-        pnoBound = true;
-      }
-      pnoRender();
-      pno.raf = requestAnimationFrame(pnoLoop);
-      $('cvPanoStatus').textContent = `拖拽旋转 · 滚轮缩放 FOV ${PNO_FOV_MIN}–${PNO_FOV_MAX} · Esc 退出`;
+      viewer.open({
+        canvas,
+        stage,
+        image: panoSource.img,
+        onStatus: (text) => {
+          $('cvPanoStatus').textContent = text;
+        },
+      });
     } catch (err) {
-      pno = null;
       stage.classList.remove('show');
       const message = err && err.message ? err.message : String(err);
       $('panoStatus').textContent = '失败：' + message;
@@ -13968,22 +13795,17 @@
     }
   }
 
+  /* 关闭保持同步返回值：onKey 里是 `if (closePanoView())`，拿到 Promise 会永远为真。
+     模块已注入就交给它拆 GL/RAF，尚未注入（面板刚亮、脚本还在路上）就同步收掉浮层。 */
   function closePanoView() {
     const stage = $('cvPanoView');
     if (!stage || !stage.classList.contains('show')) return false;
-    if (pno) {
-      cancelAnimationFrame(pno.raf);
-      try {
-        if (pno.tex) pno.gl.deleteTexture(pno.tex);
-        pno.gl.deleteProgram(pno.program);
-      } catch {
-        /* 上下文可能已丢失 */
-      }
+    const viewer = window.qfCanvasExt ? window.qfCanvasExt.panoViewer : null;
+    if (!viewer) {
+      stage.classList.remove('show');
+      return true;
     }
-    pno = null;
-    stage.classList.remove('show');
-    $('cvPanoStatus').textContent = '拖拽旋转 · 滚轮缩放 FOV 30–100 · Esc 退出';
-    return true;
+    return viewer.close();
   }
 
   /* ── 分镜组：逐格顺序生成，可按原宫格自动拼接 ── */
@@ -14382,12 +14204,13 @@
   }
 
   /* ── 快捷键 ── */
-  /** 渲染快捷键面板（数据来自 CANVAS_SHORTCUTS） */
-  function renderShortcuts() {
+  /** 渲染快捷键面板（数据来自 canvas/ui-data.js 的 CANVAS_SHORTCUTS） */
+  async function renderShortcuts() {
     const list = document.querySelector('#cvShortcutsPanel .cv-kbd-list');
     if (!list) return;
+    const uiData = await ensureExt('uiData');
     list.textContent = '';
-    CANVAS_SHORTCUTS.forEach((item) => {
+    uiData.CANVAS_SHORTCUTS.forEach((item) => {
       const row = document.createElement('div');
       row.className = 'cv-kbd-row';
       const keys = document.createElement('b');
@@ -14448,9 +14271,10 @@
     $('cvCharPanel').classList.add('show');
   }
 
-  function renderCharPanel() {
+  async function renderCharPanel() {
     const node = chrTarget && cv.nodes.indexOf(chrTarget) >= 0 ? chrTarget : null;
     if (!node) return;
+    const uiData = await ensureExt('uiData');
     $('chrTarget').textContent = '· ' + characterName(node);
     $('chrOutfitName').value = chrDraft.name;
     $('chrOutfitPrompt').value = chrDraft.prompt;
@@ -14503,14 +14327,14 @@
     const grid = $('chrViewList');
     grid.textContent = '';
     const views = characterViews(node);
-    CV_CHAR_VIEWS.forEach((view) => {
+    uiData.CV_CHAR_VIEWS.forEach((view) => {
       const record = views.find((item) => item && item.key === view.key);
       const cell = document.createElement('div');
       cell.className = 'cv-view-cell';
       cell.dataset.view = view.key;
       if (record && record.src) {
         const img = document.createElement('img');
-        img.src = record.src;
+        setThumbSrc(img, record.src);
         img.alt = `${characterName(node)} ${view.label}`;
         img.draggable = false;
         cell.appendChild(img);
@@ -14634,6 +14458,7 @@
     }
     const button = $('chrViewsAll');
     button.disabled = true;
+    const uiData = await ensureExt('uiData');
     const name = characterName(node);
     const anchor = characterAnchor(node);
     const outfit = characterOutfitPrompt(node);
@@ -14643,11 +14468,11 @@
     node.views = [];
     let created = 0;
     try {
-      for (let i = 0; i < CV_CHAR_VIEWS.length; i += 1) {
-        const view = CV_CHAR_VIEWS[i];
+      for (let i = 0; i < uiData.CV_CHAR_VIEWS.length; i += 1) {
+        const view = uiData.CV_CHAR_VIEWS[i];
         const look = [anchor, outfit].filter(Boolean).join('，');
         const prompt = `角色定妆照：${name}${look ? '，' + look : ''}，${view.prompt}；同一角色的五官、发型、服装与比例在各视角保持一致，纯浅灰背景，柔和均匀布光，全身入画，无文字标注`;
-        status.textContent = `正在生成 ${view.label}（${i + 1}/${CV_CHAR_VIEWS.length}）…`;
+        status.textContent = `正在生成 ${view.label}（${i + 1}/${uiData.CV_CHAR_VIEWS.length}）…`;
         const res = await runCloudImageOp('charview', node, {
           prompt,
           allowSubject: true,
@@ -14670,15 +14495,16 @@
       scheduleSave();
       renderCharPanel();
     }
-    if (created === CV_CHAR_VIEWS.length) status.textContent = '四个视角已生成，可以直接合成三视图';
-    else if (created) status.textContent = `已生成 ${created}/${CV_CHAR_VIEWS.length} 个视角（失败原因见上）`;
+    if (created === uiData.CV_CHAR_VIEWS.length) status.textContent = '四个视角已生成，可以直接合成三视图';
+    else if (created) status.textContent = `已生成 ${created}/${uiData.CV_CHAR_VIEWS.length} 个视角（失败原因见上）`;
   }
 
   /** 三视图取 正面 / 侧面 / 背面，缺失时按生成顺序补足三张 */
-  function triViewPicks(node) {
+  async function triViewPicks(node) {
+    const uiData = await ensureExt('uiData');
     const views = characterViews(node).filter((item) => item && item.src);
     const picked = [];
-    CV_CHAR_TRIVIEW.forEach((key) => {
+    uiData.CV_CHAR_TRIVIEW.forEach((key) => {
       const found = views.find((item) => item.key === key);
       if (found) picked.push(found);
     });
@@ -14692,7 +14518,7 @@
     const node = chrTarget && cv.nodes.indexOf(chrTarget) >= 0 ? chrTarget : null;
     const status = $('chrViewStatus');
     if (!node) return;
-    const picks = triViewPicks(node);
+    const picks = await triViewPicks(node);
     if (picks.length < 3) {
       status.textContent = '先按四个视角生成图片，至少三个视角才能合成三视图';
       return toast('至少需要三个视角图');
@@ -14945,11 +14771,12 @@
     $('cvToolboxPanel').classList.add('show');
   }
 
-  function renderToolbox() {
+  async function renderToolbox() {
     const box = $('cvToolboxBody');
     if (!box) return;
+    const uiData = await ensureExt('uiData');
     box.textContent = '';
-    CV_TOOLBOX.forEach((group) => {
+    uiData.CV_TOOLBOX.forEach((group) => {
       const wrap = document.createElement('div');
       wrap.className = 'cv-tb-group';
       const title = document.createElement('div');
@@ -15066,11 +14893,26 @@
   }
 
   /** 渲染面板：缺失项置灰不可点，需后端项只提示原因 */
-  function renderAllFeatures() {
+  async function renderAllFeatures() {
     const box = $('cvAllfBody');
     if (!box) return;
+    const uiData = await ensureExt('uiData');
     box.textContent = '';
-    CV_ALL_FEATURES.forEach((group) => {
+    // 第一组是「新建节点」：清单来自 NODE_TYPE_SPECS，与右键菜单 / 添加节点菜单同源。
+    // 刻意不复用 .cv-allf-group / .cv-allf-item 类：那两组类名是「能力条目」的计数口径
+    // （参照对齐脚本按它们数分组与条数），节点创建不该被算进能力条数
+    const nodeGroup = document.createElement('div');
+    nodeGroup.className = 'cv-allf-nodes';
+    const nodeTitle = document.createElement('div');
+    nodeTitle.className = 'cv-allf-nodes-title';
+    nodeTitle.textContent = '新建节点';
+    const nodeGrid = document.createElement('div');
+    nodeGrid.className = 'cv-allf-nodes-grid';
+    nodeGrid.id = 'cvAllfNodes';
+    nodeGroup.append(nodeTitle, nodeGrid);
+    box.appendChild(nodeGroup);
+    renderNodeSpecList(nodeGrid, 'cv-spec-item');
+    uiData.CV_ALL_FEATURES.forEach((group) => {
       const wrap = document.createElement('div');
       wrap.className = 'cv-allf-group';
       const title = document.createElement('div');
@@ -15090,14 +14932,14 @@
           btn.title = '需要配置生成后端';
           btn.onclick = () => {
             closeAllFeatures();
-            toast(CV_ALLF_CLOUD_REASON[item.name] || item.name + '需要配置生成后端');
+            toast(uiData.CV_ALLF_CLOUD_REASON[item.name] || item.name + '需要配置生成后端');
           };
         } else if (item.act) {
           btn.title = item.act.startsWith('cloud:')
             ? `打开云端图片面板执行${item.name}（走设置 → 模型接入的图片接口）`
             : item.act.startsWith('videoai:')
               ? `打开云端视频面板执行${item.name}（视频 / 语音 / 语言模型接口，未配置时面板会说明）`
-              : (CV_ALLF_ACT_TITLE[item.act] || item.name);
+              : (uiData.CV_ALLF_ACT_TITLE[item.act] || item.name);
           btn.onclick = () => {
             closeAllFeatures();
             allfRun(item);
@@ -15207,7 +15049,8 @@
       box.appendChild(video);
     } else if (src) {
       const img = document.createElement('img');
-      img.src = src;
+      // 分镜板可能同时铺满几十格：滚到视口附近再解码（A6），离开不会销毁已加载结果
+      setThumbSrc(img, src);
       img.alt = (node.title || '分镜') + '缩略图';
       img.draggable = false;
       box.appendChild(img);
@@ -15613,7 +15456,8 @@
         thumb.textContent = '视频';
       } else {
         const img = document.createElement('img');
-        img.src = entry.data.src;
+        // 素材广场一屏几十张卡：进视口附近再加载（A6）
+        setThumbSrc(img, entry.data.src);
         img.alt = entry.name;
         img.draggable = false;
         thumb.appendChild(img);
@@ -15977,7 +15821,19 @@
       fit();
       return;
     }
-    if (!mod && !e.shiftKey && !e.altKey && (e.key === '1' || e.code === 'Digit1' || e.code === 'Numpad1')) {
+    /* 数字键 1–9、0：按 NODE_TYPE_SPECS 的顺序新建节点（A3）。
+       只在画布聚焦、无修饰键、且焦点不在输入框时生效——上面的 editing/typing 已挡掉输入框，
+       这里再挡一次带 Ctrl/Alt/Shift 的组合，避免抢掉 Ctrl+0 缩放这类既有键位。 */
+    if (!mod && !e.shiftKey && !e.altKey && /^[0-9]$/.test(e.key)) {
+      const spec = NODE_TYPE_SPECS.find((item) => item.key === e.key);
+      if (spec) {
+        e.preventDefault();
+        createNodeByType(spec.type);
+        return;
+      }
+    }
+    // 居中到选中节点：从「1」让位给新建文本后迁到 Home
+    if (!mod && e.key === 'Home') {
       e.preventDefault();
       focusSelected();
       return;
@@ -16549,6 +16405,168 @@
 
   function closeSearch() {
     $('cvSearch').classList.remove('show');
+  }
+
+  /* ── Ctrl+K 节点定位（A5）──
+     与顶栏搜索（Ctrl+F，节点 + 素材）分工：这里只找节点，键盘全程可达，
+     Enter 直接把节点居中并高亮 1.2 秒——大画布里「知道名字但找不到」是最常见的动作。
+     Esc 走 qfUi 的统一关闭栈，和 D 组其它浮层保持同一优先级语义。 */
+  let locateRows = [];
+  let locateCursor = 0;
+
+  function locateMatches(keyword) {
+    const key = String(keyword || '').trim().toLowerCase();
+    const rows = [];
+    cv.nodes.forEach((node) => {
+      if (!isNodeVisible(node)) return;
+      const label = node.title || node.name || '';
+      const ty = typeLabel(node.type);
+      const text = String(node.text || node.prompt || '');
+      // 匹配口径：标题包含、类型包含、或正文前缀（前缀命中才放进结果，避免正文里偶然出现的词把列表灌满）
+      const hit = !key
+        || label.toLowerCase().includes(key)
+        || ty.toLowerCase().includes(key)
+        || text.toLowerCase().startsWith(key);
+      if (!hit) return;
+      rows.push({
+        node,
+        ty,
+        label: label || `${ty}节点`,
+        sub: text.replace(/\s+/g, ' ').slice(0, 48),
+      });
+    });
+    return rows.slice(0, 12);
+  }
+
+  function locatePaint(keyword) {
+    const list = $('cvLocateList');
+    if (!list) return;
+    locateRows = locateMatches(keyword);
+    locateCursor = 0;
+    list.textContent = '';
+    if (!locateRows.length) {
+      list.appendChild(ui.empty({ title: '没有匹配的节点', desc: '试试节点标题、类型（如「图片」）或正文开头几个字' }));
+      return;
+    }
+    locateRows.forEach((row, index) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cvl-row' + (index === 0 ? ' on' : '');
+      btn.dataset.index = String(index);
+      const ty = document.createElement('span');
+      ty.className = 'ty';
+      ty.textContent = row.ty;
+      const nm = document.createElement('span');
+      nm.className = 'nm';
+      nm.textContent = row.label;
+      const sub = document.createElement('span');
+      sub.className = 'sub';
+      sub.textContent = row.sub || '';
+      btn.append(ty, nm, sub);
+      btn.onclick = () => locateGo(index);
+      list.appendChild(btn);
+    });
+  }
+
+  function locateMove(step) {
+    if (!locateRows.length) return;
+    locateCursor = (locateCursor + step + locateRows.length) % locateRows.length;
+    const rows = $('cvLocateList').querySelectorAll('.cvl-row');
+    rows.forEach((el, index) => el.classList.toggle('on', index === locateCursor));
+    if (rows[locateCursor]) rows[locateCursor].scrollIntoView({ block: 'nearest' });
+  }
+
+  /** 把节点放到视口正中，并挂 1.2 秒高亮（只是视觉类，不写进节点数据） */
+  function locateGo(index) {
+    const row = locateRows[index] || locateRows[0];
+    if (!row) return;
+    const node = row.node;
+    const box = vp().getBoundingClientRect();
+    const size = nodeSize(node);
+    cv.view.x = box.width / 2 - (node.x + size.w / 2) * cv.view.k;
+    cv.view.y = box.height / 2 - (node.y + size.h / 2) * cv.view.k;
+    applyView();
+    cv.sel = new Set([node.id]);
+    applySelection();
+    const el = nodeEls.get(node.id) || document.querySelector(`.cv-node[data-id="${node.id}"]`);
+    if (el) {
+      el.classList.add('cv-node--flash');
+      clearTimeout(el._flashTimer);
+      el._flashTimer = setTimeout(() => el.classList.remove('cv-node--flash'), 1200);
+    }
+    closeLocate();
+    scheduleSave();
+  }
+
+  function openLocate() {
+    const panel = $('cvLocate');
+    if (!panel) return;
+    panel.classList.add('show');
+    const input = $('cvLocateInput');
+    if (input) {
+      input.value = '';
+      input.focus();
+    }
+    locatePaint('');
+  }
+
+  function closeLocate() {
+    const panel = $('cvLocate');
+    if (panel) panel.classList.remove('show');
+  }
+
+  function locateOpen() {
+    const panel = $('cvLocate');
+    return !!(panel && panel.classList.contains('show'));
+  }
+
+  function bindLocate() {
+    const panel = $('cvLocate');
+    if (!panel) return;
+    const input = $('cvLocateInput');
+    if (input) {
+      input.addEventListener('input', () => locatePaint(input.value));
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          locateMove(1);
+        } else if (event.key === 'ArrowUp') {
+          event.preventDefault();
+          locateMove(-1);
+        } else if (event.key === 'Enter') {
+          event.preventDefault();
+          locateGo(locateCursor);
+        } else if (event.key === 'Escape') {
+          // 输入框自己先吃掉 Esc，避免冒泡到快捷键分支里被当成「取消选择」
+          event.preventDefault();
+          event.stopPropagation();
+          closeLocate();
+        }
+      });
+    }
+    panel.addEventListener('mousedown', (event) => {
+      if (event.target === panel) closeLocate();
+    });
+    if (ui.onEscape) {
+      ui.onEscape(() => {
+        if (!locateOpen()) return false;
+        closeLocate();
+        return true;
+      });
+    }
+    /* Ctrl+K 用捕获阶段接管：studio.js 的全局命令面板在冒泡阶段监听同一个组合键，
+       画布页里要优先给「定位节点」；离开画布页时不拦截，全局面板照旧可用。 */
+    document.addEventListener('keydown', (event) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;
+      const page = $('page-canvas');
+      if (!page || !page.classList.contains('active')) return;
+      const el = document.activeElement;
+      // 输入框内 Ctrl+K 不抢：那里通常是在编辑文本，弹浮层只会打断输入
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+      event.preventDefault();
+      event.stopPropagation();
+      openLocate();
+    }, true);
   }
 
   /* ── 分享：复制摘要 / 导出画布预览图 ── */
@@ -17977,6 +17995,7 @@
     bindMenu();
     bindCanvasMenu();
     bindAddMenu();
+    bindLocate();
     syncTopbarMore();
     document.addEventListener('mousedown', (e) => {
       if (!e.target.closest('.cv-img-pop') && !e.target.closest('.cv-img-pop-btn')) closeImageNodePopovers();
@@ -18419,11 +18438,8 @@
     /* 全景浏览浮层：回正 / 退出（Esc 由 onKey 统一处理） */
     $('cvPanoExit').onclick = closePanoView;
     $('cvPanoReset').onclick = () => {
-      if (!pno) return;
-      pno.yaw = 0;
-      pno.pitch = 0;
-      pno.fov = 75;
-      pnoKick();
+      const viewer = window.qfCanvasExt ? window.qfCanvasExt.panoViewer : null;
+      if (viewer) viewer.reset();
     };
     /* 人像质感 / 打光面板 */
     $('cvRetouchClose').onclick = () => $('cvRetouchPanel').classList.remove('show');

@@ -128,6 +128,8 @@ export class AssistantRuntime {
   private readonly pressure = new Map<string, boolean>();
   /** 专家团注入缓存（C4）：路由判定、知识库预读、岗位块按会话/包/岗位复用 */
   private readonly injectCache = new InjectCache();
+  /** 能力探测缓存：settings.json 的 stat 戳变了才重读，避免每次工具调用都碰磁盘 */
+  private capabilityCache: { stamp: string; image: boolean | null } | null = null;
 
   constructor(private deps: AssistantRuntimeDeps) {}
 
@@ -346,7 +348,7 @@ export class AssistantRuntime {
         const planPath = planDocumentPath(workspace, command.request);
         const pack = this.deps.pack();
         const pluginIds = req.attachments.map((item) => item.pluginId).filter((id): id is string => Boolean(id));
-        const planTools = toolsFor(pack, {
+        const planTools = this.withCapabilityGuard(toolsFor(pack, {
           app: true,
           native: this.deps.nativeTools(),
           extra: [
@@ -354,7 +356,7 @@ export class AssistantRuntime {
             ...integrationAgentTools(pluginIds, this.deps.pluginStatuses(), this.deps.runIntegration),
           ],
           skills: this.deps.skills(),
-        });
+        }));
         const baseIo = {
           isTTY: false,
           print: (text: string) => {
@@ -654,7 +656,7 @@ export class AssistantRuntime {
         };
         const repoMap = buildRepoMap(workspace);
         const role = pack ? `${personaName} · ${pack.displayName} 创作助理` : `${personaName} 创作助理`;
-        const tools = toolsFor(pack, {
+        const tools = this.withCapabilityGuard(toolsFor(pack, {
           app: true,
           native: this.deps.nativeTools(),
           extra: [
@@ -666,7 +668,7 @@ export class AssistantRuntime {
             ),
           ],
           skills: this.deps.skills(),
-        });
+        }));
         const execCtx: ToolContext = {
           root: workspace,
           approval: new Approval(req.permission === 'manual' ? 'ask' : 'auto', (question) => this.deps.ask(question, base)),
@@ -896,14 +898,14 @@ export class AssistantRuntime {
           ...this.deps.mcpTools(),
           ...integrationAgentTools(selectedPlugins, this.deps.pluginStatuses(), this.deps.runIntegration),
         ];
-        const tools = toolsFor(effectivePack, {
+        const tools = this.withCapabilityGuard(toolsFor(effectivePack, {
           // 场景化裁剪：纯问答不带工作台动作与本机控制，创作不带本机控制，
           // 只有明确在说「操作电脑」时才挂原生能力（截屏/鼠标/键盘/窗口）
           app: scene.scene !== 'chat',
           native: scene.scene === 'control' ? this.deps.nativeTools() : [],
           extra: scene.scene === 'chat' ? [] : extra,
           skills: this.deps.skills(),
-        });
+        }));
         const cacheStats = this.injectCache.stats();
         console.log(`[assistant] 场景=${scene.scene}（${scene.reason}）路由=L${route.level}（${route.reason}）工具=${tools.length} 注入缓存=${cacheStats.hits}命中/${cacheStats.misses}未命中`);
         const io = {
@@ -1072,10 +1074,78 @@ export class AssistantRuntime {
     const cfg = this.deps.config(workspace);
     if (model !== 'auto' && model.trim()) cfg.model = model;
     const preset = THINKING_PRESETS[thinking];
-    cfg.maxTurns = preset.maxTurns;
+    cfg.maxTurns = this.maxTurnsFor(preset.maxTurns);
     if (preset.reasoningEffort) cfg.reasoningEffort = preset.reasoningEffort;
     cfg.verifyCommand = null;
     return cfg;
+  }
+
+  /**
+   * 单轮轮次上限（C1）：设置里显式填了就用设置，没填（0/读不到）沿用思考强度的预设值。
+   * 设置项没写进 AssistantSettings 类型，是因为它属于「运行参数」而不是助手偏好；
+   * store 的 settings 合并是按对象展开的，多出来的键会原样保存，旧版本读到时会被忽略。
+   */
+  private maxTurnsFor(preset: number): number {
+    const raw = (this.deps.store.getSettings() as unknown as Record<string, unknown>).assistantMaxTurns;
+    const value = Math.round(Number(raw));
+    return Number.isFinite(value) && value > 0 ? Math.min(value, 200) : preset;
+  }
+
+  /**
+   * 图像接口是否可用（C2）：判定来源与 main.ts 一致（settings.imageKey / apiConfigs.image / 环境变量）。
+   * 设置文件读不到时返回 null＝「判断不出来」，此时绝不拦截工具：宁可放过，不可误杀。
+   */
+  private imageCapability(): boolean | null {
+    const file = path.join(this.deps.store.root, 'settings.json');
+    let stamp = '';
+    try {
+      const stat = fs.statSync(file);
+      stamp = `${stat.size}:${stat.mtimeMs}`;
+    } catch {
+      return null;
+    }
+    if (this.capabilityCache && this.capabilityCache.stamp === stamp) return this.capabilityCache.image;
+    let image: boolean | null = null;
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+      const configs = raw.apiConfigs as Record<string, { apiKey?: string; baseUrl?: string; path?: string }> | undefined;
+      const slot = configs?.image;
+      const slotReady = Boolean(
+        slot
+        && String(slot.apiKey ?? '').trim()
+        && (String(slot.baseUrl ?? '').trim() || String(slot.path ?? '').trim()),
+      );
+      const envKey = String(process.env.AGENT_API_KEY ?? process.env.OPENAI_API_KEY ?? '').trim();
+      image = Boolean(String(raw.imageKey ?? '').trim() || envKey) || slotReady;
+    } catch {
+      image = null;
+    }
+    this.capabilityCache = { stamp, image };
+    return image;
+  }
+
+  /**
+   * 工具层能力闸门（C2）：缺图像接口时在工具执行前直接返回结构化失败，
+   * 避免模型对着「沉默失败」反复重试空转。
+   * 只拦「确定需要图像接口」的动作（工作台的批量生分镜图 / 重拍单镜图），其余一律放过；
+   * 这里包的是 tool.run 外层，注入扫描与循环防护在 agent.ts 里已先行跑完，不受影响。
+   */
+  private withCapabilityGuard(tools: AgentTool[]): AgentTool[] {
+    const runtime = this;
+    return tools.map((tool) => {
+      if (tool.schema?.function?.name !== 'studio_action') return tool;
+      return {
+        ...tool,
+        risk: tool.risk,
+        async run(args: Record<string, unknown>, ctx: ToolContext): Promise<string> {
+          const action = String(args?.action ?? '');
+          if ((action === 'board.images' || action === 'board.shotImage') && runtime.imageCapability() === false) {
+            throw new Error('未配置图像接口，已跳过；可在设置 → 模型接入 配置');
+          }
+          return tool.run(args, ctx);
+        },
+      };
+    });
   }
 
   /** 计划批准闸门：等待用户回答；运行被取消时返回 null。 */

@@ -140,15 +140,37 @@ function tlSave(force) {
 }
 
 /* ── 渲染 ── */
+
+/**
+ * 空态用 qfUi 的工厂渲染：插画与「标题 + 说明」层级和其它页一致，不再是一行灰字。
+ * 只在文案变化时重建——时间线重绘很频繁，每次拆 DOM 会白白丢掉焦点与过渡。
+ */
+function tlPaintHint(visible, title, desc) {
+  const host = $('tlHint');
+  if (!host) return;
+  host.style.display = visible ? 'block' : 'none';
+  if (!visible) return;
+  const key = `${title}|${desc}`;
+  if (host.dataset.hintKey === key) return;
+  host.dataset.hintKey = key;
+  host.textContent = '';
+  const factory = window.qfUi;
+  if (factory && typeof factory.empty === 'function') {
+    host.appendChild(factory.empty({ illu: 'empty-timeline', cls: 'is-flat', title, desc }));
+    return;
+  }
+  const line = document.createElement('div');
+  line.textContent = title;
+  host.appendChild(line);
+}
+
 function tlPaint() {
   const rows = $('tlRows');
   if (!rows) return;
   rows.innerHTML = '';
-  const hint = $('tlHint');
   if (!state.current || !tl.data) {
     $('tlMeta').textContent = '先在「项目」里打开项目';
-    hint.style.display = 'block';
-    hint.textContent = '先打开项目，再把素材加到 V1';
+    tlPaintHint(true, '先打开项目，再把素材加到 V1', '在「项目」页打开或新建项目后，时间线才能落素材');
     $('tlRuler').innerHTML = '';
     tlDrawPlayhead();
     tlSyncInspector();
@@ -159,8 +181,7 @@ function tlPaint() {
   const width = Math.max(760, span * tl.zoom + 240);
   $('tlMeta').textContent = `${state.current.name} · ${duration.toFixed(1)} 秒 · ${tl.data.size} · ${tl.data.fps}fps`;
   const empty = tl.data.tracks.every((track) => !track.clips.length);
-  hint.style.display = empty ? 'block' : 'none';
-  if (empty) hint.textContent = '点右上「＋ 素材」加入画面/声音，或「按分镜重排」自动铺';
+  tlPaintHint(empty, '点右上「＋ 素材」加入画面/声音，或「按分镜重排」自动铺', 'V1 主画面、S2 叠加、S1 字幕与 A1–A3 声音按轨道分工');
   const proxyBtn = $('tlProxy');
   if (proxyBtn) {
     proxyBtn.textContent = tl.proxy ? '代理预览：开' : '代理预览：关';

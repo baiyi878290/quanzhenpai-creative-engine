@@ -538,6 +538,25 @@
     -webkit-mask-image:radial-gradient(closest-side,#000 54%,transparent 100%);
     mask-image:radial-gradient(closest-side,#000 54%,transparent 100%)}
 
+  /* ── qfUi 空态 / 加载态 / 失败态 ──
+     三态共用一套排版：标题是原页面文案（保留各自语义），说明补上下文，按钮给下一步入口。 */
+  .ui-empty-title{font-size: var(--fs-md);color:var(--gray-200);line-height:1.6}
+  .ui-empty-desc{font-size: var(--fs-sm);color:var(--muted);line-height:1.6;max-width:52ch}
+  .ui-empty-actions{display:flex;flex-wrap:wrap;gap: var(--space-4);justify-content:center;margin-top: var(--space-2)}
+  .empty--illu .ui-empty-title,.empty--illu .ui-empty-desc{max-width:46ch}
+  /* 表格/列表单元格里的空态去掉外框，避免在已有边框里再套一层 */
+  .empty.is-flat{border:none;background:none;padding:18px}
+  /* 列表列（MCP / 授权 / 下载）里的空态压矮，不抢右侧表单的视线 */
+  .cmd-list > .empty{padding:18px 14px}
+  .ui-loading{display:flex;align-items:center;gap: var(--space-4);padding:14px 12px;color:var(--muted);font-size: var(--fs-sm)}
+  .ui-spin{width:14px;height:14px;flex:none;border-radius:50%;border:2px solid var(--line);border-top-color:var(--accent);animation:uiSpin .7s linear infinite}
+  @keyframes uiSpin{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion: reduce){.ui-spin{animation:none;border-top-color:var(--accent)}}
+  .ui-error{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap: var(--space-4);padding:14px 16px;border:1px solid var(--danger-line);
+    background:var(--danger-wash);border-radius:var(--r-card);color:var(--danger-ink-muted);font-size: var(--fs-sm);line-height:1.6}
+  .ui-error-text{flex:1 1 220px;min-width:0;word-break:break-word}
+  .ui-error .ui-retry{flex:none;padding: var(--space-2) var(--space-6)}
+
   /* 通用卡片/表格 */
   .card{background:var(--card);backdrop-filter:blur(var(--glass-blur)) saturate(1.15);border:1px solid var(--border);border-radius:var(--r-card);padding:14px;
     box-shadow:inset 0 1px 0 rgba(255,255,255,.045),0 18px 40px rgba(0,0,0,.32)}
@@ -1211,6 +1230,30 @@
   .seg-btn.active{background:var(--gray-650);color:var(--gray-0)}
   .cv-zoom{position:absolute;right:14px;top:12px;font:var(--cv-font-xs) var(--mono,Consolas);color:var(--muted);background:var(--cv-panel-veil);border:1px solid var(--line);border-radius:6px;padding: var(--space-1) var(--space-4);z-index:5}
   .cv-empty{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);color:var(--gray-500);font-size: var(--fs-base);text-align:center;pointer-events:none;z-index:2}
+  /* 空画布起步卡片：三张卡横排，pointer-events 单独打开（父层是 none，否则点不到） */
+  .cv-empty-cards{position:absolute;left:50%;top:38%;transform:translate(-50%,-50%);display:none;grid-template-columns:repeat(3,minmax(160px,200px));gap:10px;z-index:3}
+  .cv-empty-cards.show{display:grid}
+  .cv-empty-cards .empty{pointer-events:auto;padding:16px 14px;text-align:left;border-color:var(--cv-border);background:var(--cv-panel-veil);cursor:default}
+  .cv-empty-cards .ui-empty-title{font-size: var(--fs-md);color:var(--cv-text)}
+  .cv-empty-cards .ui-empty-desc{font-size: var(--fs-xs);color:var(--cv-text-dim);line-height:1.5;margin:4px 0 10px}
+  .cv-empty-cards .ui-empty-actions{margin:0}
+  /* 节点卡顶部的能力提示：缺接口时的一条黄色条，点一下跳设置 → 模型接入 */
+  .cv-cap-hint{display:flex;align-items:center;gap:6px;margin:0 8px 6px;padding:4px 8px;border-radius:6px;font-size: var(--fs-xs);line-height:1.35;color:#f0c674;background:rgba(240,198,116,.12);border:1px solid rgba(240,198,116,.34);cursor:pointer;user-select:none}
+  .cv-cap-hint:hover{background:rgba(240,198,116,.2)}
+  .cv-cap-goconf{margin-left:8px;padding:2px 10px;font-size: var(--fs-xs)}
+  /* Ctrl+K 节点定位浮层 */
+  .cv-locate{position:absolute;inset:0;display:none;z-index: var(--z-search);background:rgba(8,8,8,.45)}
+  .cv-locate.show{display:block}
+  .cvl-box{width:min(520px,calc(100% - 90px));margin:88px auto 0;background:var(--cv-panel-veil);border:1px solid var(--cv-border);border-radius:12px;box-shadow: var(--shadow-e4);overflow:hidden}
+  .cvl-box input{width:100%;background:none;border:none;outline:none;color:var(--gray-50);font-size: var(--fs-md);padding:10px 14px;border-bottom:1px solid var(--gray-650)}
+  .cvl-list{max-height:300px;overflow:auto;padding:6px}
+  .cvl-row{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:6px 8px;border-radius: var(--cv-radius-md);font-size: var(--fs-base);color:var(--gray-100)}
+  .cvl-row:hover,.cvl-row.on{background:var(--gray-700)}
+  .cvl-row .ty{font-size: var(--fs-2xs);color:var(--gold);border:1px solid var(--gold-line);border-radius:5px;padding: var(--space-1) var(--space-2);flex:none}
+  .cvl-row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .cvl-row .sub{font-size: var(--fs-xs);color:var(--gray-400);max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  /* Ctrl+K 定位后的高亮：1.2 秒后由 JS 摘掉类名 */
+  .cv-node--flash{outline:2px solid var(--gold);outline-offset:2px;box-shadow:0 0 0 4px rgba(201,169,78,.18)}
   .cv-gen{position:absolute;right:12px;top:12px;bottom:66px;width:302px;background:var(--cv-panel-veil);border:1px solid var(--line);border-radius:12px;display:none;flex-direction:column;overflow:hidden;z-index:6}
   .cv-gen.show{display:flex}
   .cv-gen-body{padding: var(--space-6);overflow:auto}
@@ -1226,6 +1269,10 @@
   .cv-marquee{position:absolute;border:1px solid #6f8fc9;background:rgba(111,143,201,.14);pointer-events:none;z-index:4;border-radius:2px}
   .cv-menu{position:absolute;display:none;flex-direction:column;min-width:132px;padding:4px;background:var(--cv-panel);border:1px solid var(--cv-border);border-radius:var(--cv-radius-md);box-shadow: var(--shadow-e2);z-index: var(--z-menu)}
   .cv-menu.show{display:flex}
+  /* 菜单里由常量生成的清单容器：竖向排列，按钮样式复用 .cv-menu button */
+  .cv-cm-group{display:flex;flex-direction:column}
+  /* 常量清单的分组标题：节点右键菜单与画布空白菜单共用同一套排版 */
+  .cv-menu .cv-add-group{font-size: var(--fs-2xs);color:var(--cv-text-dim);padding:4px 8px 2px}
   .cv-menu button{text-align:left;padding: var(--space-3) var(--space-5);border-radius:5px;font-size: var(--fs-base);color:var(--gray-100)}
   .cv-menu button:hover{background:var(--gray-650)}
   .cv-menu button.danger{color:var(--danger-ink-muted-on-dark)}
@@ -1465,9 +1512,10 @@
   .tl-top{display:grid;grid-template-columns:1fr 252px;gap: var(--space-6);margin-bottom: var(--space-6)}
   .tl-preview{position:relative;height:252px;border:1px solid var(--border);border-radius:var(--r-card);background:var(--gray-950);display:grid;place-items:center;overflow:hidden}
   .tl-preview img,.tl-preview video{max-width:100%;max-height:100%;object-fit:contain}
-  .tl-hint{position:absolute;color:#5f5f5f;font-size: var(--fs-base);display:flex;flex-direction:column;align-items:center;gap: var(--space-4)}
-  /* timeline.js 会把 hint 强制设成 display:block，伪元素需显式块化，否则宽高失效 */
-  .tl-hint::before{content:'';display:block;flex:none;width:160px;height:103px;background:var(--empty-img) center/contain no-repeat;opacity:.85}
+  /* 时间线空态容器：插画与文案改由 qfUi.empty 渲染（见 timeline.js），
+     这里只保留定位，不再自带 ::before 图，否则会和空态的插画叠成两张。 */
+  .tl-hint{position:absolute;color:var(--muted);font-size: var(--fs-base);display:flex;flex-direction:column;align-items:center;gap: var(--space-4)}
+  .tl-hint .empty{background:none;border:none}
   .tl-time{position:absolute;left:10px;bottom:9px;font:11px/1 Consolas,monospace;color:var(--gray-200);background:rgba(0,0,0,.55);border-radius:5px;padding: var(--space-2) var(--space-3)}
   .tl-play{position:absolute;right:10px;bottom:9px;display:flex;gap: var(--space-3)}
   .tl-play .btn{padding: var(--space-1) var(--space-4);font-size: var(--fs-sm)}
@@ -1643,6 +1691,12 @@
   .cv-allf-item{text-align:left;font-size: var(--fs-sm);color:var(--sub);padding: var(--space-4) var(--space-5);border:1px solid var(--border);border-radius:var(--cv-radius-md);background:transparent;cursor:pointer;transition:background var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease)}
   .cv-allf-item:hover:not([aria-disabled="true"]){background:var(--state-hover);color:var(--text)}
   .cv-allf-item[aria-disabled="true"]{opacity:.4;color:var(--muted);cursor:not-allowed}
+  /* 「新建节点」组：与能力条目分开的类名，能力条目的分组 / 条数统计不受它影响 */
+  .cv-allf-nodes{margin-bottom: var(--space-5)}
+  .cv-allf-nodes-title{font-size: var(--fs-xs);color:var(--muted);letter-spacing:.4px;margin-bottom: var(--space-3)}
+  .cv-allf-nodes-grid{display:grid;grid-template-columns:1fr 1fr;gap: var(--space-3)}
+  .cv-spec-item{text-align:left;font-size: var(--fs-sm);color:var(--sub);padding: var(--space-4) var(--space-5);border:1px solid var(--border);border-radius:var(--cv-radius-md);background:transparent;cursor:pointer;transition:background var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease)}
+  .cv-spec-item:hover{background:var(--state-hover);color:var(--text)}
   /* 角色造型室 / 剧本设定器 / 工具箱 */
   .cv-panel .cv-row{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
   .cv-outfit-list{margin-top:8px;display:flex;flex-direction:column;gap:6px}
@@ -1766,6 +1820,35 @@
     body.agent-open{grid-template-columns:176px 1fr 286px}
     .agent-panel{width:286px}
   }
+  /* ── 窄窗适配 ──
+     <1100px 侧栏收成图标栏（靠 title 悬停提示补回文字），<900px 助手改为右侧抽屉。
+     全部走媒体查询，不做 JS 布局计算；studio.js 只额外打 body.is-narrow 标记供跨模块判断。 */
+  @media (max-width:1100px){
+    body{grid-template-columns:60px minmax(0,1fr)}
+    body.agent-open{grid-template-columns:60px 1fr 286px}
+    aside{padding-left:4px;padding-right:4px}
+    aside .brand{justify-content:center;padding: var(--space-3) 0 var(--space-4)}
+    aside .brand-logo,aside .brand-sub{display:none}
+    aside .brand .plus{margin-left:0}
+    #nav .nav-item{justify-content:center;padding:0;font-size:0;gap:0}
+    #nav .nav-item .ico{width:17px;height:17px}
+    #nav .nav-group{display:flex;justify-content:center;font-size:0;margin: var(--space-5) 0 var(--space-2)}
+    #nav .nav-group.is-collapsible{gap:0}
+    .side-foot .nav-item{justify-content:center;padding:0;font-size:0;gap:0}
+    .side-foot .user-row{justify-content:center;padding: var(--space-3) 0}
+    .side-foot .user-row span{display:none}
+  }
+  @media (max-width:900px){
+    /* 抽屉态不再给助手留列，面板脱离 grid 从右侧滑出，Esc 由 qfUi 的关闭栈处理 */
+    body.is-narrow.agent-open{grid-template-columns:60px minmax(0,1fr)}
+    .agent-panel{position:fixed;top:0;right:0;height:100vh;width:min(392px,88vw);border-left:1px solid var(--gray-600);
+      transform:translateX(100%);transition:transform .22s var(--ease);box-shadow:-18px 0 44px rgba(0,0,0,.45)}
+    .agent-panel.show{transform:none}
+    .assistant-resizer{display:none}
+  }
+  @media (max-width:900px) and (prefers-reduced-motion:reduce){
+    .agent-panel{transition:none}
+  }
   .agent-head{display:flex;align-items:center;gap: var(--space-4);padding: var(--space-5) var(--space-6);border-bottom:1px solid var(--border);font-size: var(--fs-base)}
   .agent-head .st{font-size: var(--fs-xs);color:var(--muted);margin-left:auto}
   .agent-body{flex:1;overflow:auto;padding: var(--space-5) var(--space-6);font-size: var(--fs-base);line-height:1.6}
@@ -1847,16 +1930,35 @@
   .srt-view{width:100%;min-height:170px;resize:vertical;background:var(--gray-950);border:1px solid var(--border);border-radius:8px;padding:8px 10px;color:#c9d1d9;font:11.5px/1.6 Consolas,monospace;outline:none;white-space:pre-wrap}
   .s-actions{display:flex;gap: var(--space-4);margin-top: var(--space-5);flex-wrap:wrap}
   .status{font-size: var(--fs-sm);color:var(--muted);line-height:1.5}
-  .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:var(--gray-700);border:1px solid var(--gray-600);color:#e5e5e5;font-size: var(--fs-base);padding: var(--space-4) var(--space-8);border-radius:999px;opacity:0;transition:opacity .18s;pointer-events:none;z-index: var(--z-toast)}
+  .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:var(--gray-700);border:1px solid var(--gray-600);color:#e5e5e5;font-size: var(--fs-base);padding: var(--space-4) var(--space-8);border-radius:999px;opacity:0;transition:opacity .18s;pointer-events:none;z-index:var(--z-toast);max-width:min(560px,calc(100vw - 48px));text-align:center;line-height:1.55}
   .toast.show{opacity:1}
+  /* 分级：error 换成告警配色并允许点掉——失败信息留 4 秒，挡住界面时读者可以立刻收起 */
+  .toast[data-kind="error"]{background:var(--danger-wash);border-color:var(--danger-line);color:var(--danger-ink-muted);border-radius:var(--r-card);padding: var(--space-5) var(--space-8)}
+  .toast[data-kind="info"]{border-color:var(--line)}
+  .toast.is-closable{pointer-events:auto;cursor:pointer}
+  .toast.is-closable:hover{border-color:var(--danger-ink)}
 
   /* 设置中心 */
   .settings-sheet{width:min(960px,calc(100vw - 48px));height:min(720px,calc(100vh - 48px));max-height:720px;padding:0;overflow:hidden;display:grid;grid-template-columns:200px minmax(0,1fr)}
-  .settings-nav{min-width:0;background:var(--main);border-right:1px solid var(--border);padding:20px 10px 12px;overflow:auto}
-  .settings-nav-title{padding:0 12px 16px;font-size: var(--fs-2xl);font-weight:600;letter-spacing:.3px}
+  /* 左栏两级结构：标题 + 搜索框 + 可滚动的「分组标题 / 组内条目」，滚动只发生在组列表里 */
+  .settings-nav{display:flex;flex-direction:column;min-width:0;background:var(--main);border-right:1px solid var(--border);padding:20px 10px 12px;overflow:hidden}
+  .settings-nav-title{padding:0 12px 12px;font-size: var(--fs-2xl);font-weight:600;letter-spacing:.3px}
+  .settings-nav-search{display:block;padding:0 4px 10px}
+  .settings-nav-search input{width:100%;height:30px;border-radius:8px;background:var(--field-bg);border:1px solid var(--field-border);color:var(--text);font-size: var(--fs-sm);padding:0 10px;font-family:inherit}
+  .settings-nav-search input:focus{outline:none;border-color:var(--accent-strong);box-shadow:0 0 0 3px var(--ring)}
+  .settings-nav-scroll{flex:1;min-height:0;overflow:auto}
+  .settings-nav-group{margin-bottom: var(--space-3)}
+  .settings-group-head{display:flex;align-items:center;width:100%;height:26px;padding:0 12px;border-radius:6px;color:var(--muted);font-size: var(--fs-xs);letter-spacing:.4px;text-align:left}
+  .settings-group-head:hover{background:var(--card-hi);color:var(--text)}
+  .settings-group-head i{margin-left:auto;font-style:normal;transition:transform var(--dur-fast) var(--ease)}
+  .settings-nav-group.collapsed .settings-group-head i{transform:rotate(-90deg)}
+  .settings-nav-group.collapsed .settings-group-body{display:none}
   .settings-nav-item{display:flex;align-items:center;gap: 8px;width:100%;height:38px;padding:0 12px;border-radius:8px;color:var(--sub);text-align:left;font-size: var(--fs-base);margin-bottom: 2px}
   .settings-nav-item:hover{background:var(--card-hi);color:var(--text)}
   .settings-nav-item.active{background:var(--card);color:var(--text);box-shadow:inset 2px 0 0 var(--accent)}
+  .settings-nav-item mark{background:color-mix(in srgb,var(--accent) 38%,transparent);color:inherit;border-radius:3px;padding:0 1px}
+  .settings-nav-hit{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size: var(--fs-xs)}
+  .settings-nav-item[hidden]{display:none}
   .settings-main{display:flex;flex-direction:column;min-width:0;overflow:hidden;background:var(--panel)}
   .settings-top{display:flex;align-items:center;gap: var(--space-6);padding: 18px var(--space-12);border-bottom:1px solid var(--border);flex:none}
   .settings-top h3{margin:0;font-size: var(--fs-xl)}
@@ -1888,6 +1990,32 @@
   .settings-input[aria-invalid="true"]:focus,.settings-select[aria-invalid="true"]:focus{box-shadow:0 0 0 3px rgba(248,113,113,.28)}
   .settings-error{display:block;margin-top: var(--space-2);font-size: var(--fs-xs);line-height:1.5;color:var(--red)}
   .settings-hint{display:block;margin-top: var(--space-2);font-size: var(--fs-xs);line-height:1.5;color:var(--muted)}
+  /* ── 生效方式与前置条件 ──
+     每页顶部一行说清「改完算不算数」，控件右侧只给「需重启 / 需配置」两种徽标：
+     立即生效是默认情况，全都标一遍反而让真正的成本被淹没。 */
+  .settings-effect{display:flex;align-items:center;gap: var(--space-3);margin:0 0 12px;padding: var(--space-3) var(--space-5);border-radius:8px;
+    background:var(--card);border:1px solid var(--border);color:var(--muted);font-size: var(--fs-xs);line-height:1.6}
+  .settings-effect b{font-weight:600;color:var(--text)}
+  .settings-effect[data-effect="restart"]{color:var(--warning-ink);border-color:color-mix(in srgb,var(--warning-ink) 45%,var(--border))}
+  .settings-effect[data-effect="external"]{color:var(--accent-ink);border-color:var(--accent-line)}
+  .settings-effect[data-effect="restart"] b,.settings-effect[data-effect="external"] b{color:inherit}
+  /* 其余生效方式的补注：跟着主说明读，不抢视线 */
+  .settings-effect .settings-effect-extra{color:var(--muted);font-size: var(--fs-2xs)}
+  .settings-badge.effect{font-size: var(--fs-2xs)}
+  .settings-badge.effect.restart{color:var(--warning-ink);border-color:color-mix(in srgb,var(--warning-ink) 45%,var(--border))}
+  .settings-badge.effect.external{color:var(--accent-ink);border-color:var(--accent-line)}
+  /* 「恢复默认」只在 hover / 键盘聚焦时露头：常显会把每行右侧挤成一排按钮 */
+  .settings-reset{flex:none;width:22px;height:22px;padding:0;border-radius:6px;color:var(--muted);font-size: var(--fs-sm);line-height:1;opacity:0;transition:opacity var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease)}
+  .settings-row:hover .settings-reset,.settings-row:focus-within .settings-reset,
+  .settings-field:hover .settings-reset,.settings-field:focus-within .settings-reset,.settings-reset:focus-visible{opacity:1}
+  .settings-reset:hover{background:var(--card-hi);color:var(--text)}
+  .settings-reset.is-confirm{width:auto;padding:0 6px;opacity:1;color:var(--warning-ink);border:1px solid color-mix(in srgb,var(--warning-ink) 45%,var(--border))}
+  /* 皮肤墙这类没有行 hover 的控件，恢复入口常显，否则永远点不到 */
+  .settings-reset.is-always{opacity:1}
+  .settings-page-reset{display:flex;justify-content:flex-end;gap: var(--space-4);margin: var(--space-2) 0 var(--space-6)}
+  .settings-page-reset .btn{padding: var(--space-2) var(--space-6);font-size: var(--fs-sm)}
+  .settings-gate{margin: var(--space-3) 0 0;font-size: var(--fs-xs);line-height:1.6;color:var(--warning-ink)}
+  .settings-gate b{font-weight:600}
   .settings-switch{position:relative;display:inline-block;width:38px;height:22px;flex:none}
   .settings-switch input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer;z-index:1}
   .settings-switch span{position:absolute;inset:0;border-radius:999px;background:var(--ctl-active);border:1px solid var(--ctl-border-strong);transition:background var(--dur) var(--ease),border-color var(--dur) var(--ease)}
@@ -1967,8 +2095,7 @@
   :root[data-theme="light"] .tpl .bg--cover{opacity:0;filter:none}
   :root[data-theme="light"] .tpl:hover .bg--cover{opacity:.16}
   /* 空态插画同理：深底图在浅色页面上像黑补丁，反相后融进米白底；剧本编辑区本身是深色，保持原样 */
-  :root[data-theme="light"] .empty--illu::before,
-  :root[data-theme="light"] .tl-hint::before{filter:invert(1) sepia(.9) saturate(2.2) hue-rotate(5deg)}
+  :root[data-theme="light"] .empty--illu::before{filter:invert(1) sepia(.9) saturate(2.2) hue-rotate(5deg)}
   :root[data-theme="light"] .script-empty::before{filter:none}
   :root[data-theme="light"] .pcard .thumb,:root[data-theme="light"] .proj .thumb{background:linear-gradient(150deg,var(--gray-50),#e5e5e0);color:#92928b}
   :root[data-theme="light"] .entry:hover,:root[data-theme="light"] .pill:hover,:root[data-theme="light"] .chip-btn:hover{background:var(--gray-50);color:#3d3420}
@@ -2353,6 +2480,53 @@
   .skin-card.on .skin-on{display:block}
 </style>
 <link rel="stylesheet" href="./assistant.css" />
+<!-- 助手 C 组 UX 增补：只补新类，不改 assistant.css 里既有规则（放在其后面，新增类的同名覆盖也有序） -->
+<style id="assistantUxStyles">
+  /* C6 输入框上方常驻提示行：@ 与 / 是可点按钮，不再是死文案 */
+  .assistant-hint-row{display:flex;align-items:center;gap:var(--space-2);padding:0 var(--space-2) var(--space-1);color:var(--muted);font-size:var(--fs-2xs)}
+  .assistant-hint-text{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+  .assistant-hint-chip{min-width:18px;height:18px;padding:0 5px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--card);color:var(--sub);font-size:var(--fs-2xs);line-height:16px;cursor:pointer}
+  .assistant-hint-chip:hover{border-color:var(--accent-line);color:var(--accent-ink)}
+  .assistant-hint-key{padding:0 4px;border:1px solid var(--border);border-radius:4px;background:var(--card);color:var(--sub)}
+
+  /* 空态：能力自检 + 空态说明 + 示例问题，纵向排布 */
+  .assistant-empty-stack{display:flex;flex-direction:column;gap:var(--space-4);padding-bottom:var(--space-6)}
+  .assistant-capability{max-width:310px;margin:0 auto;padding:var(--space-4) var(--space-5);border:1px solid var(--border);border-radius:var(--r-card);background:var(--card);text-align:left}
+  .assistant-capability-head{margin-bottom:var(--space-2);color:var(--sub);font-size:var(--fs-2xs);letter-spacing:.04em}
+  .assistant-capability-list{display:flex;flex-direction:column;gap:3px}
+  .assistant-capability-row{display:flex;align-items:center;gap:6px;font-size:var(--fs-xs);color:var(--sub)}
+  .assistant-capability-row.missing{margin-top:2px}
+  .assistant-capability-mark{width:14px;text-align:center;color:var(--muted)}
+  .assistant-capability-mark.ok{color:var(--accent-ink)}
+  .assistant-capability-mark.missing{color:var(--danger-ink)}
+  .assistant-capability-name{flex:none;color:var(--text)}
+  .assistant-capability-value{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+  .assistant-capability-go{margin-left:auto;flex:none;padding:1px 8px;border:1px solid var(--accent-line);border-radius:var(--r-sm);background:var(--accent-soft,var(--card));color:var(--accent-ink);font-size:var(--fs-2xs);cursor:pointer}
+  .assistant-examples{display:flex;flex-direction:column;gap:var(--space-2);max-width:310px;margin:0 auto}
+  .assistant-example{padding:var(--space-3) var(--space-4);border:1px dashed var(--border);border-radius:var(--r-ctrl);background:transparent;color:var(--sub);font-size:var(--fs-sm);text-align:left;cursor:pointer}
+  .assistant-example:hover{border-color:var(--accent-line);color:var(--text);background:var(--card)}
+
+  /* C1 失败动作行 */
+  .assistant-failure{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;margin:0 0 var(--space-2)}
+  .assistant-failure-btn{padding:2px 10px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--card);color:var(--sub);font-size:var(--fs-xs);cursor:pointer}
+  .assistant-failure-btn:hover{border-color:var(--accent-line);color:var(--text)}
+  .assistant-failure-btn.primary{border-color:var(--accent-line);color:var(--accent-ink)}
+  .assistant-failure-hint{color:var(--muted);font-size:var(--fs-2xs)}
+
+  /* C3 工具行：参数摘要 + 失败首行 + 超长输出提示 */
+  .assistant-panel .assistant-tool-args{overflow:hidden;color:var(--muted);font-size:var(--fs-2xs);text-overflow:ellipsis;white-space:nowrap}
+  .assistant-panel .assistant-tool-call.failed{border-color:var(--danger-line)}
+  .assistant-panel .assistant-tool-call.failed .assistant-tool-title{color:var(--danger-ink)}
+  .assistant-panel .assistant-tool-call .assistant-tool-error{grid-column:1/-1;overflow:hidden;color:var(--danger-ink-muted);font-size:var(--fs-2xs);text-overflow:ellipsis;white-space:nowrap}
+  .assistant-tool-more{color:var(--muted);font-size:var(--fs-2xs)}
+
+  /* C5 虚拟滚动占位：只撑高度，不参与任何交互 */
+  .assistant-vpad{width:100%;pointer-events:none}
+
+  /* C4 就地重命名与二次确认 */
+  .assistant-history-rename{width:100%;padding:1px 6px;border:1px solid var(--accent-line);border-radius:var(--r-sm);background:var(--main);color:var(--text);font-size:var(--fs-base)}
+  .assistant-history-actions button.confirm{border-color:var(--danger-line);color:var(--danger-ink)}
+</style>
 </head>
 <body>
   <!-- 自绘玻璃标题栏：系统标题栏已由 titleBarStyle:hidden 移除，拖动与窗口控制都在这里 -->
@@ -2596,7 +2770,7 @@
         <div class="tl-preview">
           <img id="tlStill" alt="" style="display:none" />
           <video id="tlVideo" muted playsinline style="display:none"></video>
-          <div class="tl-hint" id="tlHint" style="--empty-img:url('./assets/ui/empty/empty-timeline.webp')">先打开项目，再把素材加到 V1</div>
+          <div class="tl-hint" id="tlHint"></div>
           <div class="tl-sub" id="tlSub"></div>
           <div class="tl-time" id="tlTime">00:00.0</div>
           <div class="tl-play">
@@ -2915,10 +3089,10 @@
         <div class="page-title">目录授权</div>
         <div class="page-desc">Agent 默认只能读写工作区；其它目录必须在这里显式授权，可随时撤销</div>
         <div class="cmd-head-ops">
-          <select class="settings-input" id="grantMode" title="访问档位">
-            <option value="workspace-only">仅工作区</option>
-            <option value="granted">工作区 + 已授权</option>
-            <option value="all">全部放行</option>
+          <select class="settings-input" id="grantMode" title="访问档位：三档措辞与助手「权限」一致，这里管能读写哪些目录">
+            <option value="workspace-only">仅工作区（最严格）</option>
+            <option value="granted">工作区 + 已授权（中等）</option>
+            <option value="all">全部放行（最宽松）</option>
           </select>
         </div>
       </div>
@@ -2949,7 +3123,7 @@
             <button class="btn" id="grantAdd">添加授权</button>
             <button class="btn danger" id="grantClear">清空全部</button>
           </div>
-          <div class="cmd-empty" id="grantHint">「仅工作区」档位下，已授权目录一律失效。</div>
+          <div class="cmd-empty" id="grantHint">「仅工作区」档位下，已授权目录一律失效。三档措辞与助手「权限」相同（最严格 / 中等 / 最宽松），区别在于这边管能读写哪些目录，助手那三档管动手前要不要先问你。不同：改这里不用重启，下一次工具调用即按新档位判定。</div>
         </div>
       </div>
     </section>
@@ -3083,6 +3257,8 @@
           <button class="cv-mini-close" id="cvMiniClose" type="button" title="收起小地图" aria-label="收起小地图">✕</button>
         </div>
         <div class="cv-empty" id="cvEmpty">双击空白处可添加节点（或右键空白打开画布菜单）；也可在下方输入提示词直接生成</div>
+        <!-- 空画布起步卡片：由 canvas.js 的 syncEmptyCards 生成，有节点即整体隐藏 -->
+        <div class="cv-empty-cards" id="cvEmptyCards"></div>
 
         <div class="cv-topbar">
           <button class="cv-tb-home" id="cvHome" title="返回首页">◀</button>
@@ -3278,6 +3454,8 @@
           <button data-act="del" class="danger" title="删除节点">删除</button>
         </div>
 
+        <!-- 节点右键菜单：对齐 / 分布两组由 canvas.js 按 ALIGN_ACTIONS 的 group 生成，
+             多选时才能用（不足 2 个置灰，分布要 3 个）——不再只是画布空白菜单里才有 -->
         <div class="cv-menu" id="cvMenu">
           <button data-act="rename">重命名</button>
           <button data-act="copy">创建副本</button>
@@ -3288,6 +3466,11 @@
           <button data-act="ungroup">取消编组</button>
           <button data-act="tag">添加标签</button>
           <button data-act="lock">锁定节点</button>
+          <div class="sep"></div>
+          <div class="cv-add-group">对齐</div>
+          <div class="cv-cm-group" id="cvNodeAlign"></div>
+          <div class="cv-add-group">分布</div>
+          <div class="cv-cm-group" id="cvNodeDist"></div>
           <div class="sep"></div>
           <button data-act="focus">聚焦选中内容</button>
           <button data-act="refs">查看引用节点</button>
@@ -3300,8 +3483,13 @@
           <button data-act="del" class="danger">删除</button>
         </div>
 
-        <!-- 画布空白右键菜单 -->
+        <!-- 画布空白右键菜单：新建节点 / 对齐分布清单由 canvas.js 按 NODE_TYPE_SPECS、ALIGN_ACTIONS 生成 -->
         <div class="cv-menu" id="cvCanvasMenu">
+          <div class="cv-add-group">新建节点</div>
+          <div class="cv-cm-group" id="cvCanvasNew"></div>
+          <div class="cv-add-group">对齐 / 分布</div>
+          <div class="cv-cm-group" id="cvCanvasAlign"></div>
+          <div class="sep"></div>
           <button data-canvas-act="newnode">在此新建图片节点</button>
           <button data-canvas-act="paste">粘贴</button>
           <button data-canvas-act="all">全选</button>
@@ -3313,24 +3501,14 @@
           <button data-canvas-act="shortcuts">快捷键</button>
         </div>
 
-        <!-- 添加节点菜单：双击画布空白处呼出，位置跟随鼠标 -->
+        <!-- 添加节点菜单：双击画布空白处呼出，位置跟随鼠标；节点清单同样由 NODE_TYPE_SPECS 生成 -->
         <div class="cv-menu" id="cvAddMenu" aria-label="添加节点">
-          <div class="cv-add-group">内容</div>
-          <button data-add="text">文本</button>
-          <button data-add="script">脚本（每行一个镜头）</button>
-          <button data-add="image">图片（导入本地）</button>
-          <button data-add="imageGen">图片生成</button>
-          <button data-add="video">视频（导入本地）</button>
-          <button data-add="videoGen">视频生成</button>
-          <button data-add="audio">音频</button>
-          <button data-add="tts">配音（本地语音生成）</button>
-          <div class="cv-add-group">导演</div>
-          <button data-add="director">导演台（机位）</button>
-          <button data-add="box3d">3D-BOX</button>
-          <button data-add="subject">主体</button>
+          <div class="cv-add-group">节点</div>
+          <div class="cv-cm-group" id="cvAddNodes"></div>
+          <div class="cv-add-group">工具</div>
           <button data-add="3d">3D 导演台</button>
           <button data-add="timeline">时间线</button>
-          <div class="cv-add-group">工具</div>
+          <button data-add="tts">配音（本地语音生成）</button>
           <button data-add="comfy">工作流模板</button>
           <button data-add="library">资产库</button>
           <button data-add="capture">录屏</button>
@@ -3384,6 +3562,13 @@
           <div class="cv-search-box">
             <input id="cvSearchInput" placeholder="搜索画布节点或素材，回车跳到第一个结果…" />
             <div class="cv-search-list" id="cvSearchList"></div>
+          </div>
+        </div>
+        <!-- Ctrl+K 节点定位：输入框 + 结果列表，↑↓ 选择 / Enter 居中 / Esc 关闭 -->
+        <div class="cv-locate" id="cvLocate" role="dialog" aria-label="定位节点">
+          <div class="cvl-box">
+            <input id="cvLocateInput" placeholder="定位节点：标题 / 类型 / 文本开头 · ↑↓ 选择 · Enter 居中 · Esc 关闭" autocomplete="off" />
+            <div class="cvl-list" id="cvLocateList"></div>
           </div>
         </div>
         <div class="cv-panel" id="cvExportPanel">
@@ -4806,21 +4991,55 @@
     <div class="sheet settings-sheet" role="dialog" aria-modal="true" aria-label="设置中心">
       <div class="settings-nav">
         <div class="settings-nav-title">设置</div>
-        <button class="settings-nav-item active" data-settings-target="general">通用</button>
-        <button class="settings-nav-item" data-settings-target="account">账号管理</button>
-        <button class="settings-nav-item" data-settings-target="storage">存储</button>
-        <button class="settings-nav-item" data-settings-target="network">网络</button>
-        <button class="settings-nav-item" data-settings-target="models">模型接入</button>
-        <button class="settings-nav-item" data-settings-target="memory">记忆</button>
-        <button class="settings-nav-item" data-settings-target="assets">资产库</button>
-        <button class="settings-nav-item" data-settings-target="comfy">ComfyUI</button>
-        <button class="settings-nav-item" data-settings-target="native">本机能力</button>
-        <button class="settings-nav-item" data-settings-target="pet">桌面精灵</button>
-        <button class="settings-nav-item" data-settings-target="advanced">高级</button>
-        <button class="settings-nav-item" data-settings-target="presets">预设与模板</button>
-        <button class="settings-nav-item" data-settings-target="guide">新手跟练</button>
-        <button class="settings-nav-item" data-settings-target="updates">软件更新</button>
-        <button class="settings-nav-item" data-settings-target="packs">存储与能力包</button>
+        <label class="settings-nav-search"><input id="settingsSearch" type="search" placeholder="搜索设置项（Ctrl+F）" autocomplete="off" aria-label="搜索设置项" /></label>
+        <div class="settings-nav-scroll" id="settingsNav">
+          <div class="settings-nav-group" data-settings-group="basic">
+            <button class="settings-group-head" type="button" data-settings-group-toggle="basic" aria-expanded="true"><span>通用</span><i aria-hidden="true">▾</i></button>
+            <div class="settings-group-body">
+              <button class="settings-nav-item active" data-settings-target="general">通用</button>
+              <button class="settings-nav-item" data-settings-target="account">账号管理</button>
+              <button class="settings-nav-item" data-settings-target="pet">桌面精灵</button>
+            </div>
+          </div>
+          <div class="settings-nav-group" data-settings-group="appearance">
+            <button class="settings-group-head" type="button" data-settings-group-toggle="appearance" aria-expanded="true"><span>外观与交互</span><i aria-hidden="true">▾</i></button>
+            <div class="settings-group-body">
+              <button class="settings-nav-item" data-settings-target="appearance">外观与交互</button>
+            </div>
+          </div>
+          <div class="settings-nav-group" data-settings-group="storage">
+            <button class="settings-group-head" type="button" data-settings-group-toggle="storage" aria-expanded="true"><span>存储与缓存</span><i aria-hidden="true">▾</i></button>
+            <div class="settings-group-body">
+              <button class="settings-nav-item" data-settings-target="storage">存储</button>
+              <button class="settings-nav-item" data-settings-target="assets">资产库</button>
+              <button class="settings-nav-item" data-settings-target="packs">存储与能力包</button>
+            </div>
+          </div>
+          <div class="settings-nav-group" data-settings-group="models">
+            <button class="settings-group-head" type="button" data-settings-group-toggle="models" aria-expanded="true"><span>模型与能力</span><i aria-hidden="true">▾</i></button>
+            <div class="settings-group-body">
+              <button class="settings-nav-item" data-settings-target="models">模型接入</button>
+              <button class="settings-nav-item" data-settings-target="comfy">ComfyUI</button>
+              <button class="settings-nav-item" data-settings-target="native">本机能力</button>
+              <button class="settings-nav-item" data-settings-target="memory">记忆</button>
+            </div>
+          </div>
+          <div class="settings-nav-group" data-settings-group="extension">
+            <button class="settings-group-head" type="button" data-settings-group-toggle="extension" aria-expanded="true"><span>扩展</span><i aria-hidden="true">▾</i></button>
+            <div class="settings-group-body">
+              <button class="settings-nav-item" data-settings-target="network">网络</button>
+              <button class="settings-nav-item" data-settings-target="advanced">高级</button>
+              <button class="settings-nav-item" data-settings-target="presets">预设与模板</button>
+            </div>
+          </div>
+          <div class="settings-nav-group" data-settings-group="help">
+            <button class="settings-group-head" type="button" data-settings-group-toggle="help" aria-expanded="true"><span>更新与帮助</span><i aria-hidden="true">▾</i></button>
+            <div class="settings-group-body">
+              <button class="settings-nav-item" data-settings-target="updates">软件更新</button>
+              <button class="settings-nav-item" data-settings-target="guide">新手跟练</button>
+            </div>
+          </div>
+        </div>
       </div>
       <div class="settings-main">
         <div class="settings-top">
@@ -4829,13 +5048,10 @@
         </div>
         <div class="settings-content">
           <section class="settings-page active" data-settings-page="general">
-            <div class="settings-page-head"><h4>通用</h4><p>界面、输入和窗口行为</p></div>
+            <div class="settings-effect" data-settings-effect></div>
+            <div class="settings-page-head"><h4>通用</h4><p>语言、输入与窗口行为</p></div>
             <div class="settings-card">
               <div class="settings-row"><div class="settings-copy"><div class="settings-label">语言</div><div class="settings-desc">当前版本提供简体中文界面</div></div><div class="settings-control"><select class="settings-select" id="sLanguage"><option value="zh-CN">简体中文</option></select></div></div>
-              <div class="settings-row"><div class="settings-copy"><div class="settings-label">主题</div><div class="settings-desc">跟随系统时会自动响应 Windows 深色 / 浅色模式</div></div><div class="settings-control"><select class="settings-select" id="sTheme"><option value="system">跟随系统</option><option value="dark">深色</option><option value="light">浅色</option></select></div></div>
-              <div class="settings-row"><div class="settings-copy"><div class="settings-label">浮岛布局</div><div class="settings-desc">为卡片、画布生成器和内嵌面板启用浮起圆角与半透明效果</div></div><div class="settings-control"><label class="settings-switch"><input type="checkbox" id="sFloating" /><span></span></label></div></div>
-              <div class="settings-row"><div class="settings-copy"><div class="settings-label">界面皮肤</div><div class="settings-desc">11 套配色，点击立即生效并记住选择；浅色系皮肤（极简 / 纸感 / 薄荷）会同时切到浅色主题</div></div></div>
-              <div class="skin-grid" id="skinGrid"></div>
               <div class="settings-row"><div class="settings-copy"><div class="settings-label">AI 输入建议</div><div class="settings-desc">在创作输入框提供本地模板建议，Tab 填入；不会发起额外模型请求</div></div><div class="settings-control"><label class="settings-switch"><input type="checkbox" id="sAiSuggestions" /><span></span></label></div></div>
               <div class="settings-row"><div class="settings-copy"><div class="settings-label">去除水印</div><div class="settings-desc">之后生成图片时自动加入水印、台标和签名排除约束，不修改已有素材</div></div><div class="settings-control"><label class="settings-switch"><input type="checkbox" id="sRemoveWatermark" /><span></span></label></div></div>
             </div>
@@ -4847,7 +5063,19 @@
             <div class="test-msg" id="sGeneralMsg"></div>
           </section>
 
+          <section class="settings-page" data-settings-page="appearance">
+            <div class="settings-effect" data-settings-effect></div>
+            <div class="settings-page-head"><h4>外观与交互</h4><p>主题、界面皮肤与浮岛布局；三项都即时生效，不需要重启</p></div>
+            <div class="settings-card">
+              <div class="settings-row"><div class="settings-copy"><div class="settings-label">主题</div><div class="settings-desc">跟随系统时会自动响应 Windows 深色 / 浅色模式</div></div><div class="settings-control"><select class="settings-select" id="sTheme"><option value="system">跟随系统</option><option value="dark">深色</option><option value="light">浅色</option></select></div></div>
+              <div class="settings-row"><div class="settings-copy"><div class="settings-label">界面皮肤</div><div class="settings-desc">11 套配色，点击立即生效并记住选择；浅色系皮肤（极简 / 纸感 / 薄荷）会同时切到浅色主题</div></div></div>
+              <div class="skin-grid" id="skinGrid"></div>
+              <div class="settings-row"><div class="settings-copy"><div class="settings-label">浮岛布局</div><div class="settings-desc">为卡片、画布生成器和内嵌面板启用浮起圆角与半透明效果</div></div><div class="settings-control"><label class="settings-switch"><input type="checkbox" id="sFloating" /><span></span></label></div></div>
+            </div>
+          </section>
+
           <section class="settings-page" data-settings-page="account">
+            <div class="settings-effect" data-settings-effect></div>
             <div class="settings-page-head"><h4>账号管理</h4><p>本地离线账户，无需登录，不包含会员或付费服务</p></div>
             <div class="settings-notice">你的项目和配置都保存在这台电脑。本机显示名称仅用于界面和分享摘要，不会上传到云端。</div>
             <div class="settings-card">
@@ -4860,6 +5088,7 @@
           </section>
 
           <section class="settings-page" data-settings-page="storage">
+            <div class="settings-effect" data-settings-effect></div>
             <div class="settings-page-head"><h4>存储</h4><p>查看本地项目占用，安全清理代理预览缓存</p></div>
             <div class="settings-stats"><div class="settings-stat"><b id="sProjects">-</b><span>项目</span></div><div class="settings-stat"><b id="sAssets">-</b><span>素材</span></div><div class="settings-stat"><b id="sSize">-</b><span>总占用</span></div></div>
             <div class="settings-card">
@@ -4879,6 +5108,7 @@
           </section>
 
           <section class="settings-page" data-settings-page="network">
+            <div class="settings-effect" data-settings-effect></div>
             <div class="settings-page-head"><h4>网络</h4><p>代理同时应用于界面与主进程中的模型、ComfyUI 和远端素材请求</p></div>
             <div class="settings-card">
               <div class="settings-row"><div class="settings-copy"><div class="settings-label">网络模式</div><div class="settings-desc">跟随系统、直连，或使用自定义 HTTP / HTTPS 代理</div></div><div class="settings-control"><select class="settings-select" id="sNetworkMode"><option value="system">跟随系统</option><option value="direct">直连</option><option value="proxy">自定义代理</option></select></div></div>
@@ -4888,6 +5118,7 @@
           </section>
 
           <section class="settings-page" data-settings-page="models">
+            <div class="settings-effect" data-settings-effect></div>
             <div class="models-hub" id="modelsHub">
               <div class="settings-page-head"><h4>模型类型</h4><p>先选类型，再填写服务商、模型与 Key；接口地址等细节收在子页底部的高级里。</p></div>
               <div class="settings-summary" id="sModelsSummary">正在读取当前配置…</div>
@@ -5134,12 +5365,14 @@
           </section>
 
           <section class="settings-page" data-settings-page="memory">
+            <div class="settings-effect" data-settings-effect></div>
             <div class="settings-page-head"><h4>记忆</h4><p>由你显式管理的用户偏好和长期约定，不会自动抽取对话</p></div>
             <div class="settings-card"><div class="settings-row"><div class="settings-copy"><div class="settings-label">启用记忆</div><div class="settings-desc">开启后，在单 Agent、编排任务和 AI JSON 请求中注入以下约定</div></div><div class="settings-control"><label class="settings-switch"><input type="checkbox" id="sMemoryEnabled" /><span></span></label></div></div><div class="settings-row"><div class="settings-copy"><div class="settings-label">已保存记忆</div><div class="settings-desc">记忆只保存在本机 settings.json</div></div><div class="settings-control"><b id="sMemoryCount">0 条</b></div></div></div>
             <div class="settings-card padded"><div class="settings-card-title">添加一条长期约定</div><textarea class="settings-memory-input" id="sMemoryInput" maxlength="2000" placeholder="例如：默认输出竖屏 9:16，角色服装保持年代一致。"></textarea><div class="settings-actions"><button class="btn primary" id="sMemoryAdd">添加记忆</button><button class="btn" id="sMemoryClear">清空记忆</button><div class="test-msg" id="sMemoryMsg"></div></div><div class="memory-list" id="sMemoryList"></div></div>
           </section>
 
           <section class="settings-page" data-settings-page="assets">
+            <div class="settings-effect" data-settings-effect></div>
             <div class="settings-page-head"><h4>资产库</h4><p>资产列表仍在统一资产管理页维护，避免数据不同步</p></div>
             <div class="settings-stats"><div class="settings-stat"><b id="sAssetAll">-</b><span>全部素材</span></div><div class="settings-stat"><b id="sAssetSize">-</b><span>素材总大小</span></div><div class="settings-stat"><b id="sAssetCurrent">-</b><span>当前项目素材</span></div></div>
             <div class="settings-card">
@@ -5150,6 +5383,7 @@
           </section>
 
           <section class="settings-page" data-settings-page="comfy">
+            <div class="settings-effect" data-settings-effect></div>
             <div class="settings-page-head"><h4>ComfyUI</h4><p>管理本地工作流服务地址、安装目录和运行状态</p></div>
             <div class="settings-card padded">
               <div class="field"><label>ComfyUI 地址（本地出图 / 出视频）</label><input id="sComfy" placeholder="http://127.0.0.1:8188" /></div>
@@ -5159,6 +5393,7 @@
           </section>
 
           <section class="settings-page" data-settings-page="native">
+            <div class="settings-effect" data-settings-effect></div>
             <div class="settings-page-head"><h4>本机能力</h4><p>截屏、鼠标、键盘、窗口与 UI 自动化由主进程原生执行，不依赖外部服务</p></div>
             <div class="settings-card"><div class="settings-row"><div class="settings-copy"><div class="settings-label">启用本机能力</div><div class="settings-desc">开启后「操作电脑」插件直接可用；关闭后助手不再持有这些工具</div></div><div class="settings-control"><label class="settings-switch"><input type="checkbox" id="npEnabled" /><span></span></label></div></div></div>
             <div class="np-grid" id="npGrid"></div>
@@ -5172,6 +5407,7 @@
           </section>
 
           <section class="settings-page" data-settings-page="pet">
+            <div class="settings-effect" data-settings-effect></div>
             <div class="settings-page-head"><h4>桌面精灵</h4><p>控制桌面精灵的显示、尺寸与交互；改动即时生效，配置保存在本机 settings.json</p></div>
             <div class="settings-card">
               <div class="settings-row"><div class="settings-copy"><div class="settings-label">显示桌面精灵</div><div class="settings-desc">关闭后精灵从桌面消失，可从这里或托盘菜单重新打开</div></div><div class="settings-control"><label class="settings-switch"><input type="checkbox" id="sPetEnabled" /><span></span></label></div></div>
@@ -5194,6 +5430,7 @@
           </section>
 
           <section class="settings-page" data-settings-page="advanced">
+            <div class="settings-effect" data-settings-effect></div>
             <div class="settings-page-head"><h4>高级</h4><p>专家包、硬件加速和本地运行说明</p></div>
             <div class="settings-card padded"><div class="settings-card-title">专家包与知识库</div><div class="kv"><span>角色数</span><b id="sRoles">-</b></div><div class="kv"><span>知识库文件</span><b id="sKnowledge">-</b></div><div class="field" style="margin-top:10px"><label>专家包目录</label><div class="settings-inline"><input id="sPack" placeholder="含 .codebuddy-plugin/plugin.json 的目录" /><button class="btn" id="sPackPick">选择目录</button></div></div><button class="btn" id="sOpenPack">打开专家包目录</button></div>
             <div class="settings-card"><div class="settings-row"><div class="settings-copy"><div class="settings-label">硬件加速</div><div class="settings-desc">使用 GPU 渲染界面；修改后重启应用生效</div></div><div class="settings-control"><label class="settings-switch"><input type="checkbox" id="sHardwareAcceleration" /><span></span></label></div></div></div>
@@ -5214,6 +5451,7 @@
           </section>
 
           <section class="settings-page" data-settings-page="presets">
+            <div class="settings-effect" data-settings-effect></div>
             <div class="settings-page-head"><h4>预设与模板</h4><p>对齐参照画布的模型预设与提示词模板：目录与参数只读，绑定关系与默认值可改，全部保存在本机</p></div>
             <div class="ps-stats" id="psStats">正在读取预设目录…</div>
 
@@ -5269,6 +5507,7 @@
           </section>
 
           <section class="settings-page" data-settings-page="guide">
+            <div class="settings-effect" data-settings-effect></div>
             <div class="settings-page-head"><h4>新手跟练</h4><p>按四步完成第一部本地短片，每一步都会打开真实功能</p></div>
             <div class="guide-grid">
               <button class="guide-step" data-guide="create"><span class="guide-num">步骤 01</span><b>创建项目</b><span>建立独立项目目录，后续剧本、素材和导出都归入其中。</span><span class="guide-go">开始创建 →</span></button>
@@ -5279,6 +5518,7 @@
           </section>
 
           <section class="settings-page" data-settings-page="updates">
+            <div class="settings-effect" data-settings-effect></div>
             <div class="settings-page-head"><h4>软件更新</h4><p>全帧引擎与专家团各自独立更新：本体从 GitHub Release 下载安装包，专家团走 pack 包切换，互不牵连</p></div>
             <div class="settings-card">
               <div class="settings-row"><div class="settings-copy"><div class="settings-label">当前版本</div><div class="settings-desc">全帧引擎 QuanFrame</div></div><div class="settings-control"><b id="sVer">-</b></div></div>
@@ -5299,6 +5539,7 @@
             <div class="settings-path" id="sUpdatePath">-</div>
           </section>
           <section class="settings-page" data-settings-page="packs">
+            <div class="settings-effect" data-settings-effect></div>
             <div class="settings-page-head"><h4>存储与能力包</h4><p>三维资产与离线语音识别已从安装包移出，按需下载安装；安装包体积因此从 1.02GB 降到 230MB。未安装时对应功能会明确提示，不会静默失败</p></div>
             <div class="settings-card" id="sPacksList"></div>
             <div class="settings-actions">
@@ -5403,9 +5644,15 @@
         </div>
         <div class="assistant-settings-group">
           <h3>运行与通知</h3>
+          <label class="assistant-setting-stack"><span>单轮最大轮次（留空＝按思考强度默认）</span><input type="number" min="1" step="1" data-assistant-setting="assistantMaxTurns" /></label>
           <label><span>运行时保持唤醒</span><input type="checkbox" data-assistant-setting="keepAwake" /></label>
           <label><span>系统通知</span><input type="checkbox" data-assistant-setting="notifications.system" /></label>
           <label><span>提示声音</span><input type="checkbox" data-assistant-setting="notifications.sound" /></label>
+        </div>
+        <div class="assistant-settings-group">
+          <h3>权限档位</h3>
+          <p style="margin:0 0 6px;color:var(--muted);font-size:var(--fs-sm);line-height:1.65">影响范围：手动生成（最严格）＝每次生成、写文件、跑命令都先问你；自动生成（中等）＝生成直接执行，删除与覆盖仍会询问；完全访问（最宽松）＝不再逐次确认，只受急停热键与敏感窗口保护约束。</p>
+          <p style="margin:0;color:var(--muted);font-size:var(--fs-sm);line-height:1.65">与「目录授权」相同：三档措辞与「越宽松越省点击」的取舍一致。不同：那边管能读写哪些目录，这里管动手前要不要先问你。</p>
         </div>
         <button class="btn" id="assistantOpenAppSettings">打开完整设置中心</button>
         <div class="assistant-settings-status" id="assistantSettingsStatus" role="status"></div>
@@ -5467,6 +5714,15 @@
         <button data-assistant-command="stop"><span>/stop</span><small>停止当前生成</small></button>
         <button data-assistant-command="help"><span>/help</span><small>显示全部命令</small></button>
       </div>
+      <div class="assistant-hint-row" id="assistantHintRow" aria-label="输入提示">
+        <span class="assistant-hint-text">
+          <button class="assistant-hint-chip" type="button" data-hint-action="mention" title="引用当前项目节点、素材或插件">@</button>
+          引用素材 ·
+          <button class="assistant-hint-chip" type="button" data-hint-action="command" title="查看斜杠命令">/</button>
+          命令 ·
+          <span class="assistant-hint-key">Ctrl+Enter</span> 发送
+        </span>
+      </div>
       <textarea id="assistantInput" rows="3" placeholder="询问或描述创作任务，输入 @ 引用节点素材、输入 / 使用命令" aria-label="给助手发送消息"></textarea>
       <div class="assistant-controls">
         <div class="assistant-control-row">
@@ -5476,12 +5732,12 @@
             <option value="default">默认思考</option><option value="low">低思考</option><option value="medium">中思考</option><option value="high">高思考</option><option value="extreme">极高思考</option>
           </select></label>
           <label class="assistant-select-wrap" title="权限"><span class="sr-only">权限</span><select id="assistantPermission" aria-label="权限">
-            <option value="manual">手动生成</option><option value="auto">自动生成</option><option value="full">完全访问</option>
+            <option value="manual">手动生成（最严格）</option><option value="auto">自动生成（中等）</option><option value="full">完全访问（最宽松）</option>
           </select></label>
         </div>
         <button class="assistant-send" id="assistantSend" disabled>发送</button>
       </div>
-      <div class="assistant-input-hint">Enter 发送 · Shift+Enter 换行 · Ctrl/Cmd+Enter 发送 · 输入 / 查看命令</div>
+      <div class="assistant-input-hint">Enter 发送 · Shift+Enter 换行 · 输入 @ 引用素材 · 输入 / 查看命令</div>
       <div hidden aria-hidden="true"><input id="hermesInput" tabindex="-1" /><button id="hermesRun" tabindex="-1">执行</button></div>
     </div>
   </aside>

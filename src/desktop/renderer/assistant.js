@@ -80,15 +80,30 @@ import DOMPurify from 'dompurify';
     plan: { approvalId: '', messageId: '', submitted: {} },
     agent: { approvalId: '', messageId: '', submitted: {} },
     apiError: '',
+    /** 能力自检结果（C2）：null 表示「判断不出来」，此时一律不提示缺失，也不在工具层拦截 */
+    capabilities: { llm: '', model: '', mcp: null, image: null, video: null, audio: null, loaded: false },
+    /** 工具折叠状态只在会话内记忆（C3）：键为「消息 id:调用 id」，不落盘 */
+    toolOpen: new Map(),
+    /** 历史会话就地重命名中的会话 id（C4） */
+    renaming: '',
+    /** 删除二次确认（C4）：不弹窗，靠按钮文案切换 + 4 秒超时复位 */
+    pendingDelete: { id: '', timer: null },
+    /** 空态示例问题（C6），按当前项目状态异步算一次 */
+    examples: [],
   };
 
   function errorText(error) {
     return error && error.message ? error.message : String(error || '未知错误');
   }
 
-  function toast(text) {
+  /** kind 交给宿主的 qfUi 分级：失败类走 4 秒 + 可关闭，成功/提示走默认时长 */
+  function toast(text, kind) {
     if (typeof host.toast === 'function') {
-      host.toast(String(text));
+      host.toast(String(text), kind);
+      return;
+    }
+    if (window.qfUi && typeof window.qfUi.toast === 'function') {
+      window.qfUi.toast(String(text), kind);
       return;
     }
     const el = $('toast');
@@ -173,6 +188,18 @@ import DOMPurify from 'dompurify';
     return null;
   }
 
+  /** 会话首条用户消息：搜索要能按「首条消息」命中，而摘要列表里默认不带消息正文 */
+  function firstUserText(session) {
+    const messages = Array.isArray(session && session.messages) ? session.messages : [];
+    const first = messages.find((message) => message && message.role === 'user' && String(message.content || '').trim());
+    return first ? String(first.content).slice(0, 200) : '';
+  }
+
+  function sessionHaystack(session) {
+    return `${session.title || ''} ${session.summary || ''} ${session.projectId || ''} ${session.firstMessage || firstUserText(session)}`
+      .toLocaleLowerCase();
+  }
+
   function sessionSummaries(result) {
     const list = Array.isArray(result) ? result : result && Array.isArray(result.sessions) ? result.sessions : result && Array.isArray(result.data) ? result.data : [];
     return list.filter((item) => item && item.id).map((item) => ({
@@ -180,6 +207,7 @@ import DOMPurify from 'dompurify';
       id: String(item.id),
       title: String(item.title || '新会话'),
       summary: String(item.summary || ''),
+      firstMessage: firstUserText(item),
     }));
   }
 
@@ -364,6 +392,26 @@ import DOMPurify from 'dompurify';
     return TOOL_LABELS[name] || name;
   }
 
+  /** 参数摘要（C3）：折叠头只给一行，最多 60 字，键值对读起来比裸 JSON 省地方 */
+  function toolArgsSummary(args) {
+    const record = args && typeof args === 'object' ? args : {};
+    const parts = [];
+    for (const [key, value] of Object.entries(record)) {
+      if (value === undefined || value === null || value === '') continue;
+      const text = typeof value === 'string' ? value : JSON.stringify(value);
+      parts.push(`${key}=${String(text).replace(/\s+/g, ' ').trim()}`);
+      if (parts.join(' · ').length > 60) break;
+    }
+    const summary = parts.join(' · ') || '无参数';
+    return summary.length > 60 ? `${summary.slice(0, 59)}…` : summary;
+  }
+
+  function firstLine(text) {
+    return String(text || '').split(/\r?\n/).find((line) => line.trim()) || '';
+  }
+
+  const TOOL_OUTPUT_LINES = 40;
+
   function buildExecution(message) {
     const tree = executionTree(message.events);
     const root = element('details', 'assistant-execution');
@@ -378,6 +426,10 @@ import DOMPurify from 'dompurify';
     tree.tools.forEach((tool) => {
       const details = element('details', 'assistant-tool-call');
       details.dataset.callId = tool.callId;
+      // 折叠状态记忆在本会话内（不落盘）：刷新后回到默认收起
+      const openKey = `${message.id}:${tool.callId}`;
+      if (tool.finished && !tool.ok) details.classList.add('failed');
+      details.open = state.toolOpen.get(openKey) === true;
       const toolSummary = element('summary');
       const label = toolLabel(tool);
       const title = element('strong', 'assistant-tool-title', `已执行 · ${label}`);
@@ -385,19 +437,31 @@ import DOMPurify from 'dompurify';
       title.title = tool.name && tool.name !== label
         ? `${label}（${tool.name}${action ? ` action=${action}` : ''}）`
         : label;
+      const argsSummary = element('span', 'assistant-tool-args', toolArgsSummary(tool.args));
+      argsSummary.title = printable(tool.args);
       const result = element('span', `assistant-tool-result ${tool.finished ? (tool.ok ? 'ok' : 'failed') : ''}`,
         tool.finished ? (tool.ok ? '成功' : '失败') : '运行中');
       const duration = element('span', 'assistant-tool-duration', tool.finished ? `耗时 ${tool.durationMs} ms` : '等待返回');
-      toolSummary.append(title, result, duration);
+      toolSummary.append(title, argsSummary, result, duration);
+      // 失败行的折叠头直接给出错误首行，不用展开就能判断卡在哪
+      if (tool.finished && !tool.ok) toolSummary.appendChild(element('span', 'assistant-tool-error', firstLine(tool.output) || '执行失败'));
       const detail = element('div', 'assistant-tool-detail');
       detail.appendChild(element('label', '', '参数（apiKey / token / authorization / password 已脱敏）'));
       detail.appendChild(element('pre', '', printable(tool.args)));
       if (tool.finished) {
         detail.appendChild(element('label', '', '输出'));
-        detail.appendChild(element('pre', '', tool.output || '(无输出)'));
+        const lines = String(tool.output || '').split(/\r?\n/);
+        detail.appendChild(element('pre', '', lines.slice(0, TOOL_OUTPUT_LINES).join('\n') || '(无输出)'));
+        if (lines.length > TOOL_OUTPUT_LINES) {
+          detail.appendChild(element('div', 'assistant-tool-more', `共 ${lines.length} 行，这里只显示前 ${TOOL_OUTPUT_LINES} 行`));
+        }
         detail.appendChild(element('label', '', `耗时 ${tool.durationMs} ms`));
       }
       details.append(toolSummary, detail);
+      details.addEventListener('toggle', () => {
+        if (details.open) state.toolOpen.set(openKey, true);
+        else state.toolOpen.delete(openKey);
+      });
       body.appendChild(details);
     });
 
@@ -622,6 +686,37 @@ import DOMPurify from 'dompurify';
   }
 
 
+  /* ── C1 失败可续 ──
+     以前失败只留一段红字，用户只能自己重新描述一遍。这里给三个动作：
+     继续＝带着上下文接着做，重试＝把上一条用户输入原样再发一次，复制错误＝把错误原文拿走。
+     轮次上限是最常见的一类失败，额外给出改设置的方向。 */
+  const CONTINUE_TEXT = '继续完成上一步任务';
+
+  function buildFailureActions(message) {
+    const row = element('div', 'assistant-failure');
+    row.dataset.failureFor = message.id;
+    const resume = element('button', 'assistant-failure-btn primary', '继续');
+    resume.type = 'button';
+    resume.dataset.failureAction = 'continue';
+    resume.dataset.messageId = message.id;
+    resume.title = '保留上下文，让助手接着上一步继续做';
+    const retry = element('button', 'assistant-failure-btn', '重试');
+    retry.type = 'button';
+    retry.dataset.failureAction = 'retry';
+    retry.dataset.messageId = message.id;
+    retry.title = '把上一条用户输入原样再发一次';
+    const copy = element('button', 'assistant-failure-btn', '复制错误');
+    copy.type = 'button';
+    copy.dataset.failureAction = 'copy';
+    copy.dataset.messageId = message.id;
+    copy.title = '把错误原文复制到剪贴板';
+    row.append(resume, retry, copy);
+    if (/最大轮次上限/.test(String(message.content || ''))) {
+      row.appendChild(element('span', 'assistant-failure-hint', '可在 设置 → 高级 调高轮次上限'));
+    }
+    return row;
+  }
+
   function buildMessage(message) {
     const article = element('article', `assistant-message ${message.role} ${message.status}`);
     article.dataset.messageId = message.id;
@@ -643,7 +738,7 @@ import DOMPurify from 'dompurify';
     const bubble = element('div', 'assistant-bubble');
     if (message.role === 'assistant') {
       const content = element('div', 'assistant-markdown');
-      content.innerHTML = markdown(message.content || (message.status === 'running' ? '正在思考…' : ''));
+      content.innerHTML = markdownFor(message, message.content || (message.status === 'running' ? '正在思考…' : ''));
       bubble.appendChild(content);
     } else {
       bubble.textContent = message.content;
@@ -668,6 +763,9 @@ import DOMPurify from 'dompurify';
     if (message.role === 'assistant' && (message.events.length || message.status === 'running')) {
       article.appendChild(buildExecution(message));
     }
+    if (message.role === 'assistant' && message.status === 'error') {
+      article.appendChild(buildFailureActions(message));
+    }
     return article;
   }
 
@@ -690,6 +788,268 @@ import DOMPurify from 'dompurify';
     requestAnimationFrame(updateBackBottom);
   }
 
+  /* ── C5 长会话虚拟滚动 ──
+     为什么：200 条以上消息时全量建 DOM + 每条都跑 marked/DOMPurify，滚动会掉到个位数帧率。
+     这里只渲染视口附近 ±VIRTUAL_BUFFER 条，其余用等高占位撑出真实滚动高度；
+     被渲染过的消息高度记账，未记账的先用均值，滚动时逐步收敛到真实值。 */
+  const VIRTUAL_BUFFER = 10;
+  const VIRTUAL_MIN_HEIGHT = 64;
+  const virtual = {
+    heights: new Map(),
+    avg: 96,
+    start: 0,
+    end: 0,
+    frame: 0,
+    /** 消息 id → { content, html }：同一条消息被反复重建时不再重复解析 markdown */
+    html: new Map(),
+  };
+
+  function resetVirtual() {
+    virtual.heights.clear();
+    virtual.html.clear();
+    virtual.start = 0;
+    virtual.end = 0;
+    // 换会话不能把上一条会话的滚动位置带过去：旧会话可能滚到 3000px 开外，
+    // 空会话内容不足一屏，残留的 scrollTop 会让新会话看起来「什么都没有」或者停在半空
+    const box = $('assistantMessages');
+    if (box) box.scrollTop = 0;
+    updateBackBottom();
+  }
+
+  function virtualHeight(message) {
+    const measured = virtual.heights.get(message.id);
+    return measured && measured > 0 ? measured : virtual.avg;
+  }
+
+  function virtualSum(messages, from, to) {
+    let total = 0;
+    const end = Math.min(to, messages.length);
+    for (let index = Math.max(0, from); index < end; index += 1) total += virtualHeight(messages[index]);
+    return total;
+  }
+
+  /** 视口覆盖到的消息区间（按估算高度求），再各自向两侧放宽一屏 */
+  function virtualRange(messages, box) {
+    const top = Math.max(0, box.scrollTop);
+    const viewport = Math.max(200, box.clientHeight || 480);
+    let offset = 0;
+    let first = messages.length;
+    for (let index = 0; index < messages.length; index += 1) {
+      if (offset + virtualHeight(messages[index]) > top) { first = index; break; }
+      offset += virtualHeight(messages[index]);
+    }
+    let last = messages.length;
+    let filled = 0;
+    for (let index = first; index < messages.length; index += 1) {
+      filled += virtualHeight(messages[index]);
+      if (filled >= viewport) { last = index + 1; break; }
+    }
+    return {
+      start: Math.max(0, first - VIRTUAL_BUFFER),
+      end: Math.min(messages.length, last + VIRTUAL_BUFFER),
+    };
+  }
+
+  function measureMessages(box) {
+    const nodes = [...box.querySelectorAll('.assistant-message')];
+    if (!nodes.length) return;
+    let sum = 0;
+    let count = 0;
+    nodes.forEach((node) => {
+      const height = node.getBoundingClientRect().height;
+      if (!height) return;
+      virtual.heights.set(node.dataset.messageId, height);
+      sum += height;
+      count += 1;
+    });
+    if (count) virtual.avg = Math.max(VIRTUAL_MIN_HEIGHT, Math.round(sum / count));
+  }
+
+  function renderVirtual(messages, box, stick) {
+    const range = virtualRange(messages, box);
+    const keepTop = box.scrollTop;
+    virtual.start = range.start;
+    virtual.end = range.end;
+    const fragment = document.createDocumentFragment();
+    const topPad = element('div', 'assistant-vpad');
+    topPad.style.height = `${virtualSum(messages, 0, range.start)}px`;
+    fragment.appendChild(topPad);
+    for (let index = range.start; index < range.end; index += 1) {
+      fragment.appendChild(buildMessage(messages[index]));
+    }
+    const bottomPad = element('div', 'assistant-vpad');
+    bottomPad.style.height = `${virtualSum(messages, range.end, messages.length)}px`;
+    fragment.appendChild(bottomPad);
+    box.replaceChildren(fragment);
+    // replaceChildren 会让 scrollTop 归零：这里立刻还原，否则滚动时会看到列表往上跳。
+    // 跟随底部时必须同步贴底，否则下一帧之前发生的任何一次重绘都会按「用户在看顶部」计算窗口，
+    // 结果最新消息根本没被渲染出来（批准按钮之类的新节点会凭空消失）。
+    if (stick) box.scrollTop = box.scrollHeight;
+    else box.scrollTop = keepTop;
+    measureMessages(box);
+    if (stick) box.scrollTop = box.scrollHeight;
+  }
+
+  /** 滚动时只在「窗口真的变了」时重建 DOM，平移一两个像素不值得动整棵树 */
+  function scheduleVirtualRefresh() {
+    if (virtual.frame) return;
+    virtual.frame = requestAnimationFrame(() => {
+      virtual.frame = 0;
+      if (!state.active || !state.active.messages.length) return;
+      const box = $('assistantMessages');
+      const range = virtualRange(state.active.messages, box);
+      if (range.start === virtual.start && range.end === virtual.end) return;
+      renderMessages(false);
+    });
+  }
+
+  /** 同一条消息的 markdown 只解析一次：虚拟滚动会把它们反复重建 */
+  function markdownFor(message, content) {
+    const cached = virtual.html.get(message.id);
+    if (cached && cached.content === content) return cached.html;
+    const html = markdown(content);
+    if (virtual.html.size > 400) virtual.html.delete(virtual.html.keys().next().value);
+    virtual.html.set(message.id, { content, html });
+    return html;
+  }
+
+  /* ── C2 能力自检 ──
+     数据全部来自既有接口（studio.info / apiConfigList / mcp.list），读不到就保持 null：
+     宁可少提示一句，也不要把「判断不出来」说成「没配置」。 */
+  const CAPABILITY_LABELS = { image: '图像接口', video: '视频接口', audio: '音频接口' };
+  const SLOT_KEY = (configs, slots) => slots.some((slot) => {
+    const config = configs && configs[slot];
+    return Boolean(config && String(config.apiKey || '').trim() && (String(config.baseUrl || '').trim() || String(config.path || '').trim()));
+  });
+
+  async function loadCapabilities() {
+    const next = { llm: '', model: '', mcp: null, image: null, video: null, audio: null, loaded: true };
+    try {
+      const info = typeof window.studio?.info === 'function' ? await window.studio.info() : null;
+      if (info) {
+        next.model = String(info.model || '');
+        next.llm = info.hasKey ? next.model || '自动' : '';
+        next.image = Boolean(info.hasImageKey);
+      }
+    } catch {
+      // 读不到 info 时保持 null：不展示也不拦截
+    }
+    try {
+      const list = typeof window.studio?.apiConfigList === 'function' ? await window.studio.apiConfigList() : null;
+      const configs = (list && list.configs) || null;
+      if (configs) {
+        next.image = next.image === null ? SLOT_KEY(configs, ['image']) : next.image || SLOT_KEY(configs, ['image']);
+        next.video = SLOT_KEY(configs, ['video', 'videoKling', 'videoHappywan']);
+        next.audio = SLOT_KEY(configs, ['tts', 'music', 'asr']);
+      }
+    } catch {
+      // 同上：槽位配置读不到就不下结论
+    }
+    try {
+      const states = typeof window.studio?.mcp?.list === 'function' ? await window.studio.mcp.list() : null;
+      if (Array.isArray(states)) {
+        next.mcp = {
+          services: states.filter((item) => item && item.enabled !== false).length,
+          tools: states.reduce((total, item) => total + (item && Array.isArray(item.tools) ? item.tools.length : 0), 0),
+        };
+      }
+    } catch {
+      // MCP 清单读不到时这一行直接不显示
+    }
+    state.capabilities = next;
+    if (!state.active || !state.active.messages.length) renderMessages(false);
+  }
+
+  function buildCapabilityCard() {
+    const caps = state.capabilities;
+    const card = element('section', 'assistant-capability');
+    card.id = 'assistantCapability';
+    card.appendChild(element('div', 'assistant-capability-head', '能力自检'));
+
+    const ready = element('div', 'assistant-capability-list');
+    const llm = element('div', 'assistant-capability-row');
+    llm.append(
+      element('span', `assistant-capability-mark ${caps.llm ? 'ok' : 'missing'}`, caps.llm ? '✓' : '·'),
+      element('span', 'assistant-capability-name', '大语言模型'),
+      element('span', 'assistant-capability-value', caps.llm || '未配置'),
+    );
+    ready.appendChild(llm);
+    if (caps.mcp) {
+      const mcp = element('div', 'assistant-capability-row');
+      mcp.append(
+        element('span', 'assistant-capability-mark ok', '✓'),
+        element('span', 'assistant-capability-name', 'MCP'),
+        element('span', 'assistant-capability-value', `${caps.mcp.services} 个服务 · ${caps.mcp.tools} 个工具`),
+      );
+      ready.appendChild(mcp);
+    }
+    card.appendChild(ready);
+
+    ['image', 'video', 'audio'].forEach((key) => {
+      if (caps[key] !== false) return;
+      const row = element('div', 'assistant-capability-row missing');
+      row.append(
+        element('span', 'assistant-capability-mark missing', '!'),
+        element('span', 'assistant-capability-name', CAPABILITY_LABELS[key]),
+        element('span', 'assistant-capability-value', '未配置'),
+      );
+      const go = element('button', 'assistant-capability-go', '去配置');
+      go.type = 'button';
+      go.dataset.configPage = 'models';
+      go.title = '打开 设置 → 模型接入';
+      row.appendChild(go);
+      card.appendChild(row);
+    });
+    return card;
+  }
+
+  /** C6 示例问题：按当前项目状态给，点一下直接填进输入框 */
+  const DEFAULT_EXAMPLES = ['帮我拆解剧本为分镜', '总结这批素材的可用镜头', '这个项目下一步该做什么'];
+
+  async function resolveExamples() {
+    const project = currentProject();
+    const items = [];
+    try {
+      const nodes = window.mcodexCanvas && typeof window.mcodexCanvas.listReferences === 'function'
+        ? await window.mcodexCanvas.listReferences()
+        : [];
+      const hasBoard = (nodes || []).some((node) => /board|shot|script|timeline/i.test(String(node.type || '')));
+      if (project && !hasBoard) items.push(DEFAULT_EXAMPLES[0]);
+    } catch {
+      // 画布未就绪时不推断分镜状态，避免给出误导示例
+    }
+    try {
+      const library = await libraryItems();
+      if (library.length) items.push(DEFAULT_EXAMPLES[1]);
+    } catch {
+      // 素材库读不到就只用默认示例
+    }
+    items.push(DEFAULT_EXAMPLES[2]);
+    const unique = [...new Set(items)];
+    DEFAULT_EXAMPLES.forEach((text) => { if (unique.length < 3 && !unique.includes(text)) unique.push(text); });
+    state.examples = unique.slice(0, 3);
+    const box = $('assistantExamples');
+    if (box) renderExamples(box);
+  }
+
+  function renderExamples(box) {
+    const items = state.examples.length ? state.examples : DEFAULT_EXAMPLES.slice();
+    box.replaceChildren();
+    items.forEach((text) => {
+      const card = element('button', 'assistant-example', text);
+      card.type = 'button';
+      card.dataset.example = text;
+      box.appendChild(card);
+    });
+  }
+
+  function buildExamples() {
+    const box = element('div', 'assistant-examples');
+    box.id = 'assistantExamples';
+    renderExamples(box);
+    return box;
+  }
+
   /** 浮窗欢迎语：对齐参考 UI 的三段气泡，名字跟随桌面精灵配置 */
   function welcomeBubbles() {
     const wrap = element('div', 'assistant-welcome');
@@ -710,32 +1070,40 @@ import DOMPurify from 'dompurify';
     clearStreamUpdates();
     const box = $('assistantMessages');
     const stick = forceBottom || nearBottom();
-    box.replaceChildren();
     // 只有「没有历史消息」时才用整块错误提示占位；有历史就正常展示，
     // 错误通过状态栏与 toast 告知，避免一次失败把整个会话记录清空
     const hasHistory = Boolean(state.active && state.active.messages && state.active.messages.length);
     if (state.apiError && !hasHistory) {
       const error = element('div', 'assistant-api-error');
       error.append(element('strong', '', '助手暂时不可用'), document.createTextNode(state.apiError));
-      box.appendChild(error);
+      box.replaceChildren(error);
+      virtual.start = 0;
+      virtual.end = 0;
     } else if (!state.active || !state.active.messages.length) {
+      // 空态：能力自检在上，示例问题在下（C2 / C6）
+      const stack = element('div', 'assistant-empty-stack');
+      stack.appendChild(buildCapabilityCard());
       if (detached) {
-        box.appendChild(welcomeBubbles());
+        stack.appendChild(welcomeBubbles());
       } else {
         const empty = element('div', 'assistant-empty');
         empty.append(
           element('strong', '', state.active ? state.active.title : '开始一个新会话'),
           document.createTextNode('询问问题、描述创作任务，或输入 @ 引用当前项目节点与素材。工具运行后，可通过“查看执行过程”展开每次调用核对参数、输出与耗时。'),
         );
-        box.appendChild(empty);
+        stack.append(empty, buildExamples());
       }
+      box.replaceChildren(stack);
+      virtual.start = 0;
+      virtual.end = 0;
     } else {
-      state.active.messages.forEach((message) => box.appendChild(buildMessage(message)));
+      renderVirtual(state.active.messages, box, stick);
     }
     renderSessionBar();
     if (stick) requestAnimationFrame(() => scrollToBottom());
     else updateBackBottom();
   }
+
 
   /**
    * 流式增量合并：一个时间窗内的多个 delta 只重建一次消息 DOM。
@@ -763,10 +1131,8 @@ import DOMPurify from 'dompurify';
      工具/计划/状态这类事件不走这条路径，仍由 updateMessage 全量重建，保证执行卡片同步。 */
   function renderStreamTick(message) {
     const article = messageElement(message.id);
-    if (!article) {
-      renderMessages(false);
-      return;
-    }
+    // 虚拟滚动下这条消息可能不在可视窗口内：状态是唯一事实，等滚回视口时自然重建成最新内容
+    if (!article) return;
     const stick = nearBottom();
     const host = article.querySelector('.assistant-markdown');
     const text = String(message.content || '');
@@ -811,7 +1177,12 @@ import DOMPurify from 'dompurify';
   function updateMessage(message, forceBottom = false) {
     const previous = messageElement(message.id);
     if (!previous) {
-      renderMessages(forceBottom);
+      const messages = state.active ? state.active.messages : [];
+      const index = messages.findIndex((item) => item.id === message.id);
+      // 不在当前虚拟窗口里的消息不重建 DOM（滚动回来时会整体重建），避免后台事件反复重排长列表；
+      // 但最新一条永远要画出来——批准按钮、失败动作行都长在这一条上。
+      const tail = index >= 0 && index === messages.length - 1;
+      if (index < 0 || tail || (index >= virtual.start && index < virtual.end)) renderMessages(forceBottom);
       return;
     }
     // 全量重建后 DOM 里是 markdown 结构，纯文本进度作废，下一帧重新记
@@ -939,10 +1310,7 @@ import DOMPurify from 'dompurify';
     const list = $('assistantHistoryList');
     const search = $('assistantSearch').value.trim().toLocaleLowerCase();
     list.replaceChildren();
-    const filtered = state.sessions.filter((session) => {
-      const haystack = `${session.title} ${session.summary} ${session.projectId || ''}`.toLocaleLowerCase();
-      return !search || haystack.includes(search);
-    });
+    const filtered = state.sessions.filter((session) => !search || sessionHaystack(session).includes(search));
     if (!filtered.length) {
       list.appendChild(element('div', 'assistant-mention-empty', search ? '没有匹配的会话' : '还没有历史会话'));
       return;
@@ -952,13 +1320,23 @@ import DOMPurify from 'dompurify';
       const open = element('button', 'assistant-history-open');
       open.dataset.historyAction = 'open';
       open.dataset.sessionId = session.id;
-      const title = element('span', 'assistant-history-title', session.title);
-      title.title = session.title;
       const summary = element('span', 'assistant-history-summary', session.summary || '暂无摘要');
+      if (state.renaming === session.id) {
+        // 就地重命名：Enter 保存 / Esc 取消，不再弹 window.prompt
+        const field = element('input', 'assistant-history-rename');
+        field.value = session.title;
+        field.dataset.renameInput = session.id;
+        field.setAttribute('aria-label', '重命名会话');
+        open.append(field);
+      } else {
+        const title = element('span', 'assistant-history-title', session.title);
+        title.title = session.title;
+        open.append(title);
+      }
       const running = state.active && state.active.id === session.id && isActiveRunning();
       const meta = element('span', 'assistant-history-meta');
       meta.append(element('span', 'local', '本地'), document.createTextNode(` · ${formatTime(session.updatedAt || session.createdAt)}${running ? ' · 运行中' : ''}`));
-      open.append(title, summary, meta);
+      open.append(summary, meta);
       const actions = element('div', 'assistant-history-actions');
       const rename = element('button', '', '重命名');
       rename.dataset.historyAction = 'rename';
@@ -967,12 +1345,17 @@ import DOMPurify from 'dompurify';
       const exportOne = element('button', '', '导出');
       exportOne.dataset.historyAction = 'export';
       exportOne.dataset.sessionId = session.id;
-      exportOne.title = '导出会话分享包';
-      const remove = element('button', 'delete', '删除');
+      exportOne.title = '导出 Markdown 到下载目录';
+      const share = element('button', '', '分享包');
+      share.dataset.historyAction = 'share';
+      share.dataset.sessionId = session.id;
+      share.title = '导出会话分享包（zip）';
+      const pending = state.pendingDelete.id === session.id;
+      const remove = element('button', `delete${pending ? ' confirm' : ''}`, pending ? '再点一次删除' : '删除');
       remove.dataset.historyAction = 'delete';
       remove.dataset.sessionId = session.id;
-      remove.title = '删除会话';
-      actions.append(rename, exportOne, remove);
+      remove.title = pending ? '再点一次确认删除' : '删除会话';
+      actions.append(rename, exportOne, share, remove);
       item.append(open, actions);
       list.appendChild(item);
     });
@@ -1064,7 +1447,9 @@ import DOMPurify from 'dompurify';
     if (!session) return;
     const index = state.sessions.findIndex((item) => item.id === session.id);
     const summary = { ...session };
+    const firstMessage = summary.firstMessage || firstUserText(session);
     delete summary.messages;
+    summary.firstMessage = firstMessage;
     if (index >= 0) state.sessions[index] = { ...state.sessions[index], ...summary };
     else state.sessions.unshift(summary);
     renderHistory();
@@ -1098,6 +1483,7 @@ import DOMPurify from 'dompurify';
       state.running = null;
       state.cancelling = false;
       state.attachments = [];
+      resetVirtual();
       renderChips();
       renderMessages(true);
       renderHistory();
@@ -1112,6 +1498,8 @@ import DOMPurify from 'dompurify';
     state.cancelling = false;
     state.attachments = [];
     state.legacyMessageId = '';
+    // 换会话必须清掉上一条会话的高度/渲染缓存，否则虚拟滚动会用旧高度排新消息
+    resetVirtual();
     upsertSessionSummary(session);
     renderChips();
     renderMessages(true);
@@ -1120,26 +1508,35 @@ import DOMPurify from 'dompurify';
     await persistActiveSession(session.id);
   }
 
+  /* 新建会话 = 立刻换到一个空会话，不等 IPC 回来再重绘。
+     为什么先清空：旧实现要等 create / list 两个往返都回来才重绘，这段空档里界面上仍是上一条会话的全文；
+     更糟的是请求失败会走 reportError(inline)，那条分支为了「别把历史记录清空」保留旧消息，
+     于是用户看到的是「点了新建，旧会话一个字都没变」。这里先落空态，失败也只是多一条错误提示。
+     selectionToken 必须自增：还在路上的 selectSession（浮窗唤起、历史项连点）拿到结果后会回写 state.active，
+     不打断它就会把旧会话的消息重新盖回空会话上。 */
   async function createSession() {
     const projectId = currentProjectId();
+    state.selectionToken += 1;
+    state.active = null;
+    state.running = null;
+    state.cancelling = false;
+    state.apiError = '';
+    state.attachments = [];
+    resetVirtual();
+    renderChips();
+    renderMessages(true);
+    // 示例问题按当前项目状态生成：新会话要重新算一次，否则沿用上一条会话的示例
+    void resolveExamples().catch(() => {});
     const result = await call('create', { projectId: projectId || undefined });
     const session = sessionFromResult(result);
     const id = session && session.id || result && (result.sessionId || result.id);
     if (!id) throw new Error('新建会话未返回 sessionId');
     await refreshSessions();
-    if (session) {
-      state.active = session;
-      state.running = null;
-      state.cancelling = false;
-      state.apiError = '';
-      state.attachments = [];
-      upsertSessionSummary(session);
-      renderChips();
-      renderMessages(true);
-      await persistActiveSession(session.id);
-    } else {
-      await selectSession(id, { restoreProject: false });
-    }
+    state.active = session || { id, title: '新对话', summary: '', messages: [] };
+    upsertSessionSummary(state.active);
+    renderChips();
+    renderMessages(true);
+    await persistActiveSession(state.active.id);
     showDrawer('');
     return state.active;
   }
@@ -1148,24 +1545,111 @@ import DOMPurify from 'dompurify';
     return state.active || createSession();
   }
 
-  async function renameSession(id) {
-    const session = state.sessions.find((item) => item.id === id) || (state.active && state.active.id === id ? state.active : null);
-    if (!session) return;
-    const title = window.prompt('重命名会话', session.title || '新会话');
-    if (title === null || !title.trim() || title.trim() === session.title) return;
-    const result = await call('rename', id, title.trim());
-    const renamed = sessionFromResult(result);
-    const nextTitle = renamed && renamed.title || result && result.title || title.trim();
-    const item = state.sessions.find((entry) => entry.id === id);
-    if (item) item.title = nextTitle;
-    if (state.active && state.active.id === id) state.active.title = nextTitle;
+  /* ── C4 会话管理 ──
+     重命名改成就地输入（Enter 保存 / Esc 取消），删除改成按钮二次确认（不弹窗），
+     再补一个 Markdown 导出：给人看/存档的场景，zip 分享包解决不了。 */
+  function startRename(id) {
+    state.renaming = id;
     renderHistory();
-    renderSessionBar();
+    const field = $('assistantHistoryList').querySelector(`[data-rename-input="${id}"]`);
+    if (field) {
+      field.focus();
+      field.select();
+    }
+  }
+
+  async function commitRename(id, value) {
+    const session = state.sessions.find((item) => item.id === id) || (state.active && state.active.id === id ? state.active : null);
+    const title = String(value || '').trim();
+    state.renaming = '';
+    if (!session || !title || title === session.title) {
+      renderHistory();
+      return;
+    }
+    try {
+      const result = await call('rename', id, title);
+      const renamed = sessionFromResult(result);
+      const nextTitle = renamed && renamed.title || result && result.title || title;
+      const item = state.sessions.find((entry) => entry.id === id);
+      if (item) item.title = nextTitle;
+      if (state.active && state.active.id === id) state.active.title = nextTitle;
+    } finally {
+      renderHistory();
+      renderSessionBar();
+    }
+  }
+
+  function safeFileName(value) {
+    return String(value || '会话').replace(/[\\/:*?"<>|\r\n]/g, '_').slice(0, 60) || '会话';
+  }
+
+  function markdownName(session) {
+    const now = new Date();
+    const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
+    return `会话-${safeFileName(session.title)}-${stamp}.md`;
+  }
+
+  function sessionMarkdown(session) {
+    const lines = [
+      `# ${session.title}`,
+      '',
+      `- 会话 ID：${session.id}`,
+      `- 项目：${session.projectId || '未关联'}`,
+      `- 创建：${formatTime(session.createdAt)}`,
+      `- 导出：${formatTime(new Date().toISOString())}`,
+      '',
+    ];
+    (session.messages || []).forEach((message) => {
+      const role = ROLE_LABELS[message.role] || message.role;
+      lines.push(`## ${role} · ${formatTime(message.createdAt)}`, '', String(message.content || '').trim() || '（空）', '');
+      const tools = (message.events || []).filter((event) => event.type === 'tool.finished');
+      if (tools.length) lines.push(`> 本轮工具调用 ${tools.length} 次`, '');
+    });
+    return lines.join('\n');
+  }
+
+  /** 导出 Markdown：走浏览器下载（Electron 落到系统下载目录），不新增 IPC */
+  function downloadText(name, text) {
+    const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = name;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function exportMarkdown(id) {
+    const session = state.active && state.active.id === id ? state.active : sessionFromResult(await call('get', id));
+    if (!session) {
+      toast('会话不存在或已删除');
+      return;
+    }
+    const name = markdownName(session);
+    downloadText(name, sessionMarkdown(session));
+    toast(`已导出 ${name}`, 'ok');
   }
 
   async function removeSession(id) {
     const session = state.sessions.find((item) => item.id === id) || (state.active && state.active.id === id ? state.active : null);
-    if (!session || !window.confirm(`确定删除会话「${session.title}」吗？\n只删除会话与对应上传文件，不影响项目资产。`)) return;
+    if (!session) return;
+    // 二次点击确认：第一次只切换到「再点一次删除」，4 秒内不再点就自动复位
+    if (state.pendingDelete.id !== id) {
+      clearTimeout(state.pendingDelete.timer);
+      state.pendingDelete = {
+        id,
+        timer: setTimeout(() => {
+          state.pendingDelete = { id: '', timer: null };
+          renderHistory();
+        }, 4000),
+      };
+      renderHistory();
+      return;
+    }
+    clearTimeout(state.pendingDelete.timer);
+    state.pendingDelete = { id: '', timer: null };
     await call('remove', id);
     state.sessions = state.sessions.filter((item) => item.id !== id);
     if (state.active && state.active.id === id) {
@@ -1578,6 +2062,44 @@ import DOMPurify from 'dompurify';
     return openPlan(message);
   }
 
+  /** 上一条用户输入（用于「重试」）：从失败消息往前找，找不到就退回会话里最后一条用户消息 */
+  function previousUserText(messageId) {
+    if (!state.active) return '';
+    const index = state.active.messages.findIndex((item) => item.id === messageId);
+    const head = index < 0 ? state.active.messages : state.active.messages.slice(0, index);
+    const previous = [...head].reverse().find((item) => item.role === 'user' && String(item.content || '').trim());
+    return previous ? String(previous.content) : '';
+  }
+
+  /** 失败续跑：继续＝同会话追加「继续完成上一步任务」，重试＝重发上一条用户输入 */
+  async function resumeFailure(messageId, mode) {
+    reconcileZombieRuns();
+    if (isActiveRunning()) {
+      toast('当前还在运行，先停止再继续');
+      return;
+    }
+    const text = mode === 'retry' ? previousUserText(messageId) : CONTINUE_TEXT;
+    if (!text) {
+      toast('找不到上一条用户输入，请在输入框里重新描述');
+      return;
+    }
+    const input = $('assistantInput');
+    input.value = text;
+    updateComposer();
+    await send();
+  }
+
+  async function copyFailure(messageId) {
+    const message = findMessage(messageId);
+    const text = message ? String(message.content || '') : '';
+    if (!text.trim()) {
+      toast('这条消息没有可复制的错误内容');
+      return;
+    }
+    await writeClipboard(text);
+    toast('已复制', 'ok');
+  }
+
   async function send() {
     // 先把上一次被打断留下的 running 残留回收掉，否则这里会误判成「正在运行」而只做取消
     reconcileZombieRuns();
@@ -1712,6 +2234,8 @@ import DOMPurify from 'dompurify';
       let value = state.settings;
       path.forEach((key) => { value = value && value[key]; });
       if (control.type === 'checkbox') control.checked = Boolean(value);
+      // 数字项为 0 表示「未设置，用默认值」，界面上显示为空而不是 0
+      else if (control.type === 'number') control.value = value === undefined || value === null || Number(value) === 0 ? '' : String(value);
       else control.value = value === undefined || value === null ? '' : String(value);
     });
   }
@@ -1726,7 +2250,17 @@ import DOMPurify from 'dompurify';
         target = target[key];
       });
       const key = path[path.length - 1];
-      target[key] = control.type === 'checkbox' ? control.checked : control.type === 'number' ? Math.max(1, Math.round(Number(control.value) || 1)) : control.value;
+      if (control.type === 'checkbox') {
+        target[key] = control.checked;
+        return;
+      }
+      if (control.type === 'number') {
+        // 留空＝沿用运行时默认（0），不能把空串当成 1 存下去
+        const raw = String(control.value).trim();
+        target[key] = raw ? Math.max(1, Math.round(Number(raw) || 1)) : 0;
+        return;
+      }
+      target[key] = control.value;
     });
     return next;
   }
@@ -1936,6 +2470,27 @@ import DOMPurify from 'dompurify';
     }
     renderMention();
     return true;
+  }
+
+  /** C6 提示行：点 @ 或 / 就等价于在光标处输入该字符并弹出对应补全层 */
+  function triggerHint(kind) {
+    const input = $('assistantInput');
+    input.focus();
+    const start = typeof input.selectionStart === 'number' ? input.selectionStart : input.value.length;
+    input.setRangeText(kind === 'command' ? '/' : '@', start, start, 'end');
+    closeMenus();
+    state.mention.index = 0;
+    if (kind === 'command') {
+      state.mention.mode = 'command';
+      state.mention.start = start;
+      state.mention.items = SLASH_COMMANDS.slice();
+      renderMention();
+    } else {
+      state.mention.mode = 'mention';
+      state.mention.start = start;
+      void openMention('mention');
+    }
+    updateComposer();
   }
 
   /** 动作型斜杠命令：执行后用 toast 反馈，不写入对话内容 */
@@ -2170,10 +2725,32 @@ import DOMPurify from 'dompurify';
       const action = button.dataset.historyAction;
       let task;
       if (action === 'open') task = selectSession(id).then(() => showDrawer(''));
-      else if (action === 'rename') task = renameSession(id);
-      else if (action === 'export') task = exportSession(id);
+      else if (action === 'rename') task = Promise.resolve(startRename(id));
+      else if (action === 'export') task = exportMarkdown(id);
+      else if (action === 'share') task = exportSession(id);
       else task = removeSession(id);
       task.catch((error) => reportError(error));
+    });
+    // 就地重命名：Enter 保存，Esc 取消，失焦按取消处理（避免误把半截标题写进去）
+    $('assistantHistoryList').addEventListener('keydown', (event) => {
+      const field = event.target.closest('[data-rename-input]');
+      if (!field) return;
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        event.stopPropagation();
+        commitRename(field.dataset.renameInput, field.value).catch((error) => reportError(error));
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        state.renaming = '';
+        renderHistory();
+      }
+    });
+    $('assistantHistoryList').addEventListener('focusout', (event) => {
+      const field = event.target.closest('[data-rename-input]');
+      if (!field || !state.renaming) return;
+      state.renaming = '';
+      renderHistory();
     });
     $('assistantSettings').addEventListener('click', () => {
       const open = $('assistantSettingsPanel').hidden;
@@ -2212,8 +2789,39 @@ import DOMPurify from 'dompurify';
     });
     $('fabAgent').addEventListener('click', () => toggle(true));
     $('assistantBackBottom').addEventListener('click', () => scrollToBottom(true));
-    $('assistantMessages').addEventListener('scroll', updateBackBottom);
+    // C6：输入框上方常驻提示行，@ 与 / 都可点
+    document.querySelectorAll('[data-hint-action]').forEach((button) => {
+      button.addEventListener('click', () => triggerHint(button.dataset.hintAction === 'command' ? 'command' : 'mention'));
+    });
+    $('assistantMessages').addEventListener('scroll', () => {
+      updateBackBottom();
+      scheduleVirtualRefresh();
+    });
     $('assistantMessages').addEventListener('click', (event) => {
+      // C2：能力缺失项的「去配置」
+      const goConfig = event.target.closest('[data-config-page]');
+      if (goConfig) {
+        if (typeof host.openPage === 'function') {
+          Promise.resolve(host.openPage('settings', { page: goConfig.dataset.configPage || 'models' })).catch((error) => toast(errorText(error)));
+        }
+        return;
+      }
+      // C6：示例问题点一下填进输入框
+      const example = event.target.closest('[data-example]');
+      if (example) {
+        prefill(example.dataset.example);
+        updateComposer();
+        return;
+      }
+      // C1：失败续跑三连
+      const failure = event.target.closest('[data-failure-action]');
+      if (failure) {
+        const action = failure.dataset.failureAction;
+        const messageId = failure.dataset.messageId;
+        const task = action === 'copy' ? copyFailure(messageId) : resumeFailure(messageId, action);
+        task.catch((error) => reportError(error));
+        return;
+      }
       const copy = event.target.closest('[data-copy-message]');
       if (copy) {
         copyMessage(copy.dataset.copyMessage, copy).catch((error) => toast(`复制失败：${errorText(error)}`));
@@ -2416,6 +3024,9 @@ import DOMPurify from 'dompurify';
     subscribe('onFloatSession', (payload) => {
       if (payload && payload.sessionId) selectSession(payload.sessionId).catch((error) => reportError(error));
     });
+    // 能力自检与示例问题都能晚一步到：先渲染骨架，拿到了再就地补内容
+    loadCapabilities().catch(() => {});
+    resolveExamples().catch(() => {});
     try {
       await loadSettings();
       await refreshSessions();

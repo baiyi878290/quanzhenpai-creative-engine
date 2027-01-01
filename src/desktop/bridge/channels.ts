@@ -349,6 +349,8 @@ export const CH_IPC = {
   perfMark: 'perf:mark',
   prefsLoad: 'prefs:load',
   prefsSave: 'prefs:save',
+  packsList: 'packs:list',
+  packsInstall: 'packs:install',
   updateCheck: 'update:check',
   updateDownload: 'update:download',
   packInstall: 'pack:install',

@@ -41,6 +41,7 @@ import {
   type UpdateCheck,
 } from './updater.js';
 import { appendCappedLog, createPerfTrace, PERF_MAX_ENTRIES } from './perf.js';
+import { buildCandidates, downloadPackZip, loadPackRegistry, missingPackReason, packDir, packStates, resolveAsset as resolveAssetPath } from './modelPacks.js';
 import { uploadHappywanVideo, uploadTosVideo } from './mediaUpload.js';
 import { ActionBus, type ActionHost, type Shot, type VideoExportRequest } from './actions.js';
 import { HermesRuntime } from './hermes.js';
@@ -660,6 +661,32 @@ ipcMain.on(CH_IPC.prefsSave, (_event, payload: { key?: string; value?: string } 
     .catch(() => undefined);
 });
 
+/* 能力包：models/asr 已从安装包移出，首次需要时下载安装到 userData/models/<id> */
+function modelPackRegistryFile(): string {
+  const packaged = path.join(process.resourcesPath || '', 'model-packs.json');
+  return fs.existsSync(packaged) ? packaged : path.join(app.getAppPath(), 'assets', 'model-packs.json');
+}
+
+ipcMain.handle(CH_IPC.packsList, () => packStates(dataDir(), loadPackRegistry(modelPackRegistryFile())));
+
+ipcMain.handle(CH_IPC.packsInstall, async (_event, payload: { id?: string } = {}) => {
+  const packs = loadPackRegistry(modelPackRegistryFile());
+  const pack = packs.find((item) => item.id === String(payload?.id || ''));
+  if (!pack) return { ok: false, error: '未找到该能力包登记（assets/model-packs.json）' };
+  const zip = path.join(app.getPath('temp'), `qf-${pack.id}-${pack.version}.zip`);
+  const download = await downloadPackZip(pack, zip);
+  if (!download.ok) return { ok: false, error: download.error || '下载失败' };
+  try {
+    const target = packDir(dataDir(), pack.id);
+    fs.mkdirSync(target, { recursive: true });
+    // 解压用系统自带 tar（Win10+ 的 bsdtar 支持 zip），不为一个解压引第三方依赖
+    execFileSync('tar', ['-xf', zip, '-C', target], { stdio: 'ignore' });
+    return { ok: true, bytes: download.bytes, dir: target, states: packStates(dataDir(), packs) };
+  } catch (err) {
+    return { ok: false, error: `解压失败：${err instanceof Error ? err.message : String(err)}` };
+  }
+});
+
 setLlmFetch(desktopFetch);
 
 async function applyNetworkSettings(settings: Settings): Promise<void> {
@@ -927,9 +954,21 @@ const box3dBridge = new Box3dBridge({
   userModelDir: () => path.join(dataDir(), 'models'),
   dataDir: () => dataDir(),
   packDir: () => {
-    // 打包态读 resources/models，开发态读代码库里的 assets/models
-    const packaged = path.join(process.resourcesPath || '', 'models');
-    return fs.existsSync(packaged) ? packaged : path.join(app.getAppPath(), 'assets', 'models');
+    // 解析顺序：已安装能力包 → 打包内置（仅 Full 版）→ 开发目录。
+    // models 与 asr 已从安装包移出（见 assets/model-packs.json），到处都找不到时
+    // 返回开发目录让调用方按"缺失"处理，由 UI 提示去装包，而不是用空路径假装成功。
+    return (
+      resolveAssetPath(
+        buildCandidates({
+          dataDir: dataDir(),
+          packId: 'models',
+          entry: '.',
+          resourcesPath: process.resourcesPath || '',
+          appPath: app.getAppPath(),
+          legacySubdir: 'models',
+        }),
+      ) || path.join(app.getAppPath(), 'assets', 'models')
+    );
   },
 });
 box3dBridge.install();
@@ -3024,15 +3063,21 @@ function mediaScript(name: string): string {
   return path.join(process.resourcesPath, 'media', name);
 }
 
-/** 本地 ASR 模型目录：优先随包资源，其次开发态 assets；都没有时返回空串（回落在线 small） */
+/** 本地 ASR 模型目录：优先已安装能力包，其次打包内置，最后开发态 assets；都没有返回空串（回落在线 small） */
 function asrModelDir(): string {
-  const candidates = [
-    path.join(process.resourcesPath || '', 'asr', 'faster-whisper-small'),
-    path.join(app.getAppPath(), 'assets', 'asr', 'faster-whisper-small'),
-  ];
-  return candidates.find((dir) => {
-    try { return fs.existsSync(path.join(dir, 'model.bin')); } catch { return false; }
-  }) || '';
+  const candidates = buildCandidates({
+    dataDir: dataDir(),
+    packId: 'asr',
+    entry: 'faster-whisper-small',
+    resourcesPath: process.resourcesPath || '',
+    appPath: app.getAppPath(),
+    legacySubdir: 'asr',
+  });
+  return (
+    candidates.find((dir) => {
+      try { return fs.existsSync(path.join(dir, 'model.bin')); } catch { return false; }
+    }) || ''
+  );
 }
 
 /** 内置兜底音色（离线或未装 edge-tts 时使用），含哈萨克语 / 蒙古语 / 朝鲜语 */

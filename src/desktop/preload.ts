@@ -42,6 +42,8 @@ contextBridge.exposeInMainWorld('studio', {
     prefCache[key] = String(value);
     ipcRenderer.send(CH_IPC.prefsSave, { key: String(key), value: String(value) });
   },
+  packsList: () => ipcRenderer.invoke(CH_IPC.packsList),
+  packsInstall: (id: string) => ipcRenderer.invoke(CH_IPC.packsInstall, { id }),
   updateCheck: () => ipcRenderer.invoke(CH_IPC.updateCheck),
   updateDownload: () => ipcRenderer.invoke(CH_IPC.updateDownload),
   packInstall: () => ipcRenderer.invoke(CH_IPC.packInstall),

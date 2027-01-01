@@ -4826,6 +4826,7 @@
         <button class="settings-nav-item" data-settings-target="presets">预设与模板</button>
         <button class="settings-nav-item" data-settings-target="guide">新手跟练</button>
         <button class="settings-nav-item" data-settings-target="updates">软件更新</button>
+        <button class="settings-nav-item" data-settings-target="packs">存储与能力包</button>
       </div>
       <div class="settings-main">
         <div class="settings-top">
@@ -5302,6 +5303,13 @@
               <button class="btn" id="sOpenRelease">打开安装包目录</button>
             </div>
             <div class="settings-path" id="sUpdatePath">-</div>
+          </section>
+          <section class="settings-page" data-settings-page="packs">
+            <div class="settings-page-head"><h4>存储与能力包</h4><p>三维资产与离线语音识别已从安装包移出，按需下载安装；安装包体积因此从 1.02GB 降到 230MB。未安装时对应功能会明确提示，不会静默失败</p></div>
+            <div class="settings-card" id="sPacksList"></div>
+            <div class="settings-actions">
+              <button class="btn" id="sPacksRefresh">刷新状态</button>
+            </div>
           </section>
         </div>
       </div>

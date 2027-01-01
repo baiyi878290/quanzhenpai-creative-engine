@@ -2543,6 +2543,73 @@ function fillSettingsForm() {
   renderMemories();
 }
 
+/**
+ * 能力包面板：models / asr 已从安装包移出，这里按需下载安装。
+ * 失败一律显示后端原文，不把"没装上"包装成成功。
+ */
+async function paintPacks() {
+  const box = $('sPacksList');
+  if (!box) return;
+  if (!api || typeof api.packsList !== 'function') {
+    box.textContent = '';
+    const row = document.createElement('div');
+    row.className = 'settings-row';
+    row.textContent = '当前版本不支持能力包管理';
+    box.append(row);
+    return;
+  }
+  let list = [];
+  try {
+    list = (await api.packsList()) || [];
+  } catch (err) {
+    box.textContent = '读取能力包失败：' + (err && err.message ? err.message : String(err));
+    return;
+  }
+  box.textContent = '';
+  if (!list.length) {
+    const row = document.createElement('div');
+    row.className = 'settings-row';
+    row.textContent = '没有登记任何能力包（assets/model-packs.json）';
+    box.append(row);
+    return;
+  }
+  list.forEach((pack) => {
+    const row = document.createElement('div');
+    row.className = 'settings-row';
+    const copy = document.createElement('div');
+    copy.className = 'settings-copy';
+    const label = document.createElement('div');
+    label.className = 'settings-label';
+    label.textContent = String(pack.title || pack.id);
+    const desc = document.createElement('div');
+    desc.className = 'settings-desc';
+    desc.textContent = `${pack.provides || ''} · 约 ${pack.sizeMB || '?'}MB · ${pack.installed ? '已安装' : '未安装'}`;
+    copy.append(label, desc);
+    const control = document.createElement('div');
+    control.className = 'settings-control';
+    const btn = document.createElement('button');
+    btn.className = 'btn';
+    btn.textContent = pack.installed ? '已安装' : '下载安装';
+    btn.disabled = !!pack.installed;
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      btn.textContent = '下载中…';
+      let result = null;
+      try {
+        result = await api.packsInstall(pack.id);
+      } catch (err) {
+        result = { ok: false, error: err && err.message ? err.message : String(err) };
+      }
+      if (result && result.ok) toast(`已安装：${pack.title}`);
+      else toast(`安装失败：${(result && result.error) || '未知原因'}`);
+      await paintPacks();
+    });
+    control.append(btn);
+    row.append(copy, control);
+    box.append(row);
+  });
+}
+
 async function openSettings() {
   try {
     state.info = await api.info();
@@ -2559,6 +2626,8 @@ async function openSettings() {
   initModelCards();
   void paintGen3dState();
   void paintWebSearchState();
+  void paintPacks();
+  if ($('sPacksRefresh')) $('sPacksRefresh').onclick = () => { void paintPacks(); };
   refreshSettingsStats();
 }
 

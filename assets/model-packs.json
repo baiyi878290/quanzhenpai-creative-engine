@@ -1,0 +1,27 @@
+{
+  "_note": "能力包清单。sha256 由 npm run pack:models 生成后回填；为空表示尚未产出可下载的包。",
+  "packs": [
+    {
+      "id": "models",
+      "title": "三维与道具资产",
+      "provides": "画布 3D 道具、场景替换",
+      "version": "1.0.0",
+      "entry": ".",
+      "file": "qf-pack-models-1.0.0.zip",
+      "sha256": "787fb5ec5ca07ae943c2bef51d728373eab01798d9a6d2ae87b6ae913e1393b5",
+      "sizeMB": 482,
+      "url": "https://github.com/baiyi878290/quanzhenpai-creative-engine/releases/download/pack-models-1.0.0/qf-pack-models-1.0.0.zip"
+    },
+    {
+      "id": "asr",
+      "title": "离线语音识别",
+      "provides": "本地 faster-whisper 转录（不配云端 ASR 时使用）",
+      "version": "1.0.0",
+      "entry": "faster-whisper-small",
+      "file": "qf-pack-asr-1.0.0.zip",
+      "sha256": "01ee7e09fc3e974d118ce4b15911aa28f01e93444e6066db7629a2c7e4bcb372",
+      "sizeMB": 464,
+      "url": "https://github.com/baiyi878290/quanzhenpai-creative-engine/releases/download/pack-asr-1.0.0/qf-pack-asr-1.0.0.zip"
+    }
+  ]
+}

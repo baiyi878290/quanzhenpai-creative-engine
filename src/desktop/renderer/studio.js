@@ -5363,12 +5363,32 @@ async function produceInspireBoard(step) {
   // 分镜直接读刚落盘的 script.md：这样「重试这一段」也能拿到真实剧本，不依赖上一段的内存状态
   const script = String(await api.readText(id, 'script.md') || '').trim();
   if (!script) throw new Error('还没有剧本，先完成剧本这一段');
+  // 为什么不用 api.produce.start 的拆解：它是「剧本 → 分镜 → 逐镜出图 → 质检 → 重拍 → 导出成片」的整条制片流水线
+  // （production.ts），跑一次要几分钟且会自己生出图和成片，没有「只拆分镜」这一档；
+  // 这里要的只是 20 秒内拿到一份可编辑分镜，所以复用同一助手会话，字段仍按现有 board.json 对齐。
   const sessionId = await ensureInspireRunSession(inspireRun.direction.title);
   const content = await inspireAsk(sessionId, inspireBoardPrompt(script));
   const list = parseInspireShots(content);
   if (!list.length) {
     const body = String(content || '');
-    throw new Error(`模型没有按结构返回镜头数组（${body.length} 字，结尾「${body.slice(-30)}」）`);
+    // 解析失败时说清楚「坏在哪」：括号是否配平、第一段数组能否解析、首尾各是什么。
+    // 只报长度和结尾会让人以为是模型没给全，实际常见是两轮正文被拼进了同一段。
+    const count = (ch) => body.split(ch).length - 1;
+    const start = body.indexOf('[');
+    const close = start < 0 ? -1 : matchInspireBracket(body, start);
+    const probe = start < 0
+      ? '没有 ['
+      : close < 0
+        ? `从第 ${start} 个字符起的 [ 一直没闭合`
+        : (() => {
+          try {
+            JSON.parse(body.slice(start, close + 1));
+            return '首段数组本身可解析（走到这里说明结构不是镜头字段）';
+          } catch (err) {
+            return `首段数组解析失败：${String((err && err.message) || err).slice(0, 80)}`;
+          }
+        })();
+    throw new Error(`模型没有按结构返回镜头数组（${body.length} 字；方括号 [${count('[')} ]${count(']')}，花括号 {${count('{')} }${count('}')}；${probe}；开头「${body.slice(0, 60)}」结尾「${body.slice(-30)}」）`);
   }
   // 字段照现有 board.json 对齐（与剧本页「AI 拆解分镜」同一条 normalizeShot），不改数据结构
   const rows = list.map((item, index) => normalizeShot(item || {}, index));

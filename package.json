@@ -43,6 +43,8 @@
     "verify:preset-thumbs": "node scripts/verify-preset-thumbs.mjs",
     "verify:startup": "tsx scripts/verify-startup.mjs",
     "verify:model-packs": "tsx scripts/verify-model-packs.mjs",
+    "verify:ort-loader": "tsx scripts/verify-ort-loader.mjs",
+    "verify:session-share": "tsx scripts/verify-session-share.mjs",
     "pack:models": "node scripts/pack-models.mjs",
     "verify:capabilities": "node scripts/verify-capability-alignment.mjs && node scripts/verify-video-region.mjs && node scripts/verify-m3.mjs && node scripts/verify-music-canvas.mjs && node scripts/verify-matte-ai.mjs && node scripts/verify-upscale-ai.mjs && node scripts/verify-pose.mjs",
     "verify:video-region": "node scripts/verify-video-region.mjs",
@@ -77,12 +79,8 @@
     "files": [
       "dist-desktop/**/*",
       "src/desktop/renderer/**/*",
-      "node_modules/onnxruntime-node/**/*",
       "build/icon.ico",
       "package.json"
-    ],
-    "asarUnpack": [
-      "node_modules/onnxruntime-node/**/*"
     ],
     "extraResources": [
       {
@@ -135,12 +133,12 @@
     "three-mesh-bvh": "^0.10.1",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
-    "ws": "^8.23.4"
+    "ws": "^8.23.4",
+    "onnxruntime-node": "^1.31.1"
   },
   "dependencies": {
     "@volcengine/tos-sdk": "^2.9.1",
     "dompurify": "^3.5.2",
-    "marked": "^18.4.4",
-    "onnxruntime-node": "^1.31.1"
+    "marked": "^18.4.4"
   }
 }

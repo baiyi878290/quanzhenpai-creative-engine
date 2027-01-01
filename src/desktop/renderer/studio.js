@@ -311,6 +311,9 @@ async function loadProjects() {
   renderProjects();
 }
 
+/* 跨脚本约定（同 window.qfThumbs / window.qfPrefs）：canvas.js 导入分享包后要刷新并打开新项目 */
+window.qfProjects = { reload: loadProjects, open: openProject };
+
 function projectCard(meta) {
   const btn = document.createElement('button');
   btn.className = 'proj';

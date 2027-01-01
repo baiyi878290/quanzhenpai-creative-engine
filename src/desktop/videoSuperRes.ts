@@ -36,11 +36,10 @@
  * }
  */
 import { spawn, execFile } from 'node:child_process';
-import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
+import { loadOrt, type OrtModule } from './ortRuntime.js';
 
-type OrtModule = typeof import('onnxruntime-node');
 type OrtSession = import('onnxruntime-node').InferenceSession;
 type OrtTensor = import('onnxruntime-node').Tensor;
 
@@ -127,21 +126,11 @@ const QUALITY_WINDOW = 15;
 /** 每帧输出的默认编码质量：超分后细节多，用比常规导出更高的码率上限 */
 const DEFAULT_TILE = 0;
 
-let ortCache: OrtModule | null = null;
 let sessionCache: { modelPath: string; session: OrtSession; provider: string; io: SessionIo } | null = null;
 
-/**
- * 原生模块的加载器：CJS 打包环境直接用 require，
- * ESM 环境（tsx / 单测）没有 require，退到 createRequire，避免"本机跑得通、测试环境崩"。
- */
-const nodeRequire: NodeRequire = typeof require === 'function'
-  ? require
-  : (createRequire(path.join(process.cwd(), 'index.js')) as NodeRequire);
-
-/** ONNX Runtime 走懒加载：打包后是原生模块，顶层 import 会让未安装依赖的环境启动就崩 */
+/** ONNX Runtime 走懒加载 + 能力包解析：打包后是原生模块，顶层 import 会让未安装依赖的环境启动就崩 */
 function ort(): OrtModule {
-  if (!ortCache) ortCache = nodeRequire('onnxruntime-node') as OrtModule;
-  return ortCache;
+  return loadOrt();
 }
 
 function modelRoots(): string[] {

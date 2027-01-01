@@ -5,7 +5,6 @@ import path from 'node:path';
 import process from 'node:process';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import zlib from 'node:zlib';
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { loadConfig } from '../config.js';
 import { runAgent } from '../agent/agent.js';
@@ -57,10 +56,14 @@ import {
   buildShareManifest,
   collectShareRefs,
   planShareFiles,
+  remapShareBoard,
   sanitizeShareName,
   validateShareManifest,
 } from './share.js';
 import { ExportQueue } from './exportJobs.js';
+import { buildZip, collectZipFiles } from './zip.js';
+import { extractZip } from './unzip.js';
+import { configureOrtRuntime, resetOrt } from './ortRuntime.js';
 import { TaskProgress, type TaskSnapshot } from './taskProgress.js';
 import { uploadHappywanVideo, uploadTosVideo } from './mediaUpload.js';
 import { ActionBus, type ActionHost, type Shot, type VideoExportRequest } from './actions.js';
@@ -847,6 +850,107 @@ ipcMain.handle(CH_IPC.shareInspect, (_event, payload: { manifest?: unknown } = {
   return { ok: checked.ok, issues: checked.issues };
 });
 
+/* ── 分享包导入（D4）：解压 → 校验 manifest → 建新项目 → 素材落 assets/ → 改写画布引用 ──
+   失败不留半成品：建项目之后的任何异常都回滚该目录；匹配不上的引用保留原值并如实回报。 */
+ipcMain.handle(CH_IPC.shareImport, async () => {
+  const picked = await dialog.showOpenDialog({
+    title: '导入画布分享包',
+    filters: [{ name: '分享包', extensions: ['zip'] }],
+    properties: ['openFile'],
+  });
+  if (picked.canceled || !picked.filePaths.length) return { ok: false, error: '已取消导入' };
+  const zip = picked.filePaths[0];
+  const task = taskProgress.start('share:import', `导入分享包 · ${path.basename(zip)}`, {
+    phase: '解压中',
+    percent: null,
+    detail: zip,
+  });
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qf-share-in-'));
+  let createdId = '';
+  try {
+    try {
+      // 统一走 unzip.ts：PATH 上的 GNU tar 读不了 zip
+      extractZip(zip, tmp);
+    } catch (err) {
+      const message = `分享包解压失败：${errorText(err)}（请确认是本站导出的 ZIP 分享包）`;
+      task.fail(message);
+      return { ok: false, error: message };
+    }
+    const manifestFile = path.join(tmp, 'manifest.json');
+    if (!fs.existsSync(manifestFile)) {
+      const message = '分享包里没有 manifest.json，不是本站导出的分享包';
+      task.fail(message);
+      return { ok: false, error: message };
+    }
+    let manifestRaw: unknown = null;
+    try {
+      manifestRaw = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+    } catch (err) {
+      const message = `manifest.json 不是合法 JSON：${errorText(err)}`;
+      task.fail(message);
+      return { ok: false, error: message };
+    }
+    const checked = validateShareManifest(manifestRaw);
+    if (!checked.ok) {
+      const message = `分享包校验不通过：${checked.issues.join('；')}`;
+      task.fail(message);
+      return { ok: false, error: message };
+    }
+    const boardFile = path.join(tmp, 'canvas.json');
+    if (!fs.existsSync(boardFile)) {
+      const message = '分享包里没有 canvas.json，无法还原画布';
+      task.fail(message);
+      return { ok: false, error: message };
+    }
+    let board: unknown = null;
+    try {
+      board = JSON.parse(fs.readFileSync(boardFile, 'utf8'));
+    } catch (err) {
+      const message = `分享包里的 canvas.json 不是合法 JSON：${errorText(err)}`;
+      task.fail(message);
+      return { ok: false, error: message };
+    }
+    task.update({ phase: '还原项目', percent: null, detail: path.basename(zip) });
+    const files = collectZipFiles(tmp, 'assets');
+    const mapped = remapShareBoard(board, files);
+    const manifest = manifestRaw as { project?: { name?: string }; missing?: unknown[] };
+    const baseName = String((manifest.project && manifest.project.name) || '分享包');
+    const meta = store().create(`${baseName}（导入）`);
+    createdId = meta.id;
+    const targetDir = store().dir(meta.id);
+    for (const item of files) {
+      // zip 内是 assets/<相对项目目录>：剥掉这层前缀，还原成项目里的原位置
+      const dest = path.join(targetDir, item.name.replace(/^assets\//, ''));
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.cpSync(item.file, dest, { force: true });
+    }
+    fs.writeFileSync(path.join(targetDir, 'canvas.json'), JSON.stringify(mapped.board, null, 2), 'utf8');
+    task.done(`${files.length} 个素材，改写 ${mapped.rewritten} 个引用`);
+    return {
+      ok: true,
+      id: meta.id,
+      name: meta.name,
+      files: files.length,
+      rewritten: mapped.rewritten,
+      unresolved: mapped.unresolved,
+      missing: Array.isArray(manifest.missing) ? manifest.missing : [],
+    };
+  } catch (err) {
+    if (createdId) {
+      try {
+        store().remove(createdId);
+      } catch {
+        /* 目录可能还没建全，回滚尽力而为 */
+      }
+    }
+    const message = `导入失败：${errorText(err)}`;
+    task.fail(message);
+    return { ok: false, error: message };
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 /* 能力包：models/asr 已从安装包移出，首次需要时下载安装到 userData/models/<id> */
 function modelPackRegistryFile(): string {
   const packaged = path.join(process.resourcesPath || '', 'model-packs.json');
@@ -916,9 +1020,10 @@ ipcMain.handle(CH_IPC.packsInstall, async (_event, payload: { id?: string } = {}
     }
     task.update({ phase: '解压中', percent: null, detail: `已下载 ${(download.bytes / 1024 / 1024).toFixed(1)}MB` });
     const target = packDir(dataDir(), pack.id);
-    fs.mkdirSync(target, { recursive: true });
-    // 解压用系统自带 tar（Win10+ 的 bsdtar 支持 zip），不为一个解压引第三方依赖
-    execFileSync('tar', ['-xf', zip, '-C', target], { stdio: 'ignore' });
+    // 解压统一走系统自带 bsdtar（见 unzip.ts：PATH 上的 GNU tar 读不了 zip）
+    extractZip(zip, target);
+    // 刚装好的推理运行时必须让解析缓存失效，否则要重启才生效
+    if (pack.id === 'ort') resetOrt();
     task.done(`已解压到 ${target}`);
     return { ok: true, bytes: download.bytes, dir: target, states: packStates(dataDir(), packs) };
   } catch (err) {
@@ -1648,103 +1753,7 @@ ipcMain.handle(CH_IPC.studioProjectDuplicate, (_event, payload: { id: string }) 
   return store().duplicate(payload.id);
 });
 
-/* 项目导出：用 Node 内置 zlib 把项目目录打成 zip（不引第三方依赖） */
-const ZIP_CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i += 1) {
-    let value = i;
-    for (let bit = 0; bit < 8; bit += 1) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
-    table[i] = value >>> 0;
-  }
-  return table;
-})();
-
-function zipCrc32(buf: Buffer): number {
-  let crc = 0xffffffff;
-  for (let i = 0; i < buf.length; i += 1) crc = ZIP_CRC_TABLE[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
-function zipDosStamp(date: Date): { time: number; date: number } {
-  return {
-    time: (date.getHours() << 11) | (date.getMinutes() << 5) | Math.floor(date.getSeconds() / 2),
-    date: ((date.getFullYear() - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate(),
-  };
-}
-
-/** 递归收集项目目录下的文件，相对路径统一用正斜杠 */
-function collectZipFiles(root: string, sub = '', out: Array<{ name: string; file: string }> = []) {
-  let entries: fs.Dirent[] = [];
-  try {
-    entries = fs.readdirSync(sub ? path.join(root, sub) : root, { withFileTypes: true });
-  } catch {
-    return out;
-  }
-  for (const entry of entries) {
-    const rel = sub ? `${sub}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) collectZipFiles(root, rel, out);
-    else if (entry.isFile()) out.push({ name: rel, file: path.join(root, rel) });
-  }
-  return out;
-}
-
-/** 最小 zip 写入：deflate + 中央目录，足够资源管理器/解压工具直接打开 */
-function buildZip(files: Array<{ name: string; file: string }>): Buffer {
-  const locals: Buffer[] = [];
-  const centrals: Buffer[] = [];
-  let offset = 0;
-  for (const item of files) {
-    const raw = fs.readFileSync(item.file);
-    const data = zlib.deflateRawSync(raw);
-    const name = Buffer.from(item.name, 'utf8');
-    const stamp = zipDosStamp(fs.statSync(item.file).mtime);
-    const crc = zipCrc32(raw);
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4);
-    local.writeUInt16LE(0x0800, 6);
-    local.writeUInt16LE(8, 8);
-    local.writeUInt16LE(stamp.time, 10);
-    local.writeUInt16LE(stamp.date, 12);
-    local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(data.length, 18);
-    local.writeUInt32LE(raw.length, 22);
-    local.writeUInt16LE(name.length, 26);
-    local.writeUInt16LE(0, 28);
-    locals.push(local, name, data);
-    const central = Buffer.alloc(46);
-    central.writeUInt32LE(0x02014b50, 0);
-    central.writeUInt16LE(20, 4);
-    central.writeUInt16LE(20, 6);
-    central.writeUInt16LE(0x0800, 8);
-    central.writeUInt16LE(8, 10);
-    central.writeUInt16LE(stamp.time, 12);
-    central.writeUInt16LE(stamp.date, 14);
-    central.writeUInt32LE(crc, 16);
-    central.writeUInt32LE(data.length, 20);
-    central.writeUInt32LE(raw.length, 24);
-    central.writeUInt16LE(name.length, 28);
-    central.writeUInt16LE(0, 30);
-    central.writeUInt16LE(0, 32);
-    central.writeUInt16LE(0, 34);
-    central.writeUInt16LE(0, 36);
-    central.writeUInt32LE(0, 38);
-    central.writeUInt32LE(offset, 42);
-    centrals.push(central, name);
-    offset += local.length + name.length + data.length;
-  }
-  const centralBuf = Buffer.concat(centrals);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(0, 4);
-  end.writeUInt16LE(0, 6);
-  end.writeUInt16LE(files.length, 8);
-  end.writeUInt16LE(files.length, 10);
-  end.writeUInt32LE(centralBuf.length, 12);
-  end.writeUInt32LE(offset, 16);
-  end.writeUInt16LE(0, 20);
-  return Buffer.concat([Buffer.concat(locals), centralBuf, end]);
-}
+/* zip 写入与目录收集已迁到 ./zip.ts（D4 会话分享也要用同一份实现） */
 
 /** 导出项目到「项目上级目录」（projects/），返回落盘路径 */
 /* ── 导出队列（D3）：成片 / 抽帧 / 分享包三类共用一个串行队列 ──
@@ -7541,6 +7550,8 @@ if (!readSettings().hardwareAcceleration) app.disableHardwareAcceleration();
 
 app.whenReady().then(async () => {
   perf.mark('app-ready');
+  // 推理运行时解析根：数据目录确定后立刻注入，后续抠像/超分/姿态都走它找能力包
+  configureOrtRuntime({ dataDir: dataDir(), resourcesPath: process.resourcesPath, appPath: app.getAppPath() });
   try {
     await applyMainProcessSettings(readSettings());
   } catch (err) {

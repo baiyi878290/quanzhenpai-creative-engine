@@ -18477,6 +18477,34 @@
         }
       };
     }
+    /* 导入分享包（D4）：解压 + 校验 + 建项目都在主进程，这里只负责提示与刷新列表。
+       匹配不上的引用不会静默丢：数量 toast 出来，明细打控制台。 */
+    if ($('cvShareImport')) {
+      $('cvShareImport').onclick = async () => {
+        const btn = $('cvShareImport');
+        btn.disabled = true;
+        try {
+          const result = await api.shareImport();
+          if (!result || !result.ok) {
+            // 取消不是失败，别弹一个红色错误让用户以为坏了
+            const message = String((result && result.error) || '未知原因');
+            toast(message.includes('已取消') ? message : '导入失败：' + message);
+            return;
+          }
+          toast(`已导入项目：${result.name}（${result.files} 个素材）`);
+          const unresolved = Array.isArray(result.unresolved) ? result.unresolved : [];
+          if (unresolved.length) {
+            toast(`有 ${unresolved.length} 个素材引用没能对上，已保留原值`);
+            console.warn('[分享包导入] 未解析引用', unresolved);
+          }
+          if (window.qfProjects && typeof window.qfProjects.reload === 'function') window.qfProjects.reload();
+        } catch (err) {
+          toast('导入失败：' + (err && err.message ? err.message : String(err)));
+        } finally {
+          btn.disabled = false;
+        }
+      };
+    }
     $('expVoicePick').onclick = async () => {
       const picked = await api.pickMedia('audio');
       if (picked) {

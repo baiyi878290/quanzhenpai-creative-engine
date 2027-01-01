@@ -1,14 +1,25 @@
-import { BrowserWindow, dialog } from 'electron';
+import { app, BrowserWindow, dialog } from 'electron';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { CH_ASSISTANT } from '../bridge/channels.js';
 import { register, requireFields } from '../bridge/router.js';
 import { readPlanDocument } from './plan.js';
+import { buildZip, collectZipFiles } from '../zip.js';
+import { extractZip } from '../unzip.js';
+import { sanitizeShareName } from '../share.js';
+import {
+  buildSessionManifest,
+  collectSessionAttachments,
+  planSessionFiles,
+  remapSessionForImport,
+  validateSessionManifest,
+} from './sessionShare.js';
 import type { AssistantRuntime, AssistantSendRequest } from './runtime.js';
 import type { AssistantStore } from './store.js';
 import type { AssistantWindows } from './windows.js';
-import type { AssistantAttachment, AssistantSettingsPatch, AssistantPermission } from './types.js';
+import type { AssistantAttachment, AssistantSession, AssistantSettingsPatch, AssistantPermission } from './types.js';
 import type { AssistantPluginStatus } from './plugins.js';
 
 export interface AssistantIpcDeps {
@@ -150,5 +161,137 @@ export function registerAssistantIpc(deps: AssistantIpcDeps): void {
     const message = session.messages.find((item) => item.id === messageId);
     if (!message?.agent) throw new Error('该消息没有编排记录');
     return { agent: message.agent };
+  });
+
+  /* ── 会话分享（D4）：session.json + manifest.json + attachments/** ──
+     不打包项目素材；带不走的附件写进 external 如实回报，不静默丢。 */
+  register(CH_ASSISTANT.exportSession, async (event, payload: { id?: string }) => {
+    const { id } = requireFields(payload, ['id']);
+    const session = deps.store.get(id);
+    if (!session) throw new Error('会话不存在');
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const uploadDir = deps.store.uploadDir(id);
+    const planned = planSessionFiles({
+      attachments: collectSessionAttachments(session),
+      uploadDir,
+      exists: (file) => fs.existsSync(file),
+    });
+    const manifest = buildSessionManifest({
+      session,
+      exportedAt: new Date().toISOString(),
+      files: planned.files,
+      external: planned.external,
+      bytesOf: (file) => {
+        try {
+          return fs.statSync(file).size;
+        } catch {
+          return 0;
+        }
+      },
+    });
+    const options: Electron.SaveDialogOptions = {
+      title: '导出会话分享包',
+      defaultPath: path.join(app.getPath('documents'), `${sanitizeShareName(session.title)}-会话.zip`),
+      filters: [{ name: '会话分享包', extensions: ['zip'] }],
+    };
+    const target = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
+    if (target.canceled || !target.filePath) return { ok: false, error: '已取消导出' };
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qf-session-share-'));
+    try {
+      const sessionTmp = path.join(tmp, 'session.json');
+      const manifestTmp = path.join(tmp, 'manifest.json');
+      fs.writeFileSync(sessionTmp, JSON.stringify(session, null, 2), 'utf8');
+      fs.writeFileSync(manifestTmp, JSON.stringify(manifest, null, 2), 'utf8');
+      const buf = buildZip([
+        { name: 'session.json', file: sessionTmp },
+        { name: 'manifest.json', file: manifestTmp },
+        ...planned.files,
+      ]);
+      fs.writeFileSync(target.filePath, buf);
+      return {
+        ok: true,
+        path: target.filePath,
+        bytes: buf.length,
+        files: planned.files.length,
+        external: planned.external,
+      };
+    } catch (err) {
+      return { ok: false, error: `导出失败：${err instanceof Error ? err.message : String(err)}` };
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  register(CH_ASSISTANT.importSession, async (event) => {
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const options: Electron.OpenDialogOptions = {
+      title: '导入会话分享包',
+      filters: [{ name: '会话分享包', extensions: ['zip'] }],
+      properties: ['openFile'],
+    };
+    const picked = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
+    if (picked.canceled || !picked.filePaths.length) return { ok: false, error: '已取消导入' };
+    const zip = picked.filePaths[0];
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qf-session-in-'));
+    let createdId = '';
+    try {
+      // 统一走 unzip.ts：PATH 上的 GNU tar 读不了 zip
+      extractZip(zip, tmp);
+      const manifestFile = path.join(tmp, 'manifest.json');
+      if (!fs.existsSync(manifestFile)) return { ok: false, error: '会话分享包里没有 manifest.json' };
+      let manifestRaw: unknown = null;
+      try {
+        manifestRaw = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+      } catch (err) {
+        return { ok: false, error: `manifest.json 不是合法 JSON：${err instanceof Error ? err.message : String(err)}` };
+      }
+      const checked = validateSessionManifest(manifestRaw);
+      if (!checked.ok) return { ok: false, error: `会话分享包校验不通过：${checked.issues.join('；')}` };
+      const sessionFile = path.join(tmp, 'session.json');
+      if (!fs.existsSync(sessionFile)) return { ok: false, error: '会话分享包里没有 session.json' };
+      let raw: AssistantSession | null = null;
+      try {
+        raw = JSON.parse(fs.readFileSync(sessionFile, 'utf8')) as AssistantSession;
+      } catch (err) {
+        return { ok: false, error: `session.json 不是合法 JSON：${err instanceof Error ? err.message : String(err)}` };
+      }
+      if (!raw || !Array.isArray(raw.messages)) return { ok: false, error: 'session.json 结构不对（缺少 messages 数组）' };
+      const manifest = manifestRaw as { files?: Array<{ name?: string; attachmentId?: string }> };
+      const layout = new Map<string, string>();
+      (Array.isArray(manifest.files) ? manifest.files : []).forEach((item) => {
+        if (item && item.attachmentId && item.name) layout.set(String(item.attachmentId), String(item.name));
+      });
+      const created = deps.store.create({ title: `${String(raw.title || '会话')}（导入）` });
+      createdId = created.id;
+      const uploadDir = deps.store.uploadDir(created.id);
+      // 上传目录要显式授权，否则导入进来的附件会被文件访问守卫拦住
+      deps.authorizeUpload(uploadDir);
+      const files = collectZipFiles(tmp, 'attachments');
+      for (const item of files) {
+        const dest = path.join(uploadDir, item.name.replace(/^attachments\//, ''));
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.cpSync(item.file, dest, { force: true });
+      }
+      const next = remapSessionForImport(raw, {
+        newId: created.id,
+        uploadDir,
+        layout,
+        now: new Date().toISOString(),
+      });
+      deps.store.adopt(next);
+      deps.onChanged({ sessionId: created.id });
+      return { ok: true, sessionId: created.id, title: next.title, messages: next.messages.length, files: files.length };
+    } catch (err) {
+      if (createdId) {
+        try {
+          deps.store.remove(createdId);
+        } catch {
+          /* 目录可能还没建全，回滚尽力而为 */
+        }
+      }
+      return { ok: false, error: `导入失败：${err instanceof Error ? err.message : String(err)}` };
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 }

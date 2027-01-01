@@ -51,6 +51,7 @@ contextBridge.exposeInMainWorld('studio', {
   exportsRetry: (id: string) => ipcRenderer.invoke(CH_IPC.exportsRetry, { id }),
   exportsSkip: (id: string) => ipcRenderer.invoke(CH_IPC.exportsSkip, { id }),
   shareExport: (id: string) => ipcRenderer.invoke(CH_IPC.shareExport, { id }),
+  shareImport: () => ipcRenderer.invoke(CH_IPC.shareImport),
   shareInspect: (manifest: unknown) => ipcRenderer.invoke(CH_IPC.shareInspect, { manifest }),
   updateCheck: () => ipcRenderer.invoke(CH_IPC.updateCheck),
   updateDownload: () => ipcRenderer.invoke(CH_IPC.updateDownload),
@@ -529,6 +530,8 @@ contextBridge.exposeInMainWorld('studio', {
       ipcRenderer.invoke(CH_ASSISTANT.planRead, { sessionId, messageId }),
     agentRead: (sessionId: string, messageId: string) =>
       ipcRenderer.invoke(CH_ASSISTANT.agentRead, { sessionId, messageId }),
+    exportSession: (id: string) => ipcRenderer.invoke(CH_ASSISTANT.exportSession, { id }),
+    importSession: () => ipcRenderer.invoke(CH_ASSISTANT.importSession),
     onRun: (cb: (payload: unknown) => void) => {
       const fn = (_event: unknown, payload: unknown) => cb(payload);
       ipcRenderer.on(CH_EVENT.assistantRun, fn as never);

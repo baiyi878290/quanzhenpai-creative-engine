@@ -7,30 +7,19 @@
  *  - 权重缺失或推理失败时由调用方回退到原有 lanczos 路径，绝不产出"假超分"。
  */
 import { spawn, execFile } from 'node:child_process';
-import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
-
-type OrtModule = typeof import('onnxruntime-node');
+import { loadOrt, type OrtModule } from './ortRuntime.js';
 
 /** 单块边长与重叠像素：256 块在 RTX 3060 上约 60ms，重叠 8 像素消除拼接缝 */
 const TILE = 256;
 const OVERLAP = 8;
 
-let ortCache: OrtModule | null = null;
 let sessionCache: { key: string; session: import('onnxruntime-node').InferenceSession; provider: string } | null = null;
 
-/**
- * 原生模块加载器：CJS 打包环境用 require，ESM 环境（tsx / 单测）没有 require，
- * 退到 createRequire，避免「本机跑得通、测试环境一加载就崩」。
- */
-const nodeRequire: NodeRequire = typeof require === 'function'
-  ? require
-  : (createRequire(path.join(process.cwd(), 'index.js')) as NodeRequire);
-
+/** ONNX Runtime 由 ortRuntime 统一解析：开发态命中内置依赖，发行版走能力包 */
 function ort(): OrtModule {
-  if (!ortCache) ortCache = nodeRequire('onnxruntime-node') as OrtModule;
-  return ortCache;
+  return loadOrt();
 }
 
 /** 候选模型路径，按优先级排列；暴露出来是为了在错误信息里直接告诉用户该放哪 */

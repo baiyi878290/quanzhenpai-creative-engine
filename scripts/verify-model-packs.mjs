@@ -46,13 +46,21 @@ const dataDir = path.join(root, 'userData');
 const manifest = path.join(process.cwd(), 'assets', 'model-packs.json');
 const packs = loadPackRegistry(manifest);
 
-check('清单能读出两个能力包，字段齐全', () => {
-  assert.equal(packs.length, 2);
+check('清单能读出三个能力包，字段齐全', () => {
+  assert.equal(packs.length, 3);
   for (const pack of packs) {
     assert.ok(pack.id && pack.title && pack.file && pack.url);
     assert.equal(typeof pack.sizeMB, 'number');
   }
-  assert.deepEqual(packs.map((p) => p.id).sort(), ['asr', 'models']);
+  assert.deepEqual(packs.map((p) => p.id).sort(), ['asr', 'models', 'ort']);
+});
+
+check('ort 包登记了 node_modules 层级入口（否则包内依赖解析不到）', () => {
+  const ort = packs.find((p) => p.id === 'ort');
+  assert.ok(ort, '清单里应有 ort 包');
+  assert.equal(ort.entry, 'node_modules/onnxruntime-node/dist/index.js');
+  assert.equal(ort.url.endsWith('qf-pack-ort-1.0.0.zip'), true);
+  assert.equal(ort.sizeMB, 294);
 });
 
 check('未安装时 isPackInstalled 为 false，且状态里带目标目录', () => {
@@ -194,6 +202,19 @@ check('安装包不再内置 assets/models 与 assets/asr', () => {
   assert.equal(extra.includes('assets/models'), false, 'extraResources 仍包含 assets/models');
   assert.equal(extra.includes('assets/asr'), false, 'extraResources 仍包含 assets/asr');
   assert.equal(extra.includes('model-packs.json'), true, '应改为只内置能力包清单');
+});
+
+check('安装包不再内置 onnxruntime-node（A5：改走 ort 能力包）', () => {
+  const files = JSON.stringify(pkg.build.files);
+  assert.equal(files.includes('onnxruntime'), false, 'build.files 仍包含 onnxruntime');
+  assert.equal(JSON.stringify(pkg.build.asarUnpack || []).includes('onnxruntime'), false, 'asarUnpack 仍包含 onnxruntime');
+  assert.equal(pkg.dependencies && pkg.dependencies['onnxruntime-node'], undefined, '不应留在 dependencies');
+  assert.equal(pkg.devDependencies['onnxruntime-node'], '^1.31.1', '应留在 devDependencies 供本地开发与类型检查');
+});
+
+check('能力包安装成功后会让 ort 解析缓存失效', () => {
+  assert.match(mainSrc, /if \(pack\.id === 'ort'\) resetOrt\(\);/);
+  assert.match(mainSrc, /configureOrtRuntime\(\{/);
 });
 
 check('主进程用能力包优先的解析链，asr 与 models 都走同一套', () => {

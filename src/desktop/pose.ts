@@ -12,8 +12,7 @@
 import { spawn, execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-
-type OrtModule = typeof import('onnxruntime-node');
+import { loadOrt, type OrtModule } from './ortRuntime.js';
 
 const DET_SIZE = 640;
 const DET_STRIDES = [8, 16, 32];
@@ -29,13 +28,12 @@ const REL_SCORE = 0.75;
 /** 单帧最多保留的检测人数，避免舞台场景爆量拖慢速度 */
 const MAX_PERSONS = 5;
 
-let ortCache: OrtModule | null = null;
 let detCache: { session: import('onnxruntime-node').InferenceSession; provider: string } | null = null;
 let poseCache: { session: import('onnxruntime-node').InferenceSession; provider: string } | null = null;
 
+/** ONNX Runtime 由 ortRuntime 统一解析：开发态命中内置依赖，发行版走能力包 */
 function ort(): OrtModule {
-  if (!ortCache) ortCache = require('onnxruntime-node') as OrtModule;
-  return ortCache;
+  return loadOrt();
 }
 
 function modelDir(): string {

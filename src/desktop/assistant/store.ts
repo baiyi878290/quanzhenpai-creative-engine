@@ -314,6 +314,14 @@ export class AssistantStore {
     return dir;
   }
 
+  /** 导入会话：用调用方给定的 id 覆盖写盘（id 仍要过 safeId 边界检查，不接受任意路径） */
+  adopt(session: AssistantSession): AssistantSession {
+    const id = this.safeId(String(session && session.id));
+    const next: AssistantSession = { ...session, id };
+    this.saveSession(next);
+    return cloneSession(next);
+  }
+
   private safeId(id: string): string {
     if (!validId(id)) throw new Error(`非法会话 id：${String(id)}`);
     return id;

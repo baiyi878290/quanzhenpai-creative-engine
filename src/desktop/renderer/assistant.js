@@ -935,11 +935,15 @@ import DOMPurify from 'dompurify';
       rename.dataset.historyAction = 'rename';
       rename.dataset.sessionId = session.id;
       rename.title = '重命名会话';
+      const exportOne = element('button', '', '导出');
+      exportOne.dataset.historyAction = 'export';
+      exportOne.dataset.sessionId = session.id;
+      exportOne.title = '导出会话分享包';
       const remove = element('button', 'delete', '删除');
       remove.dataset.historyAction = 'delete';
       remove.dataset.sessionId = session.id;
       remove.title = '删除会话';
-      actions.append(rename, remove);
+      actions.append(rename, exportOne, remove);
       item.append(open, actions);
       list.appendChild(item);
     });
@@ -1143,6 +1147,30 @@ import DOMPurify from 'dompurify';
       renderHistory();
     }
     toast('会话已删除');
+  }
+
+  /* 会话分享（D4）：导出为 zip / 从 zip 导入成新会话 */
+  async function exportSession(id) {
+    const result = await call('exportSession', id);
+    if (!result || !result.ok) {
+      const message = String((result && result.error) || '未知原因');
+      toast(message.includes('已取消') ? message : '导出失败：' + message);
+      return;
+    }
+    const external = Array.isArray(result.external) ? result.external : [];
+    toast(external.length ? `会话已导出，但有 ${external.length} 个附件没打进去` : '会话已导出');
+    if (external.length) console.warn('[会话分享包] 未打包的附件', external);
+  }
+
+  async function importSession() {
+    const result = await call('importSession');
+    if (!result || !result.ok) {
+      const message = String((result && result.error) || '未知原因');
+      toast(message.includes('已取消') ? message : '导入失败：' + message);
+      return;
+    }
+    await refreshSessions();
+    toast(`已导入会话：${result.title}（${result.messages} 条消息）`);
   }
 
   async function reloadActive(sessionId) {
@@ -2094,12 +2122,20 @@ import DOMPurify from 'dompurify';
     });
     $('assistantHistoryClose').addEventListener('click', () => showDrawer(''));
     $('assistantSearch').addEventListener('input', renderHistory);
+    // 导入会话分享包：入口在历史会话面板头部
+    $('assistantImportSession')?.addEventListener('click', () => {
+      importSession().catch((error) => reportError(error));
+    });
     $('assistantHistoryList').addEventListener('click', (event) => {
       const button = event.target.closest('[data-history-action]');
       if (!button) return;
       const id = button.dataset.sessionId;
       const action = button.dataset.historyAction;
-      const task = action === 'open' ? selectSession(id).then(() => showDrawer('')) : action === 'rename' ? renameSession(id) : removeSession(id);
+      let task;
+      if (action === 'open') task = selectSession(id).then(() => showDrawer(''));
+      else if (action === 'rename') task = renameSession(id);
+      else if (action === 'export') task = exportSession(id);
+      else task = removeSession(id);
       task.catch((error) => reportError(error));
     });
     $('assistantSettings').addEventListener('click', () => {

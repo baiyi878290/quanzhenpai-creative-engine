@@ -9,11 +9,10 @@
 import { spawn, execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { loadOrt, type OrtModule } from './ortRuntime.js';
 
 /** 模型输入边长（RMBG-1.4 固定 1024） */
 const NET = 1024;
-
-type OrtModule = typeof import('onnxruntime-node');
 
 export interface MatteResult {
   width: number;
@@ -23,12 +22,11 @@ export interface MatteResult {
   provider: string;
 }
 
-let ortCache: OrtModule | null = null;
 let sessionCache: { key: string; session: import('onnxruntime-node').InferenceSession; provider: string } | null = null;
 
+/** ONNX Runtime 由 ortRuntime 统一解析：开发态命中内置依赖，发行版走能力包 */
 function ort(): OrtModule {
-  if (!ortCache) ortCache = require('onnxruntime-node') as OrtModule;
-  return ortCache;
+  return loadOrt();
 }
 
 function modelCandidates(): string[] {

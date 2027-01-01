@@ -12,6 +12,7 @@ import {
   buildShareManifest,
   collectShareRefs,
   planShareFiles,
+  remapShareBoard,
   resolveShareRef,
   sanitizeShareName,
   validateShareManifest,
@@ -173,6 +174,91 @@ check('share.ts 是纯逻辑（不直接读盘）', () => {
   const src = read('src/desktop/share.ts');
   assert.ok(!/from 'node:fs'|require\('fs'\)/.test(src), '不应直接读盘');
   assert.ok(!/electron/.test(src), '不应依赖 electron');
+});
+
+/* ── 导入侧：引用改写（D4） ── */
+const IMPORT_FILES = [
+  { name: 'assets/images/a.png' },
+  { name: 'assets/frames/f1.jpg' },
+  { name: 'canvas.json' },
+  { name: 'manifest.json' },
+];
+
+check('导入：已经是相对路径的引用原样保留，不算改写', () => {
+  const board = { nodes: [{ id: 'n1', src: 'images/a.png' }] };
+  const mapped = remapShareBoard(board, IMPORT_FILES);
+  assert.equal(mapped.rewritten, 0);
+  assert.deepEqual(mapped.unresolved, []);
+  assert.equal(mapped.board.nodes[0].src, 'images/a.png');
+});
+
+check('导入：file:// 绝对路径改写回相对路径', () => {
+  const board = { nodes: [{ id: 'n1', src: 'file:///F:/data/projects/p9/assets/images/a.png' }] };
+  const mapped = remapShareBoard(board, IMPORT_FILES);
+  assert.equal(mapped.rewritten, 1);
+  assert.equal(mapped.board.nodes[0].src, 'images/a.png');
+  assert.deepEqual(mapped.unresolved, []);
+});
+
+check('导入：Windows 反斜杠绝对路径也能改写', () => {
+  const board = { nodes: [{ id: 'n1', poster: 'F:\\data\\projects\\p9\\assets\\frames\\f1.jpg' }] };
+  const mapped = remapShareBoard(board, IMPORT_FILES);
+  assert.equal(mapped.board.nodes[0].poster, 'frames/f1.jpg');
+});
+
+check('导入：后缀匹配取最长的一条，不被短路径抢先', () => {
+  const files = [{ name: 'assets/b/a.png' }, { name: 'assets/a.png' }];
+  const mapped = remapShareBoard({ nodes: [{ id: 'n1', src: 'D:/p/assets/b/a.png' }] }, files);
+  assert.equal(mapped.board.nodes[0].src, 'b/a.png');
+});
+
+check('导入：匹配不上的引用保留原值并计入 unresolved（不猜路径）', () => {
+  const board = { nodes: [{ id: 'n1', src: 'file:///F:/elsewhere/missing.png' }] };
+  const mapped = remapShareBoard(board, IMPORT_FILES);
+  assert.equal(mapped.rewritten, 0);
+  assert.equal(mapped.board.nodes[0].src, 'file:///F:/elsewhere/missing.png');
+  assert.deepEqual(mapped.unresolved, ['file:///F:/elsewhere/missing.png']);
+});
+
+check('导入：不改动调用方传进来的 board（返回深拷贝）', () => {
+  const board = { nodes: [{ id: 'n1', src: 'file:///F:/p/assets/images/a.png' }] };
+  const mapped = remapShareBoard(board, IMPORT_FILES);
+  assert.equal(board.nodes[0].src, 'file:///F:/p/assets/images/a.png', '原对象必须保持不变');
+  assert.notEqual(mapped.board, board);
+});
+
+check('导入：列表字段里的字符串与 {src} 两种写法都能改写', () => {
+  const board = {
+    nodes: [
+      { id: 'n1', frames: ['file:///F:/p/assets/frames/f1.jpg', { src: 'F:/p/assets/images/a.png' }] },
+    ],
+  };
+  const mapped = remapShareBoard(board, IMPORT_FILES);
+  assert.equal(mapped.board.nodes[0].frames[0], 'frames/f1.jpg');
+  assert.equal(mapped.board.nodes[0].frames[1].src, 'images/a.png');
+  assert.equal(mapped.rewritten, 2);
+});
+
+check('导入通道与主进程处理器已接上，且失败会回滚半成品项目', () => {
+  const channels = read('src/desktop/bridge/channels.ts');
+  assert.ok(channels.includes("shareImport: 'share:import'"));
+  const preload = read('src/desktop/preload.ts');
+  assert.match(preload, /shareImport: \(\) => ipcRenderer\.invoke\(CH_IPC\.shareImport\)/);
+  const main = read('src/desktop/main.ts');
+  assert.match(main, /ipcMain\.handle\(CH_IPC\.shareImport/);
+  assert.match(main, /validateShareManifest\(manifestRaw\)/);
+  assert.match(main, /remapShareBoard\(board, files\)/);
+  assert.match(main, /store\(\)\.remove\(createdId\)/, '建项目之后失败必须回滚');
+  assert.match(main, /finally \{\s*fs\.rmSync\(tmp, \{ recursive: true, force: true \}\);/);
+});
+
+check('导入入口在导出面板旁边，且未解析引用要提示', () => {
+  const html = read('src/desktop/renderer/studio.html');
+  assert.match(html, /id="cvShareImport"/);
+  const canvas = read('src/desktop/renderer/canvas.js');
+  assert.match(canvas, /\$\('cvShareImport'\)\.onclick/);
+  assert.match(canvas, /api\.shareImport\(\)/);
+  assert.match(canvas, /没能对上/, '未解析引用必须告知用户');
 });
 
 console.log(`\n结果：PASS ${pass} / FAIL ${fail}`);

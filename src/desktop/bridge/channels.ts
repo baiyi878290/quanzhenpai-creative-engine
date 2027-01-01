@@ -197,6 +197,8 @@ export const CH_ASSISTANT = {
   answer: 'mcodex:assistant:answer',
   planRead: 'mcodex:assistant:plan-read',
   agentRead: 'mcodex:assistant:agent-read',
+  exportSession: 'mcodex:assistant:export-session',
+  importSession: 'mcodex:assistant:import-session',
 } as const;
 
 export const CH_IPC = {
@@ -358,6 +360,7 @@ export const CH_IPC = {
   exportsRetry: 'exports:retry',
   exportsSkip: 'exports:skip',
   shareExport: 'share:export',
+  shareImport: 'share:import',
   shareInspect: 'share:inspect',
   progressUpdate: 'progress:update',
   progressList: 'progress:list',

@@ -66,10 +66,16 @@ function looksLikeRef(value: string): boolean {
   return REF_EXT.test(text) || /^(file:|[a-zA-Z]:[\\/]|\/)/.test(text);
 }
 
-/** 从画布数据里抽出所有素材引用（递归遍历节点，去重） */
-export function collectShareRefs(board: unknown): ShareRef[] {
-  const out: ShareRef[] = [];
-  const seen = new Set<string>();
+/** 遍历画布里的所有素材引用；`apply` 用于就地改写（collect 时是空操作） */
+type RefVisitor = (
+  nodeId: string,
+  field: string,
+  source: ShareRefSource,
+  value: string,
+  apply: (next: string) => void,
+) => void;
+
+function walkBoardRefs(board: unknown, visit: RefVisitor): void {
   const nodes = board && typeof board === 'object' && Array.isArray((board as { nodes?: unknown[] }).nodes)
     ? (board as { nodes: unknown[] }).nodes
     : [];
@@ -77,21 +83,20 @@ export function collectShareRefs(board: unknown): ShareRef[] {
     REF_FIELDS.forEach((field) => {
       const value = node[field];
       if (typeof value === 'string' && looksLikeRef(value)) {
-        // 按"文件"去重：同一个文件被 src 与 poster 同时引用只记一条
-        if (seen.has(value)) return;
-        seen.add(value);
-        out.push({ nodeId, field, source: 'field', value });
+        visit(nodeId, field, 'field', value, (next) => { node[field] = next; });
       }
     });
     REF_LIST_FIELDS.forEach((field) => {
       const list = node[field];
       if (!Array.isArray(list)) return;
-      list.forEach((item) => {
+      list.forEach((item, index) => {
         const value = typeof item === 'string' ? item : item && typeof (item as { src?: unknown }).src === 'string' ? String((item as { src: string }).src) : '';
         if (!looksLikeRef(value)) return;
-        if (seen.has(value)) return;
-        seen.add(value);
-        out.push({ nodeId, field, source: 'list', value });
+        const apply = (next: string) => {
+          if (typeof item === 'string') list[index] = next;
+          else (item as { src: string }).src = next;
+        };
+        visit(nodeId, field, 'list', value, apply);
       });
     });
   };
@@ -100,8 +105,72 @@ export function collectShareRefs(board: unknown): ShareRef[] {
     const node = raw as Record<string, unknown>;
     walk(node, String(node.id || ''));
   });
+}
+
+/** 从画布数据里抽出所有素材引用（递归遍历节点，去重） */
+export function collectShareRefs(board: unknown): ShareRef[] {
+  const out: ShareRef[] = [];
+  const seen = new Set<string>();
+  walkBoardRefs(board, (nodeId, field, source, value) => {
+    // 按"文件"去重：同一个文件被 src 与 poster 同时引用只记一条
+    if (seen.has(value)) return;
+    seen.add(value);
+    out.push({ nodeId, field, source, value });
+  });
   return out;
 }
+
+/** 引用值归一成正斜杠路径（file:// 先解码成磁盘路径） */
+function normalizeRefPath(value: string): string {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  if (text.startsWith('file://')) {
+    const resolved = resolveShareRef(text);
+    return resolved.path ? resolved.path.replace(/\\/g, '/') : '';
+  }
+  return text.replace(/\\/g, '/');
+}
+
+/**
+ * 导入时改写画布引用（D4）
+ *
+ * 分享包里的 canvas.json 保留的是导出方机器上的绝对路径，直接落库就是一堆破图；
+ * 这里按「zip 内 `assets/<相对项目目录>` 剥离前缀后做最长后缀匹配」改回相对路径。
+ * 匹配不上的引用**保留原值**并计入 unresolved，不猜路径、不删节点。
+ */
+export function remapShareBoard(
+  board: unknown,
+  files: Array<{ name: string }>,
+): { board: unknown; rewritten: number; unresolved: string[] } {
+  const copy = JSON.parse(JSON.stringify(board ?? null)) as unknown;
+  const rels = files
+    .map((item) => String(item && item.name ? item.name : '').replace(/\\/g, '/'))
+    .filter((name) => name.startsWith('assets/'))
+    .map((name) => name.slice('assets/'.length))
+    .filter(Boolean);
+  // 最长优先：避免短路径抢先命中同后缀的长路径
+  const sorted = [...rels].sort((a, b) => b.length - a.length);
+  const unresolved: string[] = [];
+  let rewritten = 0;
+  walkBoardRefs(copy, (_nodeId, _field, _source, value, apply) => {
+    const normalized = normalizeRefPath(value);
+    if (!normalized) {
+      unresolved.push(value);
+      return;
+    }
+    // 已经是相对路径（旧包或本地新建的引用）就直接保留
+    if (rels.includes(normalized)) return;
+    const hit = sorted.find((rel) => normalized === rel || normalized.endsWith(`/${rel}`));
+    if (!hit) {
+      unresolved.push(value);
+      return;
+    }
+    apply(hit);
+    rewritten += 1;
+  });
+  return { board: copy, rewritten, unresolved };
+}
+
 
 /** 引用值 → 磁盘路径；返回原因说明为什么不收，便于如实回报 */
 export function resolveShareRef(value: string): { path: string; reason?: string } {

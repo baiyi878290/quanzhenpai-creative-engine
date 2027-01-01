@@ -17,8 +17,30 @@ const SOURCES = [
   { id: 'asr', dir: 'assets/asr' },
 ];
 
+/** ort 包不是模型目录：它要保留 node_modules 层级，否则包内 require('onnxruntime-common') 会解析失败 */
+const ORT_PACKAGES = ['onnxruntime-node', 'onnxruntime-common'];
+const ORT_STAGE = path.join('release', 'packs', '.stage-ort');
+
+/**
+ * 把两个 npm 包复制到 `node_modules/` 暂存目录，返回可作为压缩根的真实路径。
+ * 直接压 `node_modules/onnxruntime-node/*` 会把包内容摊到 zip 根，丢掉层级。
+ */
+function stageOrtSource() {
+  fs.rmSync(ORT_STAGE, { recursive: true, force: true });
+  fs.mkdirSync(path.join(ORT_STAGE, 'node_modules'), { recursive: true });
+  for (const name of ORT_PACKAGES) {
+    const from = path.join('node_modules', name);
+    if (!fs.existsSync(from)) throw new Error(`缺少 ${from}（先 npm install）`);
+    fs.cpSync(from, path.join(ORT_STAGE, 'node_modules', name), { recursive: true });
+  }
+  return ORT_STAGE;
+}
+
 const manifestFile = 'assets/model-packs.json';
 const outDir = path.join('release', 'packs');
+// --only=ort 只打一个包：单个包重打时不必把 400MB+ 的模型包也重压一遍
+const onlyArg = process.argv.find((item) => item.startsWith('--only='));
+const only = onlyArg ? onlyArg.slice('--only='.length) : '';
 fs.mkdirSync(outDir, { recursive: true });
 
 const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
@@ -26,14 +48,30 @@ const packs = Array.isArray(manifest.packs) ? manifest.packs : [];
 let changed = 0;
 
 for (const pack of packs) {
-  const source = SOURCES.find((item) => item.id === pack.id);
-  if (!source) {
-    console.log(`跳过 ${pack.id}：没有对应的源目录规则`);
+  if (only && pack.id !== only) {
+    console.log(`跳过 ${pack.id}：--only=${only}`);
     continue;
   }
-  if (!fs.existsSync(source.dir)) {
-    console.log(`跳过 ${pack.id}：源目录 ${source.dir} 不存在（模型已移出？）`);
-    continue;
+  let sourceDir = '';
+  if (pack.id === 'ort') {
+    try {
+      sourceDir = stageOrtSource();
+    } catch (err) {
+      console.error(`打包失败 ${pack.id}：${err && err.message ? err.message : String(err)}`);
+      process.exitCode = 1;
+      continue;
+    }
+  } else {
+    const source = SOURCES.find((item) => item.id === pack.id);
+    if (!source) {
+      console.log(`跳过 ${pack.id}：没有对应的源目录规则`);
+      continue;
+    }
+    if (!fs.existsSync(source.dir)) {
+      console.log(`跳过 ${pack.id}：源目录 ${source.dir} 不存在（模型已移出？）`);
+      continue;
+    }
+    sourceDir = source.dir;
   }
   const zip = path.join(outDir, pack.file);
   if (fs.existsSync(zip)) fs.unlinkSync(zip);
@@ -46,7 +84,7 @@ for (const pack of packs) {
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        `Compress-Archive -Path '${source.dir}\\*' -DestinationPath '${path.resolve(zip)}' -CompressionLevel Optimal -Force`,
+        `Compress-Archive -Path '${sourceDir}\\*' -DestinationPath '${path.resolve(zip)}' -CompressionLevel Optimal -Force`,
       ],
       { stdio: ['ignore', 'ignore', 'pipe'] },
     );
@@ -55,6 +93,8 @@ for (const pack of packs) {
     console.error(`打包失败 ${pack.id}：${detail.split('\n')[0]}`);
     process.exitCode = 1;
     continue;
+  } finally {
+    if (pack.id === 'ort') fs.rmSync(ORT_STAGE, { recursive: true, force: true });
   }
   const buffer = fs.readFileSync(zip);
   const sha256 = createHash('sha256').update(buffer).digest('hex');

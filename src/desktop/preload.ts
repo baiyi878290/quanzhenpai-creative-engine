@@ -329,22 +329,6 @@ contextBridge.exposeInMainWorld('studio', {
     ipcRenderer.on('mcodex:settings:open', fn as never);
     return () => ipcRenderer.removeListener('mcodex:settings:open', fn as never);
   },
-  command: {
-    propose: (command: string, cwd?: string, reason?: string) =>
-      ipcRenderer.invoke(CH_IPC.mcodexCommandPropose, { command, cwd, reason, source: 'ui' }),
-    approve: (id: string, scope?: 'once' | 'exact' | 'kind') =>
-      ipcRenderer.invoke(CH_IPC.mcodexCommandApprove, { id, scope }),
-    reject: (id: string) => ipcRenderer.invoke(CH_IPC.mcodexCommandReject, { id }),
-    run: (id: string) => ipcRenderer.invoke(CH_IPC.mcodexCommandRun, { id }),
-    list: () => ipcRenderer.invoke(CH_IPC.mcodexCommandList),
-    revoke: (id: string) => ipcRenderer.invoke(CH_IPC.mcodexCommandRevoke, { id }),
-    automation: (enabled: boolean) => ipcRenderer.invoke(CH_IPC.mcodexCommandAutomation, { enabled }),
-    onChange: (cb: (state: unknown) => void) => {
-      const fn = (_event: unknown, payload: unknown) => cb(payload);
-      ipcRenderer.on(CH_IPC.mcodexCommandChanged, fn as never);
-      return () => ipcRenderer.removeListener(CH_IPC.mcodexCommandChanged, fn as never);
-    },
-  },
   desktop: {
     capabilities: () => ipcRenderer.invoke(CH_DESKTOP.capabilities),
     selfTest: (kind: string) => ipcRenderer.invoke(CH_DESKTOP.selfTest, { kind }),

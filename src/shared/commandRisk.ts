@@ -1,7 +1,7 @@
 /**
  * 命令风险分类器
  *
- * 由 tools/shell.ts 与 desktop/commandPolicy.ts 共用，保证「终端确认」与
+ * 由 tools/shell.ts 与 tools/desktop.ts 共用，保证「终端确认」与
  * 「桌面提案审批」对同一条命令给出完全一致的判定，不会出现两套标准。
  */
 

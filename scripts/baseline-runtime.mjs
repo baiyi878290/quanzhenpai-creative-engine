@@ -136,7 +136,6 @@ try {
     nativeTools: () => [],
     mcpTools: () => [],
     actionHost: () => ({}),
-    commandPolicy: { automation: () => false },
     applyPermission: () => {},
     integrations: () => [],
     mcpServers: () => [],

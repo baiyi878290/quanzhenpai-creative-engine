@@ -69,7 +69,12 @@
     "verify:shot": "node scripts/verify-shot.mjs",
     "fetch:models": "node scripts/fetch-models.mjs",
     "test:assistant": "tsx --test tests/assistant-*.test.ts",
-    "benchmark:assistant": "node scripts/benchmark-assistant-node.mjs"
+    "benchmark:assistant": "node scripts/benchmark-assistant-node.mjs",
+    "quanzai": "node scripts/build-quanzai.mjs && electron dist-quanzai/main.cjs",
+    "build:quanzai": "node scripts/build-quanzai.mjs",
+    "dist:quanzai": "node scripts/build-quanzai.mjs --package",
+    "verify:quanzai": "tsx scripts/verify-quanzai.mjs",
+    "verify:quanzai-shell": "node scripts/verify-quanzai-shell.mjs"
   },
   "build": {
     "appId": "com.mcodex.desktop",

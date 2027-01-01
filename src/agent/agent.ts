@@ -339,9 +339,7 @@ export async function runAgent(o: AgentOptions): Promise<AgentResult> {
       } else {
         try {
           const risk = tool.risk?.(call.args) ?? null;
-          // 提案闸门只接管 run_shell；其它工具（含 MCP 工具）仍走原来的确认流程
-          const gateHandles = Boolean(o.ctx.commandGate) && call.name === 'run_shell';
-          if (risk && !gateHandles && !(await o.ctx.approval.confirm(risk, call.name))) {
+          if (risk && !(await o.ctx.approval.confirm(risk, call.name))) {
             o.io.print(c.yellow('  ✕ 已拒绝'));
             output = '用户拒绝了该操作，请换一种方案或先说明原因。';
           } else {
@@ -368,7 +366,8 @@ export async function runAgent(o: AgentOptions): Promise<AgentResult> {
           o.onEvent?.({ type: 'notice', at: new Date().toISOString(), level: 'warning', text: injectionNotice(scan, call.name) });
         }
       }
-      if (guardVerdict.action === 'warn') contextText = `${guardVerdict.message}\n\n${contextText}`;
+      // 提醒追加在末尾：工具输出自身的语义标记（如「【未变化】」）必须留在开头，不能被遮住
+      if (guardVerdict.action === 'warn') contextText = `${contextText}\n\n${guardVerdict.message}`;
 
       if (signal?.aborted) {
         o.onEvent?.({

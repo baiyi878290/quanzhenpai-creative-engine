@@ -553,10 +553,8 @@
 
   .tool-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
 
-  /* 命令审批面板 */
+  /* 列表页共用布局（MCP / 目录授权 / 学院 复用） */
   .cmd-head-ops{margin-left:auto;display:flex;align-items:center;gap:var(--space-6)}
-  .cmd-switch{display:flex;align-items:center;gap:var(--space-3);font-size:var(--fs-base);color:var(--sub);cursor:pointer;user-select:none}
-  .cmd-switch input{accent-color:var(--gold)}
   .cmd-wrap{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-8);align-items:start}
   .cmd-col{display:flex;flex-direction:column;gap:var(--space-4);min-width:0}
   .cmd-col-title{display:flex;align-items:center;gap:var(--space-3);margin-top:var(--space-4);font-size:var(--fs-sm);letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
@@ -2435,9 +2433,6 @@
         <button class="nav-item" data-page="team">
           <svg class="ico" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3 3-5 6-5s6 2 6 5"/><path d="M17 11a3 3 0 1 0 0-6"/></svg>制作组
         </button>
-        <button class="nav-item" data-page="commands">
-          <svg class="ico" viewBox="0 0 24 24"><path d="M4 6h10"/><path d="M4 12h6"/><path d="M4 18h8"/><path d="M16 10l4 4-4 4"/></svg>命令审批
-        </button>
         <button class="nav-item" data-page="mcp">
           <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></svg>常驻 MCP
         </button>
@@ -2871,40 +2866,7 @@
       <div class="tool-grid" id="toolGrid"></div>
     </section>
 
-    <!-- 命令审批 -->
-    <section class="page" id="page-commands">
-      <div class="page-head">
-        <div class="page-title">命令审批</div>
-        <div class="page-desc">Agent 执行命令前必须先提交提案；批准后才真正运行，授权可随时撤销</div>
-        <div class="cmd-head-ops">
-          <label class="cmd-switch">
-            <input type="checkbox" id="cmdAutomation" />
-            <span>自动化档位</span>
-          </label>
-          <button class="btn" id="cmdRevokeAll">清空白名单</button>
-        </div>
-      </div>
-      <div class="cmd-wrap">
-        <div class="cmd-col">
-          <div class="cmd-col-title">待审批<span class="cmd-count" id="cmdPendingCount">0</span></div>
-          <div class="cmd-list" id="cmdPending"></div>
-          <div class="cmd-col-title">已处理</div>
-          <div class="cmd-list" id="cmdHistory"></div>
-        </div>
-        <div class="cmd-col">
-          <div class="cmd-col-title">持久授权<span class="cmd-count" id="cmdApprovalCount">0</span></div>
-          <div class="cmd-list" id="cmdApprovals"></div>
-          <div class="cmd-col-title">手动提案</div>
-          <div class="cmd-manual">
-            <input class="settings-input" id="cmdInput" placeholder="例如 npm run verify:video" />
-            <button class="btn" id="cmdPropose">提交</button>
-          </div>
-          <div class="cmd-empty" id="cmdHint">提案不会自动执行，必须在此批准。</div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 常驻 MCP -->
+<!-- 常驻 MCP -->
     <section class="page" id="page-mcp">
       <div class="page-head">
         <div class="page-title">常驻 MCP</div>
@@ -2928,7 +2890,7 @@
             <input class="settings-input" id="mcpToken" placeholder="鉴权 token（可选，以 MCODE_MCP_TOKEN 注入）" />
             <button class="btn" id="mcpSave">保存并启动</button>
           </div>
-          <div class="cmd-empty" id="mcpHint">MCP 工具调用与命令审批同源，Agent 调用前仍需确认。</div>
+          <div class="cmd-empty" id="mcpHint">MCP 工具调用会按助手的权限档位决定是否需要确认。</div>
         </div>
       </div>
     </section>

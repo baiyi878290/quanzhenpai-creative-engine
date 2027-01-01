@@ -6,19 +6,8 @@
  * 否则拼写错误只能在运行时暴露。
  */
 
-export const CH_COMMAND = {
-  propose: 'mcodex:command:propose',
-  approve: 'mcodex:command:approve',
-  reject: 'mcodex:command:reject',
-  run: 'mcodex:command:run',
-  list: 'mcodex:command:list',
-  revoke: 'mcodex:command:revoke',
-  automation: 'mcodex:command:automation',
-} as const;
-
 /** 主进程 → 渲染层的推送通道 */
 export const CH_EVENT = {
-  commandChanged: 'mcodex:command:changed',
   mcpChanged: 'mcodex:mcp:changed',
   filesChanged: 'mcodex:files:changed',
   downloadChanged: 'mcodex:download:changed',
@@ -176,8 +165,6 @@ export const CH_BOX3D = {
   box: 'mcodex:box3d:box',
 } as const;
 
-export type CommandChannel = (typeof CH_COMMAND)[keyof typeof CH_COMMAND];
-
 /** 参照画布对等 AI 助手：会话、运行、模型、插件和窗口 */
 export const CH_ASSISTANT = {
   list: 'mcodex:assistant:list',
@@ -260,14 +247,6 @@ export const CH_IPC = {
   mcodexCapturePermissions: 'mcodex:capture:permissions',
   mcodexCaptureRequest: 'mcodex:capture:request',
   mcodexCaptureSources: 'mcodex:capture:sources',
-  mcodexCommandApprove: 'mcodex:command:approve',
-  mcodexCommandAutomation: 'mcodex:command:automation',
-  mcodexCommandChanged: 'mcodex:command:changed',
-  mcodexCommandList: 'mcodex:command:list',
-  mcodexCommandPropose: 'mcodex:command:propose',
-  mcodexCommandReject: 'mcodex:command:reject',
-  mcodexCommandRevoke: 'mcodex:command:revoke',
-  mcodexCommandRun: 'mcodex:command:run',
   mcodexDataApply: 'mcodex:data:apply',
   mcodexDataDrives: 'mcodex:data:drives',
   mcodexDataInfo: 'mcodex:data:info',

@@ -69,7 +69,6 @@ import { uploadHappywanVideo, uploadTosVideo } from './mediaUpload.js';
 import { ActionBus, type ActionHost, type Shot, type VideoExportRequest } from './actions.js';
 import { HermesRuntime } from './hermes.js';
 import { SkillLibrary } from './skills.js';
-import { CommandPolicy, type ApprovalScope } from './commandPolicy.js';
 import { McpSessionManager } from './mcpSession.js';
 import { cliStatus, initCliInstaller, installCli, runCli } from './cliInstaller.js';
 import { mcpToolTitle } from './mcpToolLabels.js';
@@ -78,7 +77,7 @@ import { FileGrants, type AccessMode, type GrantMode } from './fileGrants.js';
 import { CaptureService } from './capture.js';
 import { DownloadQueue } from './downloads.js';
 import { Diagnostics } from './diagnostics.js';
-import { CH_BOX3D, CH_CAPTURE, CH_CLI, CH_COMMAND, CH_DATA, CH_DESKTOP, CH_DIAG, CH_DOWNLOAD, CH_EVENT, CH_FILES, CH_IPC, CH_LEARN, CH_LOCAL, CH_MCP, CH_MEDIA, CH_PRODUCE } from './bridge/channels.js';
+import { CH_BOX3D, CH_CAPTURE, CH_CLI, CH_DATA, CH_DESKTOP, CH_DIAG, CH_DOWNLOAD, CH_EVENT, CH_FILES, CH_IPC, CH_LEARN, CH_LOCAL, CH_MCP, CH_MEDIA, CH_PRODUCE } from './bridge/channels.js';
 import { runProduction, type RoleAgentRequest } from './production.js';
 import { emptyReport, machineCheck, writeQualityFiles } from './quality.js';
 import { learnStats, mineCandidates, recall, recallText } from './experience.js';
@@ -98,7 +97,6 @@ import {
   ROOT_NAME,
 } from './dataRoot.js';
 import { register, requireFields } from './bridge/router.js';
-import { execCommand } from '../tools/shell.js';
 import { resolveInRoot, setAccessGuard } from '../safety.js';
 import { CANVAS_CATALOG, getVideoModelCapabilities, type VideoGenerationMode } from './presets/canvasCatalog.js';
 import { PROMPT_TEMPLATES } from './presets/promptTemplates.js';
@@ -1061,7 +1059,6 @@ const bus = new ActionBus();
 /** Hermes 运行时：自然语言指令解析 + 动作分发 + 事件记录 */
 const hermes = new HermesRuntime(bus);
 /** 命令安全链：提案与授权落盘到 dataDir()/command-policy，跨会话保留 */
-const commandPolicy = new CommandPolicy(path.join(dataDir(), 'command-policy'));
 /** 常驻 MCP 会话：服务配置与 stderr 轨迹落盘到 dataDir()/mcp */
 const mcpManager = new McpSessionManager(path.join(dataDir(), 'mcp'));
 // CLI 安装状态落盘到数据目录，与 MCP 配置同级，便于随应用数据整体迁移
@@ -1355,7 +1352,6 @@ const assistantRuntime = new AssistantRuntime({
   mcpTools: mcpAgentTools,
   nativeTools,
   actionHost,
-  commandPolicy,
   box3d: box3dCall,
   web: () => readWebSearchConfig(dataDir()),
   applyPermission: applyAssistantPermission,
@@ -6659,71 +6655,6 @@ ipcMain.handle(CH_IPC.integrationsRun, async (event, payload: { id: string; payl
   return executeIntegration(payload.id, payload.payload || '', log);
 });
 
-/* ── 命令安全链：提案 → 审批 → 执行 → 撤销 ── */
-
-commandPolicy.onChange(() => send(CH_EVENT.commandChanged, commandPolicy.state()));
-
-register(CH_COMMAND.propose, (_event, payload: { command: string; cwd?: string; reason?: string; source?: 'agent' | 'ui' }) => {
-  const { command } = requireFields(payload, ['command']);
-  return commandPolicy.propose({
-    command,
-    cwd: payload.cwd || path.join(dataDir(), 'projects'),
-    reason: payload.reason,
-    source: payload.source ?? 'ui',
-  });
-});
-
-register(CH_COMMAND.approve, (_event, payload: { id: string; scope?: ApprovalScope }) => {
-  const { id } = requireFields(payload, ['id']);
-  const scope: ApprovalScope = payload.scope === 'exact' || payload.scope === 'kind' ? payload.scope : 'once';
-  const item = commandPolicy.approve(id, scope);
-  if (!item) throw new Error('提案不存在或已处理');
-  return item;
-});
-
-register(CH_COMMAND.reject, (_event, payload: { id: string }) => {
-  const { id } = requireFields(payload, ['id']);
-  const item = commandPolicy.reject(id);
-  if (!item) throw new Error('提案不存在或已处理');
-  return item;
-});
-
-register(CH_COMMAND.list, () => commandPolicy.state());
-
-register(CH_COMMAND.revoke, (_event, payload: { id: string }) => {
-  const { id } = requireFields(payload, ['id']);
-  return { ok: commandPolicy.revoke(id) };
-});
-
-register(CH_COMMAND.automation, (_event, payload: { enabled: boolean }) =>
-  commandPolicy.setAutomation(Boolean(payload?.enabled)),
-);
-
-register(
-  CH_COMMAND.run,
-  async (_event, payload: { id?: string; command?: string; cwd?: string }) => {
-    const item = payload?.id ? commandPolicy.get(payload.id) : null;
-    const command = (item?.command ?? payload?.command ?? '').trim();
-    if (!command) throw new Error('缺少命令');
-
-    // 执行前必须过授权判定，任何路径都不能绕过
-    const auth = commandPolicy.authorize({ command, proposalId: payload?.id });
-    if (!auth.allowed) {
-      return { ok: false, output: '未获授权：请先批准该命令，或开启自动化档位。', via: auth.via, code: null };
-    }
-
-    const cwd = item?.cwd || payload?.cwd || path.join(dataDir(), 'projects');
-    const result = await execCommand(cwd, command, 120_000);
-    return {
-      ok: result.code === 0,
-      code: result.code,
-      output: result.output,
-      timedOut: result.timedOut,
-      via: auth.via,
-    };
-  },
-);
-
 /* ── 常驻 MCP 会话 ── */
 
 mcpManager.onChange(() => send(CH_EVENT.mcpChanged, mcpManager.listStates()));
@@ -7048,7 +6979,6 @@ register(CH_LOCAL.capabilities, () => ({
     platform: `${process.platform} ${process.arch}`,
   },
   features: {
-    commandPolicy: true,
     mcp: true,
     fileGrants: true,
     capture: true,
@@ -7062,7 +6992,6 @@ register(CH_LOCAL.capabilities, () => ({
     mcpServers: mcpManager.listStates().length,
     mcpTools: mcpManager.allTools().length,
     grants: fileGrants.getPolicy().grants.length,
-    pendingCommands: commandPolicy.list().filter((item) => item.status === 'pending').length,
   },
 }));
 
@@ -7328,7 +7257,6 @@ register(CH_PRODUCE.start, async (_event, payload: { projectId?: string; script?
           readOnly: false,
           maxOutput: cfg.maxOutput,
           pack,
-          commandGate: commandPolicy,
           box3d: box3dCall,
           app: async (action: string, params: Record<string, unknown>) =>
             JSON.stringify(await bus.run(action, params, actionHost(emitLog)), null, 2),
@@ -7485,7 +7413,6 @@ ipcMain.handle(CH_IPC.studioRun, async (_event, req: RunRequest) => {
     maxOutput: cfg.maxOutput,
     pack,
     // 桌面端由提案审批面板接管确认，不再走终端式 ask
-    commandGate: commandPolicy,
     box3d: box3dCall,
     app: async (action: string, params: Record<string, unknown>) => {
       const res = await bus.run(action, params, actionHost((line) => send(logChannel, c.dim(`[动作] ${line}`))));

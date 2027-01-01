@@ -11,7 +11,6 @@ import type { Pack } from '../../pack/loader.js';
 import { Approval } from '../../safety.js';
 import { toolsFor } from '../../tools/index.js';
 import type { AgentTool, ToolContext, WebSearchConfig } from '../../tools/types.js';
-import type { CommandPolicy } from '../commandPolicy.js';
 import { prefetchKnowledge } from './prefetch.js';
 import { decideScene, routeRole } from './route.js';
 import { InjectCache, packCacheKey } from './injectCache.js';
@@ -88,7 +87,6 @@ export interface AssistantRuntimeDeps {
   /** 原生本机能力工具（截屏/鼠标/键盘/窗口/UIA），关闭时返回空数组 */
   nativeTools: () => AgentTool[];
   actionHost: (log: (line: string) => void) => ActionHost;
-  commandPolicy: CommandPolicy;
   /** 3D-BOX 指令桥；桌面端未接入时为空，box3d 工具会如实报「没有接入」 */
   box3d?: (op: string, params: Record<string, unknown>) => Promise<string>;
   /** 联网检索配置（dataDir()/websearch.json）；缺失时工具回退 DuckDuckGo */
@@ -382,7 +380,6 @@ export class AssistantRuntime {
           maxOutput,
           readCache: new Map(),
           pack,
-          commandGate: this.deps.commandPolicy,
           box3d: this.deps.box3d,
           web: this.deps.web?.(),
           signal: controller.signal,
@@ -527,7 +524,6 @@ export class AssistantRuntime {
             readOnly: false,
             maxOutput,
             pack,
-            commandGate: this.deps.commandPolicy,
             box3d: this.deps.box3d,
           web: this.deps.web?.(),
             signal: controller.signal,
@@ -678,7 +674,6 @@ export class AssistantRuntime {
           maxOutput: cfg.maxOutput,
           readCache: new Map(),
           pack,
-          commandGate: this.deps.commandPolicy,
           box3d: this.deps.box3d,
           web: this.deps.web?.(),
           signal: controller.signal,
@@ -928,7 +923,6 @@ export class AssistantRuntime {
           maxOutput: cfg.maxOutput,
           readCache: new Map(),
           pack: effectivePack,
-          commandGate: this.deps.commandPolicy,
           box3d: this.deps.box3d,
           web: this.deps.web?.(),
           signal: controller.signal,

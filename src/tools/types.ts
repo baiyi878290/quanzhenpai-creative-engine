@@ -13,8 +13,6 @@ export interface ToolContext {
   pack?: Pack | null;
   /** 桌面端工作台动作总线；CLI 模式下没有，相关工具会直接报错 */
   app?: (action: string, params: Record<string, unknown>) => Promise<string>;
-  /** 桌面端命令提案闸门；存在时 shell 工具必须经提案审批，不走终端式确认 */
-  commandGate?: CommandGate;
   /** 3D-BOX 指令桥：op 由渲染层执行，返回可直接给模型看的文本；CLI 模式下没有 */
   box3d?: (op: string, params: Record<string, unknown>) => Promise<string>;
   /** 联网检索配置：桌面端从 dataDir()/websearch.json 注入，CLI 走环境变量，缺失时回退 DuckDuckGo */
@@ -30,12 +28,6 @@ export interface ToolContext {
 export interface WebSearchConfig {
   provider?: 'tavily' | 'brave' | 'serper' | 'bing' | 'duckduckgo' | '';
   apiKey?: string;
-}
-
-/** 命令提案闸门：由 desktop/commandPolicy.ts 实现 */
-export interface CommandGate {
-  propose(input: { command: string; cwd: string; reason?: string; source?: 'agent' | 'ui' }): { id: string };
-  waitFor(id: string, timeoutMs?: number): Promise<{ id: string; status: string; scope?: string } | null>;
 }
 
 export interface AgentTool {

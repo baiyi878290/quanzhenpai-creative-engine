@@ -179,7 +179,6 @@ function go(page) {
   if (page === 'timeline' && typeof renderTimeline === 'function') renderTimeline();
   if (page === 'library') loadLibraryPage();
   if (page === 'integrations') loadIntegrations();
-  if (page === 'commands') renderCommands();
   if (page === 'mcp') renderMcp();
   if (page === 'grants') renderGrants();
   if (page === 'downloads') renderDownloads();
@@ -5691,147 +5690,6 @@ if ($('muBindGo')) {
   };
 }
 
-/* ── 命令审批 ──
-   提案 → 批准 → 执行 → 撤销，全部走主进程 commandPolicy，前端不持有授权状态 */
-
-const CMD_STATUS_TEXT = {
-  pending: '待审批',
-  approved: '已批准',
-  rejected: '已拒绝',
-  consumed: '已执行',
-  expired: '已超时',
-};
-const CMD_SCOPE_TEXT = { exact: '该命令', kind: '同类' };
-let cmdBound = false;
-
-function cmdEsc(text) {
-  return String(text ?? '').replace(/[&<>"']/g, (ch) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[ch]));
-}
-
-function cmdTime(ts) {
-  if (!ts) return '';
-  const d = new Date(ts);
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-function cmdProposalNode(item) {
-  const danger = item.risk === 'danger';
-  let ops = '';
-  if (item.status === 'pending') {
-    ops = [
-      `<button class="btn" data-cmd="approve" data-id="${item.id}" data-scope="once">批准一次</button>`,
-      `<button class="btn" data-cmd="approve" data-id="${item.id}" data-scope="exact">总是允许该命令</button>`,
-      `<button class="btn" data-cmd="approve" data-id="${item.id}" data-scope="kind">总是允许 ${cmdEsc(item.kind)} 类</button>`,
-      `<button class="btn danger" data-cmd="reject" data-id="${item.id}">拒绝</button>`,
-    ].join('');
-  } else if (item.status === 'approved') {
-    ops = `<button class="btn" data-cmd="run" data-id="${item.id}">执行</button>`;
-  }
-  return `<div class="cmd-item${item.status === 'pending' ? ' pending' : ''}${danger ? ' danger' : ''}">
-    <div class="cmd-item-top">
-      <span class="cmd-badge${danger ? ' danger' : ''}">${CMD_STATUS_TEXT[item.status] || item.status}</span>
-      <span class="cmd-meta">${cmdTime(item.createdAt)} · ${item.source === 'agent' ? 'Agent' : '手动'}</span>
-    </div>
-    <div class="cmd-code" title="${cmdEsc(item.command)}">${cmdEsc(item.command)}</div>
-    ${item.reason ? `<div class="cmd-meta">${cmdEsc(item.reason)}</div>` : ''}
-    ${ops ? `<div class="cmd-ops">${ops}</div>` : ''}
-  </div>`;
-}
-
-function cmdApprovalNode(item) {
-  const label = item.scope === 'exact' ? item.command : `${item.kind} 类命令`;
-  return `<div class="cmd-item">
-    <div class="cmd-item-top">
-      <span class="cmd-badge ok">${CMD_SCOPE_TEXT[item.scope] || item.scope}</span>
-      <span class="cmd-meta">命中 ${item.hits} 次 · ${cmdTime(item.createdAt)}</span>
-    </div>
-    <div class="cmd-code" title="${cmdEsc(label)}">${cmdEsc(label)}</div>
-    <div class="cmd-ops"><button class="btn danger" data-cmd="revoke" data-id="${item.id}">撤销</button></div>
-  </div>`;
-}
-
-async function renderCommands() {
-  if (!api.command) return;
-  const state = await api.command.list();
-  const proposals = state.proposals || [];
-  const approvals = state.approvals || [];
-  const pending = proposals.filter((item) => item.status === 'pending');
-  const history = proposals.filter((item) => item.status !== 'pending').slice(0, 20);
-
-  $('cmdPendingCount').textContent = String(pending.length);
-  $('cmdApprovalCount').textContent = String(approvals.length);
-  $('cmdPending').innerHTML = pending.length
-    ? pending.map(cmdProposalNode).join('')
-    : '<div class="cmd-empty">没有待审批命令</div>';
-  $('cmdHistory').innerHTML = history.length
-    ? history.map(cmdProposalNode).join('')
-    : '<div class="cmd-empty">暂无记录</div>';
-  $('cmdApprovals').innerHTML = approvals.length
-    ? approvals.map(cmdApprovalNode).join('')
-    : '<div class="cmd-empty">没有持久授权</div>';
-  $('cmdAutomation').checked = Boolean(state.automation);
-  cmdBind();
-}
-
-function cmdBind() {
-  if (cmdBound || !api.command) return;
-  cmdBound = true;
-
-  ['cmdPending', 'cmdHistory', 'cmdApprovals'].forEach((containerId) => {
-    $(containerId).addEventListener('click', async (event) => {
-      const btn = event.target.closest('button[data-cmd]');
-      if (!btn) return;
-      const { cmd, id: targetId, scope } = btn.dataset;
-      btn.disabled = true;
-      try {
-        if (cmd === 'approve') await api.command.approve(targetId, scope);
-        else if (cmd === 'reject') await api.command.reject(targetId);
-        else if (cmd === 'revoke') await api.command.revoke(targetId);
-        else if (cmd === 'run') {
-          const res = await api.command.run(targetId);
-          toast(res.ok ? `命令执行成功（来源：${res.via}）` : `命令未通过：${res.output}`);
-        }
-      } catch (err) {
-        toast('操作失败：' + (err?.message || err));
-      } finally {
-        await renderCommands();
-      }
-    });
-  });
-
-  $('cmdAutomation').addEventListener('change', async (event) => {
-    await api.command.automation(event.target.checked);
-    await renderCommands();
-  });
-
-  $('cmdRevokeAll').addEventListener('click', async () => {
-    const state = await api.command.list();
-    for (const item of state.approvals || []) await api.command.revoke(item.id);
-    toast('白名单已清空');
-    await renderCommands();
-  });
-
-  $('cmdPropose').addEventListener('click', async () => {
-    const value = $('cmdInput').value.trim();
-    if (!value) return;
-    await api.command.propose(value);
-    $('cmdInput').value = '';
-    await renderCommands();
-  });
-
-  $('cmdInput').addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') $('cmdPropose').click();
-  });
-
-  api.command.onChange(() => {
-    const page = $('page-commands');
-    if (page && page.classList.contains('active')) renderCommands();
-  });
-}
-
 /* ── 常驻 MCP ── */
 
 const MCP_STATUS_TEXT = { stopped: '已停止', starting: '启动中', ready: '就绪', error: '错误' };
@@ -6189,7 +6047,7 @@ function localCapsNode(caps, storage) {
     ['版本', `${caps.version} · Electron ${caps.runtime.electron}`],
     ['平台', caps.runtime.platform],
     ['已启用', enabled.join(' / ') || '—'],
-    ['计数', `MCP ${caps.counts.mcpServers} 服务 / ${caps.counts.mcpTools} 工具 · 授权 ${caps.counts.grants} · 待审批 ${caps.counts.pendingCommands}`],
+    ['计数', `MCP ${caps.counts.mcpServers} 服务 / ${caps.counts.mcpTools} 工具 · 授权 ${caps.counts.grants}`],
     ['存储', storage ? `${dlSize(storage.totalBytes)}（${(storage.buckets || []).map((b) => b.name + ' ' + dlSize(b.bytes)).join(' · ')}）` : '—'],
   ];
   return `<div class="cmd-item">${rows

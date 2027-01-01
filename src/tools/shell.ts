@@ -79,20 +79,6 @@ export const runShellTool: AgentTool = {
     if (!command) return '命令为空。';
     const timeout = Math.min(600_000, Math.max(1000, Number(args.timeout_ms ?? 120_000) || 120_000));
 
-    // 桌面端：必须经提案审批，批准后才执行
-    if (ctx.commandGate) {
-      const proposal = ctx.commandGate.propose({
-        command,
-        cwd: ctx.root,
-        reason: 'Agent 请求执行命令',
-        source: 'agent',
-      });
-      const decided = await ctx.commandGate.waitFor(proposal.id, Math.max(timeout, 120_000));
-      if (!decided || decided.status !== 'approved') {
-        return `命令未获批准（${decided?.status ?? '超时'}），已跳过执行。请说明原因或改用无需命令的方案。`;
-      }
-    }
-
     const res = await execCommand(ctx.root, command, timeout);
     if (res.timedOut) return `执行超时（${timeout}ms），进程已终止。\n${res.output}`;
     return `exit=${res.code ?? 'null'}\n${res.output}`;

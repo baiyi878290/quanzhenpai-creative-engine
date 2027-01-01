@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { CH_ASSISTANT, CH_BOX3D, CH_DESKTOP, CH_EVENT, CH_IPC, CH_LOCAL, CH_MEDIA } from './bridge/channels.js';
+import { CH_ASSISTANT, CH_BOX3D, CH_DESKTOP, CH_EVENT, CH_IPC, CH_LOCAL, CH_MEDIA, CH_VISION } from './bridge/channels.js';
 import type { AssistantAttachment, AssistantSettings } from './assistant/types.js';
 
 /** 渲染层偏好快照：主进程读一次 JSON 同步返回，之后读写都走内存 */
@@ -195,6 +195,17 @@ contextBridge.exposeInMainWorld('studio', {
   /** 舞台首页语音输入：传录音数据（base64 webm），返回转写文本 */
   stageAsr: (req: { audio: string; mime?: string; language?: string }) =>
     ipcRenderer.invoke(CH_IPC.stageAsr, req),
+  /** 视觉识别：图片读图 / 视频抽帧理解；图片只在主进程内拼 data URI，不经渲染层 */
+  vision: {
+    analyze: (req: {
+      projectId?: string;
+      kind: 'image' | 'video';
+      file: string;
+      prompt?: string;
+      frames?: number;
+      maxSide?: number;
+    }) => ipcRenderer.invoke(CH_VISION.analyze, req),
+  },
   onAudioLog: (cb: (text: string) => void) => {
     ipcRenderer.on(CH_IPC.audioLog, (_event, text: string) => cb(text));
   },

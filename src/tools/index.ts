@@ -14,6 +14,7 @@ import { runShellTool } from './shell.js';
 import { webFetchTool, webSearchTool } from './web.js';
 import { skillsTools } from './skills.js';
 import { studioActionTool } from './studio.js';
+import { VISION_TOOLS } from './vision.js';
 import type { AgentTool } from './types.js';
 import type { SkillLibrary } from '../desktop/skills.js';
 
@@ -40,8 +41,9 @@ export const PACK_TOOLS: AgentTool[] = [
   runPackScriptTool,
 ];
 
-/** 桌面端工作台动作（建项目/写剧本/拆分镜/生图/建时间线/导出） */
-export const APP_TOOLS: AgentTool[] = [studioActionTool];
+/** 桌面端工作台动作（建项目/写剧本/拆分镜/生图/建时间线/导出）+ 看图/看视频画面
+ *  视觉工具跟着工作台一起挂：CLI 里没有主进程的 ffmpeg 与接口配置，挂上去只会多两次「没有接入」的报错。 */
+export const APP_TOOLS: AgentTool[] = [studioActionTool, ...VISION_TOOLS];
 
 export function toolsFor(pack?: Pack | null, opts?: { app?: boolean; native?: AgentTool[]; extra?: AgentTool[]; skills?: SkillLibrary }): AgentTool[] {
   const base = pack ? [...CORE_TOOLS, ...PACK_TOOLS] : [...CORE_TOOLS];

@@ -2670,6 +2670,7 @@ const SETTINGS_META_ROWS = [
     items: [
       ['sChatPreset', 'apiConfig.llm.preset', ''],
       ['sChatModel', 'chatModel', ''],
+      ['sVisionModel', 'visionModel', ''],
       ['sChatKey', 'apiConfig.llm.apiKey', ''],
       ['sImagePreset', 'apiConfig.image.preset', ''],
       ['sImageModel', 'imageModel', 'Kwai-Kolors/Kolors'],
@@ -7222,6 +7223,18 @@ async function renderToolsState() {
   }
 }
 
+/** 视觉模型提示行：留空时说明会沿用哪个对话模型，配了就说清实际走哪个模型。
+ *  为什么要说：纯文本模型（deepseek-flash 之类）拿到图片会直接报错，用户得先知道回落目标才能判断该怎么配。 */
+function paintVisionHint(fallbackModel) {
+  const hint = $('sVisionHint');
+  const input = $('sVisionModel');
+  if (!hint || !input) return;
+  const picked = input.value.trim();
+  hint.textContent = picked
+    ? `已指定视觉模型 ${picked}：看图 / 看视频画面走这个模型，接口地址与 Key 沿用上面的对话模型。`
+    : `未配置：助手看图、看视频画面会沿用对话模型${fallbackModel ? `（${fallbackModel}）` : ''}；纯文本模型不支持图片输入，会如实报「不支持图片输入」。`;
+}
+
 async function initModelCards() {
   await loadModelPresets();
   const info = state.info || {};
@@ -7245,6 +7258,8 @@ async function initModelCards() {
   $('sChatKey').value = '';
   $('sChatKey').placeholder = (llm.apiKey || info.hasKey) ? '已保存（留空则不修改）' : ((chatPreset && chatPreset.keyHint) || 'sk-...');
   syncKeyLink('sChatKeyLink', chatPreset);
+  $('sVisionModel').value = String(info.visionModel || '');
+  paintVisionHint(llmModel);
   if ($('sLlmBase') && !$('sLlmBase').value.trim()) {
     $('sLlmBase').value = llmBase;
     $('sLlmPath').value = llmPath;
@@ -7324,6 +7339,9 @@ async function saveChatCard() {
     const res = await api.apiConfigSave('llm', { baseUrl, path, model, apiKey: key, enabled: true });
     if (!res || !res.ok) throw new Error((res && res.error) || '保存失败');
     apiConfigMap.llm = res.config || { ...(apiConfigMap.llm || {}), baseUrl, path, model, apiKey: key, enabled: true };
+    // 视觉模型跟对话模型存同一张卡片：它只是换一个支持图片输入的 model 名，接口与 Key 都是同一套
+    await persistSettings({ visionModel: $('sVisionModel').value.trim() });
+    paintVisionHint(model);
     $('sLlmBase').value = baseUrl;
     $('sLlmPath').value = path;
     $('sChatKey').value = '';
@@ -7426,6 +7444,7 @@ async function saveSlotCard(name) {
   if (select) select.onchange = () => onPresetChanged(pair[0]);
 });
 $('sChatKeyLink').onclick = () => openKeyLink('sChatKeyLink');
+$('sVisionModel').addEventListener('input', () => paintVisionHint($('sChatModel').value.trim()));
 $('sImageKeyLink').onclick = () => openKeyLink('sImageKeyLink');
 $('sChatSaveTest').onclick = saveChatCard;
 $('sImageSaveTest').onclick = saveImageCard;

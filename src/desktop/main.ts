@@ -77,7 +77,7 @@ import { FileGrants, type AccessMode, type GrantMode } from './fileGrants.js';
 import { CaptureService } from './capture.js';
 import { DownloadQueue } from './downloads.js';
 import { Diagnostics } from './diagnostics.js';
-import { CH_BOX3D, CH_CAPTURE, CH_CLI, CH_DATA, CH_DESKTOP, CH_DIAG, CH_DOWNLOAD, CH_EVENT, CH_FILES, CH_IPC, CH_LEARN, CH_LOCAL, CH_MCP, CH_MEDIA, CH_PRODUCE } from './bridge/channels.js';
+import { CH_BOX3D, CH_CAPTURE, CH_CLI, CH_DATA, CH_DESKTOP, CH_DIAG, CH_DOWNLOAD, CH_EVENT, CH_FILES, CH_IPC, CH_LEARN, CH_LOCAL, CH_MCP, CH_MEDIA, CH_PRODUCE, CH_VISION } from './bridge/channels.js';
 import { runProduction, type RoleAgentRequest } from './production.js';
 import { emptyReport, machineCheck, writeQualityFiles } from './quality.js';
 import { learnStats, mineCandidates, recall, recallText } from './experience.js';
@@ -220,6 +220,8 @@ interface Settings {
   ollamaModel: string;
   /** 首页/画布对话选中的模型；空串或 auto 表示跟随接口默认 */
   chatModel: string;
+  /** 视觉模型：读图/看视频画面时用；空串表示沿用对话模型（对接同一 baseUrl + Key） */
+  visionModel: string;
   chatProvider: 'cloud' | 'ollama';
   comfyUrl: string;
   comfyDir: string;
@@ -302,6 +304,7 @@ function defaultSettings(): Settings {
     ollamaUrl: 'http://127.0.0.1:11434',
     ollamaModel: 'qwen2.5:7b',
     chatModel: '',
+    visionModel: '',
     chatProvider: 'cloud',
     comfyUrl: 'http://127.0.0.1:8188',
     comfyDir: '',
@@ -505,7 +508,7 @@ function normalizeSettingsPatch(next: Partial<Settings>): Partial<Settings> {
   normalizeVisualPresetLists(source, patch);
   const stringKeys = [
     'packDir', 'imageBaseUrl', 'imageModel', 'imageKey', 'imageSize',
-    'ollamaUrl', 'ollamaModel', 'chatModel', 'comfyUrl', 'comfyDir', 'accountName', 'proxyUrl',
+    'ollamaUrl', 'ollamaModel', 'chatModel', 'visionModel', 'comfyUrl', 'comfyDir', 'accountName', 'proxyUrl',
   ] as const;
   for (const key of stringKeys) {
     const value = source[key];
@@ -1353,6 +1356,7 @@ const assistantRuntime = new AssistantRuntime({
   nativeTools,
   actionHost,
   box3d: box3dCall,
+  vision: visionCall,
   web: () => readWebSearchConfig(dataDir()),
   applyPermission: applyAssistantPermission,
   integrations: readIntegrations,
@@ -1677,6 +1681,7 @@ ipcMain.handle(CH_IPC.studioInfo, () => {
     hasKey: Boolean(cfg.apiKey),
     chatProvider: settings.chatProvider,
     ollamaModel: settings.ollamaModel,
+    visionModel: settings.visionModel,
     dataDir: dataDir(),
     projectRoot: path.join(dataDir(), 'projects'),
     dataRootDefault: defaultDataRoot(),
@@ -4582,6 +4587,302 @@ async function describeImagePrompt(
 
 ipcMain.handle(CH_IPC.imageDescribe, (_event, payload: { id: string; file: string }) => describeImagePrompt(payload));
 
+/* ── 视觉识别：图片读图 / 视频抽帧理解 ──
+   为什么要有这一层：助手以前只能从 assets 目录拿到文件名与时长，看不到画面本身。
+   请求协议与上面的图片反推完全一致（OpenAI 兼容 image_url + data URI），
+   多做的三件事是：路径收口到项目目录、用 ffmpeg 把图缩到模型吃得下的尺寸、视频按时间均匀抽帧。
+   projectId 允许省略：IPC 调用方一定带项目 id，而 Agent 工具只拿到工作区内的绝对路径，
+   从路径反推 id 才能让两条调用栈共用同一套越界校验。 */
+interface VisionRequest {
+  projectId?: string;
+  kind: 'image' | 'video';
+  file: string;
+  prompt?: string;
+  frames?: number;
+  maxSide?: number;
+}
+
+interface VisionReply {
+  ok: boolean;
+  kind: 'image' | 'video';
+  frames?: { t: number; text: string }[];
+  text: string;
+  model: string;
+  elapsedMs: number;
+  warnings: string[];
+  error?: string;
+}
+
+const VISION_DEFAULT_MAX_SIDE = 1280;
+const VISION_DEFAULT_FRAMES = 4;
+const VISION_MAX_FRAMES = 12;
+const VISION_MAX_SOURCE_BYTES = 64 * 1024 * 1024;
+/** 单次请求 data URI 上限：再大模型侧基本必然超时或被拒，先在本地挡掉，省一次付费调用 */
+const VISION_MAX_DATA_URI = 16 * 1024 * 1024;
+const VISION_PROMPT =
+  '观察这张画面，用中文说明：主体、动作、场景、构图、光线、色彩、风格；画面里如果有文字就一并读出来。只输出描述，不要解释、不要 Markdown。';
+const VISION_NOT_CONFIGURED = '未配置视觉模型，请在设置 → 模型接入中配置支持图片输入的模型';
+
+/** 视觉模型配置：设置里的视觉模型优先，留空则沿用对话模型（同一 baseUrl + Key，可指向本地 Ollama） */
+function visionConfig(workspace: string): { baseUrl: string; apiKey: string; model: string } {
+  const cfg = chatConfig(workspace);
+  const picked = (readSettings().visionModel || '').trim();
+  return { baseUrl: (cfg.baseUrl || '').replace(/\/+$/, ''), apiKey: cfg.apiKey || '', model: picked || cfg.model };
+}
+
+/** 视觉识别的路径校验：文件必须落在某个项目的目录内，避免把任意路径交给 ffmpeg 或上传 */
+function guardVisionFile(
+  projectId: unknown,
+  file: unknown,
+): { ok: boolean; id?: string; file?: string; error?: string } {
+  if (typeof file !== 'string' || !file.trim()) return { ok: false, error: '缺少文件路径' };
+  const projectsRoot = path.join(dataDir(), 'projects');
+  const abs = path.resolve(file);
+  let id = typeof projectId === 'string' ? projectId.trim() : '';
+  if (!id) {
+    const rel = path.relative(projectsRoot, abs);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+      return { ok: false, error: '文件必须位于当前项目目录内' };
+    }
+    id = rel.split(path.sep)[0];
+  }
+  if (!/^[\w-]+$/.test(id)) return { ok: false, error: '非法项目 id' };
+  // Windows 盘符大小写不固定，统一小写比较，否则 C:\ 与 c:\ 会被误判成越界
+  const root = (path.resolve(path.join(projectsRoot, id)) + path.sep).toLowerCase();
+  if (!abs.toLowerCase().startsWith(root)) return { ok: false, error: '文件必须位于当前项目目录内' };
+  if (!fs.existsSync(abs)) return { ok: false, error: '文件不存在' };
+  if (!fs.statSync(abs).isFile()) return { ok: false, error: '该路径不是文件' };
+  return { ok: true, id, file: abs };
+}
+
+/** 等比缩到长边 ≤ maxSide；已经够小也照缩一次，保证输出统一是 PNG */
+function fitWithin(width: number, height: number, maxSide: number): { width: number; height: number } {
+  const long = Math.max(width, height);
+  if (!long || long <= maxSide) return { width: Math.max(2, width), height: Math.max(2, height) };
+  const ratio = maxSide / long;
+  return { width: Math.max(2, Math.round(width * ratio)), height: Math.max(2, Math.round(height * ratio)) };
+}
+
+function visionMime(file: string): string {
+  const ext = path.extname(file).slice(1).toLowerCase();
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+  if (ext === 'webp') return 'image/webp';
+  if (ext === 'gif') return 'image/gif';
+  if (ext === 'bmp') return 'image/bmp';
+  return 'image/png';
+}
+
+/** 统一的 OpenAI 兼容视觉请求：content 可以是纯文本，也可以是 text + image_url 数组 */
+async function visionChat(
+  cfg: { baseUrl: string; apiKey: string; model: string },
+  content: unknown,
+  temperature = 0.2,
+): Promise<{ ok: boolean; text?: string; error?: string }> {
+  try {
+    const res = await desktopFetch(`${cfg.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
+      body: JSON.stringify({ model: cfg.model, temperature, messages: [{ role: 'user', content }] }),
+      // 视觉请求比纯文本慢得多；没有超时会让一次抽帧把 IPC 挂死
+      signal: AbortSignal.timeout(120_000),
+    });
+    if (!res.ok) {
+      const detail = (await res.text()).slice(0, 300);
+      const hint = /image|vision|multimodal|unsupported|invalid.*content/i.test(detail)
+        ? '；当前模型接入不支持图片输入（视觉能力）'
+        : '';
+      return { ok: false, error: `视觉接口返回 ${res.status}：${detail}${hint}` };
+    }
+    const json = (await res.json()) as { choices?: { message?: { content?: unknown } }[] };
+    const raw = json.choices?.[0]?.message?.content;
+    const text = typeof raw === 'string' ? raw.trim() : '';
+    if (!text) return { ok: false, error: '视觉接口没有返回内容，当前模型可能不支持图片输入' };
+    return { ok: true, text };
+  } catch (err) {
+    const message = (err as Error).message;
+    return { ok: false, error: /abort/i.test(message) ? '视觉请求超时（120 秒），请调小 maxSide 或换更快的模型' : message };
+  }
+}
+
+/** 缩图：失败不阻断识别，退回原图直传并留下 warning */
+async function prepareVisionImage(
+  source: string,
+  maxSide: number,
+  scratch: string,
+  warnings: string[],
+): Promise<string | null> {
+  if (!hasFfmpeg()) {
+    warnings.push('未检测到 ffmpeg，图片按原样直传（大图可能超时）');
+    return null;
+  }
+  const dims = probeVideoSize(source);
+  const fit = dims.width > 0 && dims.height > 0 ? fitWithin(dims.width, dims.height, maxSide) : null;
+  const target = path.join(scratch, 'vision-image.png');
+  const logs: string[] = [];
+  const ok = await runFfmpeg(
+    ['-y', '-i', source, ...(fit ? ['-vf', `scale=${fit.width}:${fit.height}`] : []), '-frames:v', '1', target],
+    (line) => logs.push(line),
+  );
+  if (ok && fs.existsSync(target) && fs.statSync(target).size > 0) return target;
+  warnings.push('ffmpeg 缩图失败，改用原图直传：' + ffmpegTail(logs, 160));
+  return null;
+}
+
+/** 均匀抽帧：取每段中点，首尾的转场黑场不会成为代表画面 */
+async function extractVisionFrames(
+  source: string,
+  count: number,
+  maxSide: number,
+  scratch: string,
+  warnings: string[],
+): Promise<{ t: number; file: string }[]> {
+  const duration = probeSeconds(source);
+  if (!(duration > 0)) {
+    warnings.push('ffprobe 读不到视频时长，无法按时间均匀抽帧');
+    return [];
+  }
+  const dims = probeVideoSize(source);
+  const fit = dims.width > 0 && dims.height > 0 ? fitWithin(dims.width, dims.height, maxSide) : null;
+  const span = duration / count;
+  const out: { t: number; file: string }[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const t = Number((span * (i + 0.5)).toFixed(3));
+    const target = path.join(scratch, `vision-frame-${i}.png`);
+    const logs: string[] = [];
+    const ok = await runFfmpeg(
+      ['-y', '-ss', t.toFixed(3), '-i', source, ...(fit ? ['-vf', `scale=${fit.width}:${fit.height}`] : []), '-frames:v', '1', target],
+      (line) => logs.push(line),
+    );
+    if (!ok || !fs.existsSync(target)) {
+      warnings.push(`第 ${i + 1} 帧（${t}s）抽帧失败：` + ffmpegTail(logs, 120));
+      continue;
+    }
+    // 全黑画面压出来的 PNG 极扁；只提示不拦截，模型仍会如实看到「黑色画面」这个事实
+    if (fs.statSync(target).size < 4096) warnings.push(`第 ${i + 1} 帧（${t}s）画面接近全黑或信息极少`);
+    out.push({ t, file: target });
+  }
+  return out;
+}
+
+async function analyzeVision(payload: VisionRequest): Promise<VisionReply> {
+  const started = Date.now();
+  const warnings: string[] = [];
+  const kind: 'image' | 'video' = payload?.kind === 'video' ? 'video' : 'image';
+  const failed = (error: string, extra?: Partial<VisionReply>): VisionReply => ({
+    ok: false,
+    kind,
+    text: '',
+    model: '',
+    elapsedMs: Date.now() - started,
+    warnings,
+    error,
+    ...extra,
+  });
+  const guard = guardVisionFile(payload?.projectId, payload?.file);
+  if (!guard.ok || !guard.file || !guard.id) return failed(guard.error || '文件校验失败');
+  const isImageExt = /\.(png|jpe?g|webp|bmp|gif)$/i.test(guard.file);
+  if (kind === 'image' && !isImageExt) return failed('图片识别只接受 PNG / JPG / WebP / BMP / GIF；视频请用视频理解');
+  if (kind === 'video' && isImageExt) return failed('视频理解需要视频文件（mp4 / mov / mkv / webm）');
+  if (fs.statSync(guard.file).size > VISION_MAX_SOURCE_BYTES) {
+    return failed(`文件超过 ${Math.round(VISION_MAX_SOURCE_BYTES / 1024 / 1024)}MB，请先用「片段截图」取帧再识别`);
+  }
+  const cfg = visionConfig(path.join(dataDir(), 'projects', guard.id));
+  if (!cfg.baseUrl || !cfg.apiKey) return failed(VISION_NOT_CONFIGURED);
+  const prompt = (payload.prompt || '').trim() || VISION_PROMPT;
+  const maxSide = Math.max(320, Math.min(2048, Math.round(Number(payload.maxSide) || VISION_DEFAULT_MAX_SIDE)));
+  const scratch = path.join(app.getPath('temp'), `mcodex-vision-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`);
+  fs.mkdirSync(scratch, { recursive: true });
+  try {
+    if (kind === 'image') {
+      const prepared = await prepareVisionImage(guard.file, maxSide, scratch, warnings);
+      const source = prepared || guard.file;
+      const uri = `data:${prepared ? 'image/png' : visionMime(guard.file)};base64,${fs.readFileSync(source).toString('base64')}`;
+      if (uri.length > VISION_MAX_DATA_URI) {
+        return failed(`图片编码后约 ${Math.round(uri.length / 1024 / 1024)}MB，超过单次请求上限，请调小 maxSide 后重试`);
+      }
+      const res = await visionChat(cfg, [
+        { type: 'text', text: prompt },
+        { type: 'image_url', image_url: { url: uri } },
+      ]);
+      if (!res.ok) return failed(res.error || '图片识别失败', { model: cfg.model });
+      return {
+        ok: true,
+        kind,
+        text: res.text || '',
+        model: cfg.model,
+        elapsedMs: Date.now() - started,
+        warnings,
+      };
+    }
+
+    const requested = Math.round(Number(payload.frames) || VISION_DEFAULT_FRAMES);
+    const count = Math.max(1, Math.min(VISION_MAX_FRAMES, requested));
+    if (requested > VISION_MAX_FRAMES) warnings.push(`抽帧数 ${requested} 超过上限，已裁剪为 ${VISION_MAX_FRAMES} 帧`);
+    else if (requested < 1) warnings.push(`抽帧数 ${requested} 无效，已按 1 帧处理`);
+    const picked = await extractVisionFrames(guard.file, count, maxSide, scratch, warnings);
+    if (!picked.length) return failed('抽帧失败：' + warnings.slice(-1)[0], { model: cfg.model });
+    const frames: { t: number; text: string }[] = [];
+    for (const shot of picked) {
+      const uri = `data:image/png;base64,${fs.readFileSync(shot.file).toString('base64')}`;
+      if (uri.length > VISION_MAX_DATA_URI) {
+        frames.push({ t: shot.t, text: '' });
+        warnings.push(`${shot.t}s 帧编码后超过单次请求上限，已跳过`);
+        continue;
+      }
+      const res = await visionChat(cfg, [
+        { type: 'text', text: prompt },
+        { type: 'image_url', image_url: { url: uri } },
+      ]);
+      if (!res.ok) {
+        frames.push({ t: shot.t, text: '' });
+        warnings.push(`${shot.t}s 帧识别失败：${res.error || '未知原因'}`);
+        continue;
+      }
+      frames.push({ t: shot.t, text: res.text || '' });
+    }
+    const described = frames.filter((frame) => frame.text);
+    if (!described.length) {
+      return failed(warnings[0] || '所有帧都没有拿到描述', { model: cfg.model, frames });
+    }
+    // 整体结论：拿逐帧文案再问一次纯文本（便宜且不受多图支持度影响），失败就退回确定性汇总
+    const timeline = described.map((frame) => `[${frame.t.toFixed(2)}s] ${frame.text}`).join('\n');
+    const outline = await visionChat(
+      cfg,
+      [
+        '以下是同一段视频按时间均匀抽取的画面描述：',
+        timeline,
+        '',
+        '请用中文给出三部分：1) 整体结论（一句话说清这段视频在讲什么）；2) 时间轴要点（每条一行，以时间开头）；3) 画面问题（如果有全黑、字幕遮挡、构图缺陷就说明，没有就写「未见明显问题」）。不要复述逐帧描述。',
+      ].join('\n'),
+      0.3,
+    );
+    if (!outline.ok) warnings.push('整体结论生成失败，已退回逐帧汇总：' + (outline.error || '未知原因'));
+    const lines = ['逐帧描述：'];
+    frames.forEach((frame) => lines.push(`[${frame.t.toFixed(2)}s] ${frame.text || '（本帧未拿到描述）'}`));
+    lines.push('', outline.ok && outline.text ? outline.text : `整体结论：${described.length} 帧拿到描述，详见上方逐帧文案。`);
+    return {
+      ok: true,
+      kind,
+      frames,
+      text: lines.join('\n'),
+      model: cfg.model,
+      elapsedMs: Date.now() - started,
+      warnings,
+    };
+  } catch (err) {
+    return failed((err as Error).message);
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+register(CH_VISION.analyze, (_event, payload: VisionRequest) => analyzeVision(payload || ({} as VisionRequest)));
+
+/** 助手工具侧的视觉调用：统一回 JSON 文本，工具层负责挑字段给模型看 */
+async function visionCall(payload: Record<string, unknown>): Promise<string> {
+  return JSON.stringify(await analyzeVision(payload as unknown as VisionRequest), null, 2);
+}
+
 /** 本地图像处理：消除 / 抠图 / 扩图 / 白模参考 / 全景拼接（OpenCV，无需模型） */
 ipcMain.handle(
   'image:ops',
@@ -7258,6 +7559,7 @@ register(CH_PRODUCE.start, async (_event, payload: { projectId?: string; script?
           maxOutput: cfg.maxOutput,
           pack,
           box3d: box3dCall,
+          vision: visionCall,
           app: async (action: string, params: Record<string, unknown>) =>
             JSON.stringify(await bus.run(action, params, actionHost(emitLog)), null, 2),
         };
@@ -7414,6 +7716,7 @@ ipcMain.handle(CH_IPC.studioRun, async (_event, req: RunRequest) => {
     pack,
     // 桌面端由提案审批面板接管确认，不再走终端式 ask
     box3d: box3dCall,
+    vision: visionCall,
     app: async (action: string, params: Record<string, unknown>) => {
       const res = await bus.run(action, params, actionHost((line) => send(logChannel, c.dim(`[动作] ${line}`))));
       return JSON.stringify(res, null, 2);

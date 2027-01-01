@@ -10,6 +10,9 @@ import type { ChatMessage, TokenUsage } from '../../llm.js';
 import type { Pack } from '../../pack/loader.js';
 import { Approval } from '../../safety.js';
 import { toolsFor } from '../../tools/index.js';
+// 原生视觉工具显式引入：纯问答场景不挂 APP_TOOLS，但"看图/看画面"必须能用原生能力兜底，
+// 否则 vision MCP 掉线时这类请求会静默降级成"模型答不出画面"。
+import { VISION_TOOLS } from '../../tools/vision.js';
 import type { AgentTool, ToolContext, WebSearchConfig } from '../../tools/types.js';
 import { prefetchKnowledge } from './prefetch.js';
 import { decideScene, routeRole } from './route.js';
@@ -89,6 +92,8 @@ export interface AssistantRuntimeDeps {
   actionHost: (log: (line: string) => void) => ActionHost;
   /** 3D-BOX 指令桥；桌面端未接入时为空，box3d 工具会如实报「没有接入」 */
   box3d?: (op: string, params: Record<string, unknown>) => Promise<string>;
+  /** 视觉能力桥（图片读图 / 视频抽帧理解）；未接入时视觉工具如实报「没有接入」 */
+  vision?: (payload: Record<string, unknown>) => Promise<string>;
   /** 联网检索配置（dataDir()/websearch.json）；缺失时工具回退 DuckDuckGo */
   web?: () => WebSearchConfig;
   applyPermission: (permission: AssistantPermission) => void;
@@ -383,6 +388,7 @@ export class AssistantRuntime {
           readCache: new Map(),
           pack,
           box3d: this.deps.box3d,
+          vision: this.deps.vision,
           web: this.deps.web?.(),
           signal: controller.signal,
           app: appBridge,
@@ -527,6 +533,7 @@ export class AssistantRuntime {
             maxOutput,
             pack,
             box3d: this.deps.box3d,
+            vision: this.deps.vision,
           web: this.deps.web?.(),
             signal: controller.signal,
             app: appBridge,
@@ -677,6 +684,7 @@ export class AssistantRuntime {
           readCache: new Map(),
           pack,
           box3d: this.deps.box3d,
+          vision: this.deps.vision,
           web: this.deps.web?.(),
           signal: controller.signal,
           app: async (action: string, params: Record<string, unknown>) => {
@@ -892,6 +900,9 @@ export class AssistantRuntime {
         const prefetch = this.injectCache.prefetch(req.sessionId, cacheKey, req.text, () => prefetchKnowledge(pack, req.text));
         const route = this.injectCache.route(req.sessionId, cacheKey, req.text, () => routeRole(pack, req.text, Boolean(prefetch)));
         const scene = decideScene(req.text);
+        // 视觉意图单独判一次：场景判定只看创作/控制语汇，而「看一下这段画面」既不含创作词
+        // 也不含控制词，会被判成纯问答并把视觉工具整批摘掉，模型只能回「我没有看图能力」。
+        const visualLook = wantsVisualLook(req.text);
         const effectivePack = route.level === 5 ? null : pack;
         const selectedPlugins = req.attachments.map((item) => item.pluginId).filter((id): id is string => Boolean(id));
         const extra = [
@@ -903,7 +914,9 @@ export class AssistantRuntime {
           // 只有明确在说「操作电脑」时才挂原生能力（截屏/鼠标/键盘/窗口）
           app: scene.scene !== 'chat',
           native: scene.scene === 'control' ? this.deps.nativeTools() : [],
-          extra: scene.scene === 'chat' ? [] : extra,
+          extra: scene.scene === 'chat'
+            ? (visualLook ? [...VISION_TOOLS, ...extra.filter(isVisionTool)] : [])
+            : extra,
           skills: this.deps.skills(),
         }));
         const cacheStats = this.injectCache.stats();
@@ -926,6 +939,7 @@ export class AssistantRuntime {
           readCache: new Map(),
           pack: effectivePack,
           box3d: this.deps.box3d,
+          vision: this.deps.vision,
           web: this.deps.web?.(),
           signal: controller.signal,
           app: async (action: string, params: Record<string, unknown>) => {
@@ -1298,4 +1312,21 @@ export class AssistantRuntime {
       this.deps.onNotice?.(settings, `本地生成预算单位已达到 ${used}`);
     }
   }
+}
+
+/**
+ * 视觉意图：句子里同时出现「看/读/识别」类动词与「图片/画面/视频」类名词。
+ * 只做保守判定——宁可漏判（退回原行为）也不要误判（把闲聊变成带工具的重活）。
+ */
+function wantsVisualLook(text: string): boolean {
+  const input = (text || '').trim();
+  if (!input) return false;
+  const verb = /(看|读|识别|辨认|检查|分析|描述|解读)/.test(input);
+  const media = /(图片|图像|画面|截图|视频|影片|成片|mp4|帧)/i.test(input);
+  return verb && media;
+}
+
+/** 视觉类工具：原生 analyze_* 与 vision MCP 暴露的两个工具（工具名在 schema.function.name 上） */
+function isVisionTool(tool: { schema: { function: { name: string } } }): boolean {
+  return /vision|analyze_(image|video)|describe_(image|video)/i.test(tool.schema?.function?.name ?? '');
 }

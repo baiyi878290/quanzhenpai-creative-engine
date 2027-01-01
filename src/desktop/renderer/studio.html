@@ -5253,6 +5253,8 @@
                 <label class="settings-field"><span>模型</span><input class="settings-input" id="sChatModel" list="dlChatModels" placeholder="选择推荐值或直接输入" autocomplete="off" /><datalist id="dlChatModels"></datalist></label>
               </div>
               <label class="settings-field" style="margin-top:10px"><span>API Key</span><input class="settings-input" id="sChatKey" type="password" placeholder="sk-..." autocomplete="off" /></label>
+              <label class="settings-field" style="margin-top:10px"><span>视觉模型（留空沿用对话模型）</span><input class="settings-input" id="sVisionModel" placeholder="如 qwen-vl-max / doubao-vision / gpt-4o" autocomplete="off" /></label>
+              <div class="settings-desc" id="sVisionHint">未配置：助手看图、看视频画面时会沿用上面的对话模型；如果它是纯文本模型，会如实报「不支持图片输入」。</div>
               <div class="settings-actions">
                 <button class="btn primary" id="sChatSaveTest">保存并测试</button>
                 <button class="btn" id="sChatKeyLink">获取 Key</button>

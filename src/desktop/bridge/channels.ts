@@ -119,6 +119,11 @@ export const CH_MEDIA = {
   speechCuts: 'mcodex:media:speech-cuts',
 } as const;
 
+/** 视觉识别：图片读图 / 视频抽帧理解（走 OpenAI 兼容的 image_url 协议，可指向云端或本地 Ollama） */
+export const CH_VISION = {
+  analyze: 'mcodex:vision:analyze',
+} as const;
+
 /** 常驻 MCP 会话 */
 export const CH_MCP = {
   list: 'mcodex:mcp:list',

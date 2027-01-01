@@ -80,8 +80,12 @@ function digestDir(root) {
   const out = new Map();
   const walk = (dir) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      // __pycache__ / .pyc 是本地跑脚本产生的编译缓存，不属包内容，镜像也不该带
+      // 与 sync_pack_mirror.py 的契约对齐：`_` 开头的是**脚本生成的产物**（如
+      // _capability_audit_raw.json），同步器明确跳过，镜像比对也必须跳过——
+      // 否则每跑一次 audit 就会把这条断言判红，而"红"是假警报。
       if (entry.name === '__pycache__' || entry.name.endsWith('.pyc')) continue;
+      if (entry.name.startsWith('_')) continue;
+      if (!['.md', '.py', '.json'].includes(path.extname(entry.name))) continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         walk(full);

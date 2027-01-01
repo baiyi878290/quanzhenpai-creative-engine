@@ -98,5 +98,21 @@ check('缓存以边 id 为键，断开后不残留', () => {
   assert.match(src, /const edgeGroups = new Map\(\);/, '缺少模块级缓存');
 });
 
+check('分组框同样脏区化：不清层、按分组 id 缓存、签名没变不动 style', () => {
+  const groupsBody = region('/* ── 分组框脏区化（B2 续） ──', 'function pruneGroups()');
+  assert.ok(!/innerHTML\s*=\s*''/.test(groupsBody), '分组层仍在整层清空');
+  assert.match(groupsBody, /const groupFrames = new Map\(\);/, '缺少分组缓存');
+  assert.match(groupsBody, /if \(existing\.sig === sig\) return;/, '缺少"没变就跳过"');
+  assert.match(groupsBody, /const sig = `\$\{left\},\$\{top\},\$\{width\},\$\{height\}`/, '签名应含位置与尺寸');
+  assert.match(groupsBody, /if \(groupLayerEl !== layer\) \{/, '缺少层级变化检测');
+  assert.match(groupsBody, /\[\.\.\.groupFrames\.keys\(\)\]\.forEach\(\(gid\) => \{/, '缺少消失分组的清理');
+  assert.match(groupsBody, /if \(alive\.has\(gid\)\) return;/, '清理前应先判断是否还活着');
+});
+
+check('分组签名取整（亚像素抖动不该触发重排）', () => {
+  const groupsBody = region('/* ── 分组框脏区化（B2 续） ──', 'function pruneGroups()');
+  assert.match(groupsBody, /const left = Math\.round\(box\.minX - 10\);/, '取整缺失会导致每帧都改 style');
+});
+
 console.log(`\n结果：PASS ${pass} / FAIL ${fail}`);
 if (fail) process.exit(1);

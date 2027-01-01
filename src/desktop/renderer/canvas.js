@@ -6887,10 +6887,25 @@
   }
 
   /* ── 编组：同组节点的虚线框（仅选中时显示） ── */
+  /* ── 分组框脏区化（B2 续） ──
+     一个分组框只是一个 div，位置/尺寸签名没变就不碰 style；
+     拖节点时只有它所在分组的那一个框会真的改四个属性。 */
+  let groupLayerEl = null;
+  const groupFrames = new Map(); // groupId -> { el, sig }
+
+  function clearGroupFrames() {
+    groupFrames.forEach((entry) => entry.el.remove());
+    groupFrames.clear();
+    groupLayerEl = null;
+  }
+
   function drawGroups() {
     const layer = $('cvGroups');
     if (!layer) return;
-    layer.innerHTML = '';
+    if (groupLayerEl !== layer) {
+      groupFrames.clear();
+      groupLayerEl = layer;
+    }
     const groups = new Map();
     cv.nodes.forEach((node) => {
       if (!node.group) return;
@@ -6904,15 +6919,40 @@
       box.ids.push(node.id);
       groups.set(node.group, box);
     });
-    groups.forEach((box) => {
+    const alive = new Set();
+    groups.forEach((box, gid) => {
       if (!box.ids.some((id) => cv.sel.has(id))) return;
-      const el = document.createElement('div');
-      el.className = 'cv-group-frame';
-      el.style.left = box.minX - 10 + 'px';
-      el.style.top = box.minY - 10 + 'px';
-      el.style.width = box.maxX - box.minX + 20 + 'px';
-      el.style.height = box.maxY - box.minY + 20 + 'px';
-      layer.appendChild(el);
+      alive.add(gid);
+      const left = Math.round(box.minX - 10);
+      const top = Math.round(box.minY - 10);
+      const width = Math.round(box.maxX - box.minX + 20);
+      const height = Math.round(box.maxY - box.minY + 20);
+      const sig = `${left},${top},${width},${height}`;
+      const existing = groupFrames.get(gid);
+      if (!existing) {
+        const el = document.createElement('div');
+        el.className = 'cv-group-frame';
+        el.style.left = left + 'px';
+        el.style.top = top + 'px';
+        el.style.width = width + 'px';
+        el.style.height = height + 'px';
+        layer.appendChild(el);
+        groupFrames.set(gid, { el, sig });
+        return;
+      }
+      if (existing.sig === sig) return;
+      existing.sig = sig;
+      existing.el.style.left = left + 'px';
+      existing.el.style.top = top + 'px';
+      existing.el.style.width = width + 'px';
+      existing.el.style.height = height + 'px';
+    });
+    // 取消选中/解组的分组：只在真的不该显示时移除
+    [...groupFrames.keys()].forEach((gid) => {
+      if (alive.has(gid)) return;
+      const entry = groupFrames.get(gid);
+      if (entry) entry.el.remove();
+      groupFrames.delete(gid);
     });
   }
 

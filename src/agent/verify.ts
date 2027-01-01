@@ -1,6 +1,5 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { execCommand } from '../tools/shell.js';
+import { detectVerify } from '../shared/projectKinds.js';
 import { c, type IO } from '../tui.js';
 
 export interface VerifyOptions {
@@ -9,16 +8,13 @@ export interface VerifyOptions {
   rounds: number;
 }
 
-/** 自动探测验证命令：目前只认 package.json 里的 test 脚本 */
+/**
+ * 自动探测验证命令：语言表在 shared/projectKinds，覆盖 node/python/go/rust/java/kotlin/
+ * csharp/php/ruby/swift/dart/cpp/c/elixir/scala 共 15 种，按顺序取第一条可用的。
+ * 认不出来就返回 null，宁可没有也不给错命令，由用户显式指定。
+ */
 export function detectVerifyCommand(root: string): string | null {
-  const pkgPath = path.join(root, 'package.json');
-  try {
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { scripts?: Record<string, string> };
-    if (pkg.scripts?.test) return 'npm test';
-  } catch {
-    // 不是 node 项目，交给用户显式指定 --verify
-  }
-  return null;
+  return detectVerify(root)?.command ?? null;
 }
 
 export interface VerifyResult {

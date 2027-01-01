@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, shell } from 'electron';
+import fs from 'node:fs';
 import path from 'node:path';
 import type { Config } from '../config.js';
 import { register, requireFields } from '../desktop/bridge/router.js';
@@ -13,6 +14,7 @@ import { QzSessionStore } from './sessions.js';
 import { importLlmFromQuanFrame, publicSettings, readQzSettings, writeQzSettings, type QzLlmConfig } from './settings.js';
 import { TeamStore, type QzTeamState } from './team.js';
 import { createTeamWindow } from './teamWindow.js';
+import { runVerify, preflightVerify, verifyRepairPrompt } from './verify.js';
 import { detectProject, readFileSafe, readTree } from './workspace.js';
 
 // 必须在 ready 之前定好数据目录：全崽与全帧引擎各用各的，避免设置/缓存互相踩
@@ -225,6 +227,28 @@ function registerIpc(): void {
     };
   });
 
+  // 按路径直接打开工作区（等价于选完目录那一步），供脚本与门禁绑定工作区用
+  register('qz:workspace:open', (_event: unknown, payload: unknown) => {
+    const { path: dir } = requireFields(payload, ['path']) as { path: string };
+    const root = path.resolve(dir);
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(root);
+    } catch {
+      throw new Error(`目录不存在：${dir}`);
+    }
+    if (!stat.isDirectory()) throw new Error(`不是目录：${dir}`);
+    bindWorkspace(root);
+    const project = detectProject(root);
+    return {
+      root,
+      name: path.basename(root),
+      kinds: project.kinds,
+      testCommand: project.testCommand,
+      tree: readTree(root, '.', 1),
+    };
+  });
+
   register('qz:workspace:tree', (_event: unknown, payload: unknown) => {
     if (!workspaceRoot) throw new Error('还没有打开工作区');
     const { rel } = requireFields(payload, ['rel']) as { rel: string };
@@ -262,6 +286,10 @@ function registerIpc(): void {
   register('qz:chat:send', (_event: unknown, payload: unknown) => {
     const { sessionId, text } = requireFields(payload, ['sessionId', 'text']) as { sessionId: string; text: string };
     if (!runtime || !workspaceRoot) throw new Error('还没有打开工作区');
+    // 没填 Key 就别把请求发出去：否则用户只会看到一句 fetch failed，不知道该改什么
+    if (!readQzSettings(USER_DATA).llm.apiKey) {
+      throw new Error('还没有配置模型：点右上角「设置」填好 Base URL 与 API Key 再试');
+    }
     return runtime.send(sessionId, text);
   });
 
@@ -284,6 +312,28 @@ function registerIpc(): void {
     if (!queue) throw new Error('还没有打开工作区');
     const rejected = queue.reject(ids);
     return { rejected, patches: patchViews() };
+  });
+
+  /**
+   * 一键验证：跑项目的测试命令。
+   * 有两个前提必须如实拦住，否则验证的是「磁盘上的旧代码」，结论会骗人：
+   * 1. 队列里还有待审补丁 —— 先让用户接受/拒绝；
+   * 2. 探测不到命令 —— 不猜，直接说自己不知道。
+   * 失败时把原文一起返回给渲染层，由它作为新一轮任务发回模型修复。
+   */
+  register('qz:verify:run', async (_event: unknown, payload: unknown) => {
+    if (!workspaceRoot) throw new Error('还没有打开工作区');
+    const input = (payload ?? {}) as { command?: string };
+    const pending = queue ? queue.size() : 0;
+    const check = preflightVerify(workspaceRoot, pending, input.command);
+    if (!check.ok) return { ran: false, ok: false, pending, reason: check.reason };
+    const result = await runVerify(workspaceRoot, check.plan);
+    return {
+      ran: true,
+      pending: 0,
+      ...result,
+      repairPrompt: result.ok ? null : verifyRepairPrompt(result),
+    };
   });
 
   register('qz:plugins:list', () => pluginList());

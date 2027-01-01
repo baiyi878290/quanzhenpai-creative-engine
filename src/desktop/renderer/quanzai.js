@@ -144,7 +144,9 @@
 
       var stat = document.createElement('span');
       stat.className = 'qz-patch-stat';
-      stat.textContent = (patch.kind === 'create' ? '新建 ' : '修改 ') + '+' + patch.added + ' -' + patch.removed;
+      stat.textContent =
+        (patch.kind === 'create' ? '新建 ' : patch.kind === 'delete' ? '删除 ' : '修改 ') +
+        '+' + patch.added + ' -' + patch.removed;
 
       head.appendChild(check);
       head.appendChild(name);
@@ -331,10 +333,16 @@
     var input = $('qzInput');
     var text = input.value.trim();
     if (!text || state.busy) return;
+    input.value = '';
+    await sendText(text);
+  }
+
+  /** 发送一条消息（对话与「验证失败回灌」共用同一条链路） */
+  async function sendText(text) {
+    if (state.busy) return;
     if (!state.sessionId) await newSession();
 
     appendBubble('user', text);
-    input.value = '';
     state.streaming = null;
     setBusy(true);
     try {
@@ -343,6 +351,46 @@
     } catch (err) {
       setBusy(false);
       appendNotice('error', String(err && err.message ? err.message : err));
+    }
+  }
+
+  /** 主进程错误被包成「qz:xxx 失败：原文」，这里剥掉包装只留原文 */
+  function errText(err) {
+    return String(err && err.message ? err.message : err)
+      .replace(/^Error invoking remote method '[^']*':\s*/, '')
+      .replace(/^Error:\s*/, '');
+  }
+
+  /**
+   * 一键验证：先让主进程判断能不能验（有未审补丁 / 没探测到命令都如实拒绝），
+   * 失败时把主进程给的提示词直接发回模型继续修，不在渲染层重复拼提示文本。
+   */
+  async function runVerify() {
+    if (state.busy) {
+      setStatus('先等这一轮跑完再验证');
+      return;
+    }
+    setStatus('验证中…');
+    try {
+      var result = await api.verifyRun({});
+      if (!result || !result.ran) {
+        var reason = (result && result.reason) || '无法验证';
+        setStatus(reason);
+        appendNotice('info', reason);
+        return;
+      }
+      if (result.ok) {
+        setStatus('验证通过：' + result.command + '（' + result.durationMs + 'ms）');
+        appendNotice('info', '验证通过：' + result.command);
+        return;
+      }
+      setStatus('验证失败：' + result.command);
+      appendNotice('error', '验证失败（' + result.command + '，exit=' + result.code + '），已把报错交给模型修复：\n' + result.output);
+      if (result.repairPrompt) await sendText(result.repairPrompt);
+    } catch (err) {
+      var text = errText(err);
+      setStatus('验证失败：' + text);
+      appendNotice('error', text);
     }
   }
 
@@ -370,9 +418,14 @@
     renderPatches();
     var written = (result.written || []).length;
     var failed = result.failed || [];
+    var rolled = result.rolledBack || [];
     if (failed.length) {
-      setStatus('写入 ' + written + ' 个，失败 ' + failed.length + ' 个：' + failed[0].path + ' ' + failed[0].error);
+      setStatus(
+        '写入失败：' + failed[0].path + ' ' + failed[0].error +
+          (rolled.length ? '；已自动回滚 ' + rolled.length + ' 个文件，磁盘保持原样' : ''),
+      );
       failed.forEach(function (item) { appendNotice('error', '写入失败 ' + item.path + '：' + item.error); });
+      if (rolled.length) appendNotice('info', '已自动回滚：' + rolled.join('、'));
     } else {
       setStatus('已写入 ' + written + ' 个文件');
     }
@@ -554,6 +607,7 @@
     $('qzAcceptAll').addEventListener('click', function () { void acceptSelected(true); });
     $('qzReject').addEventListener('click', function () { void rejectSelected(); });
     $('qzSettingsBtn').addEventListener('click', openSettings);
+    $('qzVerify').addEventListener('click', function () { void runVerify(); });
     $('qzSettingsClose').addEventListener('click', closeSettings);
     $('qzSettingsSave').addEventListener('click', function () { void saveSettings(); });
     $('qzSettingsTest').addEventListener('click', function () { void testSettings(); });

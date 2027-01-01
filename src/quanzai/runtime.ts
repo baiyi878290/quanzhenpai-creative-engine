@@ -6,7 +6,10 @@ import { errorText } from '../desktop/errors.js';
 import type { ChatMessage, TokenUsage } from '../llm.js';
 import { Approval } from '../safety.js';
 import { toolsFor, type AgentTool } from '../tools/index.js';
+import { applyPatchTool } from '../tools/patch.js';
+import { withCommandPolicy } from '../tools/shellPolicy.js';
 import type { IO } from '../tui.js';
+import { compactMessages } from './compress.js';
 import { diffStat, type PatchQueue } from './patchQueue.js';
 import { withPatchQueue } from './patchTools.js';
 import type { QzLlmConfig } from './settings.js';
@@ -16,7 +19,7 @@ import type { QzSessionStore, QzToolCallRecord } from './sessions.js';
 export interface QzPatchView {
   id: string;
   relPath: string;
-  kind: 'create' | 'update';
+  kind: 'create' | 'update' | 'delete';
   added: number;
   removed: number;
   diff: string;
@@ -46,8 +49,15 @@ const ROLE_PROMPT =
   '工具返回「已暂存补丁」表示修改已被记录，不要重复写入同一个文件。' +
   '回答保持简短，先给结论再给依据，不要复述工具输出。';
 
-const MAX_HISTORY = 20;
+/** 压缩前的硬上限：先按条数盖住成本，再交给 compress 决定是否压成摘要 */
+const MAX_HISTORY = 60;
 const ANSI = /\u001b\[[0-9;]*m/g;
+
+/** 全崽的工具清单：内置 → apply_patch → 外部能力（插件），并整体套上 shell 白名单与待审队列 */
+function toolsOf(extra: AgentTool[] | undefined, queue: PatchQueue): AgentTool[] {
+  const base = [...toolsFor(null), applyPatchTool, ...(extra ?? [])];
+  return withPatchQueue(withCommandPolicy(base), queue);
+}
 
 function cfgOf(llm: QzLlmConfig, root: string): Config {
   return {
@@ -105,13 +115,23 @@ export class QzRuntime {
     this.deps.emit(event);
   }
 
-  private historyOf(sessionId: string): ChatMessage[] {
+  /**
+   * 会话历史：先按条数截断，再按字符阈值做抽取式压缩。
+   * 压缩后仍然保留用户原话与已定结论，所以模型还能引用前文的关键决定。
+   */
+  private historyOf(sessionId: string): { messages: ChatMessage[]; note: string | null } {
     const session = this.deps.sessions.get(sessionId);
-    if (!session) return [];
-    return session.messages
+    if (!session) return { messages: [], note: null };
+    const all = session.messages
       .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.text.trim().length > 0)
       .slice(-MAX_HISTORY)
       .map((m) => ({ role: m.role, content: m.text }) as ChatMessage);
+    const compacted = compactMessages(all);
+    if (!compacted.compacted) return { messages: compacted.messages, note: null };
+    return {
+      messages: compacted.messages,
+      note: `已压缩 ${compacted.dropped} 条早期对话（摘要 ${compacted.summaryChars} 字），关键要求与结论已保留。`,
+    };
   }
 
   send(sessionId: string, text: string): { runId: string } {
@@ -186,6 +206,8 @@ export class QzRuntime {
     };
 
     try {
+      const history = this.historyOf(sessionId);
+      if (history.note) this.emit({ runId, type: 'notice', level: 'info', text: history.note });
       const result = await runAgent({
         cfg: cfgOf(llm, root),
         io,
@@ -196,11 +218,14 @@ export class QzRuntime {
           maxOutput: 24000,
           signal,
         },
-        tools: withPatchQueue([...toolsFor(null), ...(this.deps.extraTools ?? [])], queue),
+        tools: toolsOf(this.deps.extraTools, queue),
         role: 'coding',
         task: `${task}\n\n（当前工作区：${root}）`,
         repoMap: buildRepoMap(root),
-        history: this.historyOf(sessionId),
+        // 全崽的写入先入队待审，磁盘上的代码还没变；所以这里不挂 agent 内置验证，
+        // 验证由界面的「验证」按钮在补丁被接受后显式触发（见 qz:verify:run）。
+        verify: null,
+        history: history.messages,
         signal,
         onEvent,
         onUsage: (u) => {
@@ -229,7 +254,7 @@ export class QzRuntime {
     }
   }
 
-  private emitPatches(runId: string, entries: Array<{ id: string; relPath: string; kind: 'create' | 'update'; diff: string }>): void {
+  private emitPatches(runId: string, entries: Array<{ id: string; relPath: string; kind: 'create' | 'update' | 'delete'; diff: string }>): void {
     this.emit({
       runId,
       type: 'patch',

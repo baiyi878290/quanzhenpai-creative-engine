@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { detectVerifyCommand } from '../agent/verify.js';
+import { detectKinds, detectVerify } from '../shared/projectKinds.js';
 
 /** 文件树里不展示的目录：既省 IO，也避免 agent 看到自己不该碰的产物 */
 export const IGNORED_DIRS = new Set([
@@ -29,6 +29,7 @@ export interface TreeNode {
   size?: number;
 }
 
+/** 语言探测结果：kinds 见 shared/projectKinds 的 LANGUAGES（15 种） */
 export interface ProjectKind {
   kinds: string[];
   testCommand: string | null;
@@ -95,24 +96,11 @@ export function writeFileSafe(root: string, rel: string, content: string): void 
   fs.writeFileSync(abs, content, 'utf8');
 }
 
-const KIND_FILES: Array<{ file: string; kind: string }> = [
-  { file: 'package.json', kind: 'node' },
-  { file: 'pyproject.toml', kind: 'python' },
-  { file: 'requirements.txt', kind: 'python' },
-  { file: 'go.mod', kind: 'go' },
-  { file: 'Cargo.toml', kind: 'rust' },
-  { file: 'pom.xml', kind: 'java' },
-  { file: 'build.gradle', kind: 'java' },
-];
-
 export function detectProject(root: string): ProjectKind {
-  const kinds: string[] = [];
-  for (const item of KIND_FILES) {
-    if (fs.existsSync(path.join(root, item.file)) && !kinds.includes(item.kind)) kinds.push(item.kind);
-  }
+  const kinds = detectKinds(root);
   let testCommand: string | null = null;
   try {
-    testCommand = detectVerifyCommand(root);
+    testCommand = detectVerify(root)?.command ?? null;
   } catch {
     testCommand = null;
   }

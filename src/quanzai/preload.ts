@@ -9,6 +9,7 @@ const api = {
   settingsTest: () => ipcRenderer.invoke('qz:settings:test'),
 
   workspaceChoose: () => ipcRenderer.invoke('qz:workspace:choose'),
+  workspaceOpen: (path: string) => ipcRenderer.invoke('qz:workspace:open', { path }),
   workspaceTree: (rel: string) => ipcRenderer.invoke('qz:workspace:tree', { rel }),
   workspaceRead: (rel: string) => ipcRenderer.invoke('qz:workspace:file:read', { rel }),
 
@@ -24,6 +25,9 @@ const api = {
   patchList: () => ipcRenderer.invoke('qz:patch:list'),
   patchAccept: (ids: string[]) => ipcRenderer.invoke('qz:patch:accept', { ids }),
   patchReject: (ids: string[]) => ipcRenderer.invoke('qz:patch:reject', { ids }),
+
+  // 一键验证：跑项目测试命令；失败时返回原文与回灌提示词
+  verifyRun: (input?: Record<string, unknown>) => ipcRenderer.invoke('qz:verify:run', input ?? {}),
 
   pluginsList: () => ipcRenderer.invoke('qz:plugins:list'),
   pluginsToggle: (id: string, enabled: boolean) => ipcRenderer.invoke('qz:plugins:toggle', { id, enabled }),

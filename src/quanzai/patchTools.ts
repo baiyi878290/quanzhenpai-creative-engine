@@ -1,9 +1,10 @@
 import path from 'node:path';
+import { applyPatch, type PatchVfs } from '../shared/applyPatch.js';
 import type { AgentTool } from '../tools/types.js';
 import { diffStat, type PatchEntry, type PatchQueue } from './patchQueue.js';
 
-/** 这三个工具原本会直接落盘，必须改成「入队待审」 */
-const WRITE_TOOLS = new Set(['write_file', 'edit_file', 'create_file']);
+/** 这些工具原本会直接落盘，必须改成「入队待审」 */
+const WRITE_TOOLS = new Set(['write_file', 'edit_file', 'create_file', 'apply_patch']);
 
 type EditResult = { ok: true; content: string } | { ok: false; error: string };
 
@@ -30,6 +31,9 @@ function receipt(entry: PatchEntry): string {
 /**
  * 把写入类工具换成入队版本：schema 保持不变，模型看到的协议完全一致，
  * 区别只在于「执行」变成「暂存」——这是全崽先审后写的基础。
+ *
+ * apply_patch 是多文件操作，先在内存 overlay 上跑完整段补丁，
+ * 只有每一段都成功才统一入队，避免「前两个文件暂存了、第三个文件语法错」的半截状态。
  */
 export function withPatchQueue(tools: AgentTool[], queue: PatchQueue): AgentTool[] {
   return tools.map((tool) => {
@@ -40,6 +44,8 @@ export function withPatchQueue(tools: AgentTool[], queue: PatchQueue): AgentTool
       schema: tool.schema,
       risk: tool.risk,
       async run(args, ctx): Promise<string> {
+        if (name === 'apply_patch') return stagePatch(String(args.patch ?? ''), queue);
+
         const rel = String(args.path ?? '').trim();
         if (!rel) return '缺少目标文件路径参数，未暂存任何修改。';
         const abs = path.resolve(ctx.root, rel);
@@ -63,3 +69,30 @@ export function withPatchQueue(tools: AgentTool[], queue: PatchQueue): AgentTool
     };
   });
 }
+
+/** 先把整段补丁在 overlay 上跑完，全部成功后才写进队列 */
+function stagePatch(text: string, queue: PatchQueue): string {
+  if (!text.trim()) return '补丁内容为空，未暂存任何修改。';
+  const overlay = new Map<string, string | null>();
+  const vfs: PatchVfs = {
+    read: (abs) => (overlay.has(abs) ? (overlay.get(abs) ?? null) : queue.contentOf(abs)),
+    write: (abs, content) => {
+      overlay.set(abs, content);
+    },
+    remove: (abs) => {
+      overlay.set(abs, null);
+    },
+  };
+
+  const result = applyPatch(text, vfs, (rel) => queue.resolveTarget(rel));
+  if (!result.ok) return `${result.error}\n未暂存任何修改（整段补丁是原子的）。`;
+
+  const lines: string[] = [];
+  for (const [abs, content] of overlay) {
+    const entry = content === null ? queue.stageDelete(abs) : queue.stageWrite(abs, content);
+    lines.push(receipt(entry));
+  }
+  if (!lines.length) return '补丁里没有产生任何文件变化。';
+  return lines.join('\n');
+}
+

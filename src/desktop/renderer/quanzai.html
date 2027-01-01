@@ -62,6 +62,12 @@
         </div>
         <div id="qzMessages" class="qz-messages"></div>
         <div class="qz-composer">
+          <div class="qz-composer-head">
+            <label class="qz-check qz-check-inline">
+              <input id="qzOrchestrate" type="checkbox" />
+              <span>编排（规划 → 编码 → 审查，各用各的模型）</span>
+            </label>
+          </div>
           <textarea id="qzInput" class="qz-input" placeholder="描述你要做的事，例如：把 utils.ts 里的时间格式化改成支持时区"></textarea>
           <div class="qz-composer-actions">
             <span id="qzStatus" class="qz-status"></span>
@@ -106,6 +112,25 @@
         <label class="qz-field">
           <span>温度</span>
           <input id="qzTemperature" class="qz-input-line" placeholder="0.2" />
+        </label>
+        <div class="qz-plugins-head qz-roles-head">
+          <span>角色模型（留空跟随上面的模型）</span>
+        </div>
+        <label class="qz-field">
+          <span>规划</span>
+          <input id="qzRolePlan" class="qz-input-line" placeholder="例如 gpt-4.1（规划用）" />
+        </label>
+        <label class="qz-field">
+          <span>编码</span>
+          <input id="qzRoleCode" class="qz-input-line" placeholder="例如 gpt-4.1-mini（编码用）" />
+        </label>
+        <label class="qz-field">
+          <span>审查</span>
+          <input id="qzRoleReview" class="qz-input-line" placeholder="例如 o4-mini（审查用）" />
+        </label>
+        <label class="qz-check">
+          <input id="qzNotify" type="checkbox" />
+          <span id="qzNotifyLabel">任务结束弹系统通知（失败或超过 45 秒）</span>
         </label>
         <div class="qz-plugins-head">
           <span>插件</span>

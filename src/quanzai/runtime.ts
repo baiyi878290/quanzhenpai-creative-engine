@@ -12,6 +12,7 @@ import type { IO } from '../tui.js';
 import { compactMessages } from './compress.js';
 import { diffStat, type PatchQueue } from './patchQueue.js';
 import { withPatchQueue } from './patchTools.js';
+import { codeStage, parseReview, planStage, reviewStage, ROLE_LABEL, type RoleModels } from './router.js';
 import type { QzLlmConfig } from './settings.js';
 import type { QzSessionStore, QzToolCallRecord } from './sessions.js';
 
@@ -31,6 +32,8 @@ export type QzRunEvent =
   | { runId: string; type: 'tool.finished'; callId: string; name: string; ok: boolean; output: string; durationMs: number }
   | { runId: string; type: 'patch'; patches: QzPatchView[] }
   | { runId: string; type: 'notice'; level: 'info' | 'warning' | 'error'; text: string }
+  /** 编排模式的阶段切分：start 表示该阶段开始跑（带模型名），done 附带该阶段产出 */
+  | { runId: string; type: 'stage'; stage: 'plan' | 'code' | 'review'; status: 'start' | 'done'; model: string; text?: string }
   | { runId: string; type: 'done'; ok: boolean; text: string; usage?: TokenUsage; error?: string };
 
 export interface QzRuntimeDeps {
@@ -41,6 +44,8 @@ export interface QzRuntimeDeps {
   emit: (event: QzRunEvent) => void;
   /** 外部能力（插件等）：排在内置工具之后，与内置工具一同经 toolsFor 注入 */
   extraTools?: AgentTool[];
+  /** 角色模型（规划/编码/审查）；未配置的角色回落到主模型 */
+  roles?: RoleModels;
 }
 
 const ROLE_PROMPT =
@@ -134,7 +139,7 @@ export class QzRuntime {
     };
   }
 
-  send(sessionId: string, text: string): { runId: string } {
+  send(sessionId: string, text: string, opts: { orchestrated?: boolean } = {}): { runId: string } {
     const { sessions, root } = this.deps;
     const session = sessions.get(sessionId);
     if (!session) throw new Error('会话不存在，请先新建会话');
@@ -145,7 +150,8 @@ export class QzRuntime {
     const controller = new AbortController();
     this.runs.set(runId, controller);
     sessions.append(sessionId, { role: 'user', text: prompt });
-    void this.execute(runId, sessionId, prompt, root, controller.signal);
+    if (opts.orchestrated) void this.executeOrchestrated(runId, sessionId, prompt, root, controller.signal);
+    else void this.execute(runId, sessionId, prompt, root, controller.signal);
     return { runId };
   }
 
@@ -167,43 +173,7 @@ export class QzRuntime {
       close: () => {},
     };
 
-    const onEvent = (event: AgentEvent): void => {
-      if (event.type === 'delta') {
-        this.emit({ runId, type: 'delta', text: event.text });
-        return;
-      }
-      if (event.type === 'tool.started') {
-        pending.set(event.callId, { name: event.name, args: event.args, at: Date.now() });
-        this.emit({ runId, type: 'tool.started', callId: event.callId, name: event.name, args: event.args });
-        return;
-      }
-      if (event.type === 'tool.finished') {
-        const info = pending.get(event.callId);
-        pending.delete(event.callId);
-        const record: QzToolCallRecord = {
-          id: event.callId,
-          name: info?.name ?? 'tool',
-          args: info?.args ?? {},
-          ok: event.ok,
-          output: event.output,
-          durationMs: event.durationMs,
-        };
-        records.push(record);
-        this.emit({
-          runId,
-          type: 'tool.finished',
-          callId: event.callId,
-          name: record.name,
-          ok: event.ok,
-          output: event.output,
-          durationMs: event.durationMs,
-        });
-        const staged = queue.list();
-        if (staged.length) this.emitPatches(runId, staged);
-        return;
-      }
-      this.emit({ runId, type: 'notice', level: event.level, text: event.text });
-    };
+    const onEvent = this.eventBridge(runId, queue, pending, records);
 
     try {
       const history = this.historyOf(sessionId);
@@ -248,6 +218,209 @@ export class QzRuntime {
     } catch (err) {
       const message = errorText(err);
       this.emit({ runId, type: 'done', ok: false, text: finalText, error: message });
+      sessions.append(sessionId, { role: 'notice', text: `本轮失败：${message}`, toolCalls: records });
+    } finally {
+      this.runs.delete(runId);
+    }
+  }
+
+  /** 把 AgentEvent 桥接成 QzRunEvent；单阶段与编排三阶段共用同一套映射 */
+  private eventBridge(
+    runId: string,
+    queue: PatchQueue,
+    pending: Map<string, { name: string; args: Record<string, unknown>; at: number }>,
+    records: QzToolCallRecord[],
+  ): (event: AgentEvent) => void {
+    return (event: AgentEvent): void => {
+      if (event.type === 'delta') {
+        this.emit({ runId, type: 'delta', text: event.text });
+        return;
+      }
+      if (event.type === 'tool.started') {
+        pending.set(event.callId, { name: event.name, args: event.args, at: Date.now() });
+        this.emit({ runId, type: 'tool.started', callId: event.callId, name: event.name, args: event.args });
+        return;
+      }
+      if (event.type === 'tool.finished') {
+        const info = pending.get(event.callId);
+        pending.delete(event.callId);
+        const record: QzToolCallRecord = {
+          id: event.callId,
+          name: info?.name ?? 'tool',
+          args: info?.args ?? {},
+          ok: event.ok,
+          output: event.output,
+          durationMs: event.durationMs,
+        };
+        records.push(record);
+        this.emit({
+          runId,
+          type: 'tool.finished',
+          callId: event.callId,
+          name: record.name,
+          ok: event.ok,
+          output: event.output,
+          durationMs: event.durationMs,
+        });
+        const staged = queue.list();
+        if (staged.length) this.emitPatches(runId, staged);
+        return;
+      }
+      this.emit({ runId, type: 'notice', level: event.level, text: event.text });
+    };
+  }
+
+  /** 跑一个阶段：只有模型与任务文本不同，其余上下文（工具、历史、上限）保持一致 */
+  private async runStage(options: {
+    model: string;
+    role: string;
+    task: string;
+    tools: AgentTool[];
+    root: string;
+    history: ChatMessage[];
+    signal: AbortSignal;
+    io: IO;
+    onEvent: (event: AgentEvent) => void;
+    onUsage: (usage: TokenUsage) => void;
+  }): Promise<{ ok: boolean; text: string }> {
+    const result = await runAgent({
+      cfg: cfgOf({ ...this.deps.llm, model: options.model }, options.root),
+      io: options.io,
+      ctx: {
+        root: options.root,
+        approval: new Approval('auto', async () => 'y'),
+        readOnly: false,
+        maxOutput: 24000,
+        signal: options.signal,
+      },
+      tools: options.tools,
+      role: options.role,
+      task: `${options.task}\n\n（当前工作区：${options.root}）`,
+      repoMap: buildRepoMap(options.root),
+      verify: null,
+      history: options.history,
+      signal: options.signal,
+      onEvent: options.onEvent,
+      onUsage: options.onUsage,
+    });
+    return { ok: result.ok, text: result.text || '' };
+  }
+
+  /**
+   * 三阶段编排：规划 → 编码 → 审查，每阶段按角色取模型。
+   * 交接是显式文本：计划原文进编码任务，编码阶段的 diff 进审查任务，
+   * 出问题时可以按阶段回放，而不是一锅粥。
+   */
+  private async executeOrchestrated(
+    runId: string,
+    sessionId: string,
+    task: string,
+    root: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const { llm, queue, sessions } = this.deps;
+    const roles = this.deps.roles;
+    const history = this.historyOf(sessionId);
+    if (history.note) this.emit({ runId, type: 'notice', level: 'info', text: history.note });
+
+    const records: QzToolCallRecord[] = [];
+    const pending = new Map<string, { name: string; args: Record<string, unknown>; at: number }>();
+    let usage: TokenUsage | undefined;
+    const io: IO = { isTTY: false, ask: async () => '', print: () => {}, close: () => {} };
+    const onEvent = this.eventBridge(runId, queue, pending, records);
+    const onUsage = (value: TokenUsage): void => {
+      usage = value;
+    };
+
+    try {
+      const plan = planStage(task, roles, llm.model);
+      this.emit({ runId, type: 'stage', stage: 'plan', status: 'start', model: plan.model });
+      const planRun = await this.runStage({
+        model: plan.model,
+        role: 'planning',
+        task: plan.task,
+        tools: [],
+        root,
+        history: history.messages,
+        signal,
+        io,
+        onEvent,
+        onUsage,
+      });
+      this.emit({ runId, type: 'stage', stage: 'plan', status: 'done', model: plan.model, text: planRun.text });
+      if (!planRun.ok) {
+        const reason = planRun.text || '规划阶段失败（无错误详情）';
+        sessions.append(sessionId, { role: 'notice', text: `规划阶段失败：${reason}`, toolCalls: records });
+        this.emit({ runId, type: 'done', ok: false, text: planRun.text, usage, error: reason });
+        return;
+      }
+
+      const code = codeStage(task, planRun.text, roles, llm.model);
+      this.emit({ runId, type: 'stage', stage: 'code', status: 'start', model: code.model });
+      const codeRun = await this.runStage({
+        model: code.model,
+        role: 'coding',
+        task: code.task,
+        tools: toolsOf(this.deps.extraTools, queue),
+        root,
+        history: history.messages,
+        signal,
+        io,
+        onEvent,
+        onUsage,
+      });
+      this.emit({ runId, type: 'stage', stage: 'code', status: 'done', model: code.model, text: codeRun.text });
+      const staged = queue.list();
+      if (staged.length) this.emitPatches(runId, staged);
+      if (!codeRun.ok) {
+        const reason = codeRun.text || '编码阶段失败（无错误详情）';
+        sessions.append(sessionId, {
+          role: 'notice',
+          text: `编码阶段失败：${reason}`,
+          toolCalls: records,
+          patchIds: staged.map((entry) => entry.id),
+        });
+        this.emit({ runId, type: 'done', ok: false, text: codeRun.text, usage, error: reason });
+        return;
+      }
+
+      const review = reviewStage(
+        task,
+        staged.map((entry) => ({ relPath: entry.relPath, kind: entry.kind, diff: entry.diff })),
+        roles,
+        llm.model,
+        codeRun.text,
+      );
+      this.emit({ runId, type: 'stage', stage: 'review', status: 'start', model: review.model });
+      const reviewRun = await this.runStage({
+        model: review.model,
+        role: 'review',
+        task: review.task,
+        tools: [],
+        root,
+        history: [],
+        signal,
+        io,
+        onEvent,
+        onUsage,
+      });
+      this.emit({ runId, type: 'stage', stage: 'review', status: 'done', model: review.model, text: reviewRun.text });
+
+      const verdict = parseReview(reviewRun.text);
+      const ok = verdict.verdict !== 'fail';
+      sessions.append(sessionId, {
+        role: 'assistant',
+        text: reviewRun.text,
+        toolCalls: records,
+        patchIds: staged.map((entry) => entry.id),
+      });
+      if (verdict.verdict === 'unknown') {
+        this.emit({ runId, type: 'notice', level: 'warning', text: verdict.reason });
+      }
+      this.emit({ runId, type: 'done', ok, text: reviewRun.text, usage, error: ok ? undefined : verdict.reason });
+    } catch (err) {
+      const message = errorText(err);
+      this.emit({ runId, type: 'done', ok: false, text: '', error: message });
       sessions.append(sessionId, { role: 'notice', text: `本轮失败：${message}`, toolCalls: records });
     } finally {
       this.runs.delete(runId);

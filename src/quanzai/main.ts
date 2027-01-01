@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, shell } from 'electron';
+import { app, BrowserWindow, dialog, Notification, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Config } from '../config.js';
@@ -17,6 +17,8 @@ import { TeamStore, type QzTeamState } from './team.js';
 import { createTeamWindow } from './teamWindow.js';
 import { SymbolStore } from './symbols.js';
 import { runVerify, preflightVerify, verifyRepairPrompt } from './verify.js';
+import { notifyBody, shouldNotify } from './notify.js';
+import { createWorkspaceWatcher, type WatcherHandle } from './watcher.js';
 import { detectProject, readFileSafe, readTree } from './workspace.js';
 
 // 必须在 ready 之前定好数据目录：全崽与全帧引擎各用各的，避免设置/缓存互相踩
@@ -37,6 +39,9 @@ let workspaceRoot: string | null = null;
 let queue: PatchQueue | null = null;
 let runtime: QzRuntime | null = null;
 let symbolStore: SymbolStore | null = null;
+let watcher: WatcherHandle | null = null;
+/** runId → 开始时间，用来判断「跑了很久」要不要提醒 */
+const runStarted = new Map<string, number>();
 
 const sessions = new QzSessionStore(SESSION_DIR);
 
@@ -77,6 +82,24 @@ function teamMessages(state: QzTeamState): ChatMessage[] {
 
 function emit(event: QzRunEvent): void {
   if (win && !win.isDestroyed()) win.webContents.send('qz:run:event', event);
+  if (event.type === 'done') {
+    const startedAt = runStarted.get(event.runId);
+    runStarted.delete(event.runId);
+    const durationMs = startedAt ? Date.now() - startedAt : 0;
+    maybeNotify({ ok: event.ok, durationMs }, event.error);
+  }
+}
+
+/** 任务结束时按设置的开关提醒；没开开关或系统不支持就什么都不做 */
+function maybeNotify(outcome: { ok: boolean; durationMs: number }, error?: string): void {
+  const enabled = readQzSettings(USER_DATA).notify === true;
+  if (!shouldNotify(enabled, outcome)) return;
+  if (!Notification.isSupported()) return;
+  try {
+    new Notification({ title: '全崽', body: notifyBody(outcome, error) }).show();
+  } catch {
+    // 通知失败不影响主流程
+  }
 }
 
 function patchView(entry: PatchEntry): QzPatchView {
@@ -111,6 +134,7 @@ function makeRuntime(llm: QzLlmConfig, root: string, patchQueue: PatchQueue): Qz
     sessions,
     emit,
     extraTools: buildExtraTools(root),
+    roles: readQzSettings(USER_DATA).roles,
   });
 }
 
@@ -129,6 +153,11 @@ function pluginList(): Array<Record<string, unknown>> {
     reason: entry.reason ?? null,
     enabled: entry.enabled,
     tools: (entry.manifest?.capabilities?.tools ?? []).map((tool) => tool.name),
+    commands: (entry.manifest?.capabilities?.commands ?? []).map((command) => ({
+      id: command.id,
+      title: command.title,
+      prompt: command.prompt,
+    })),
     permissions: entry.manifest?.permissions ?? { fs: 'none', shell: false, net: [] },
   }));
 }
@@ -136,10 +165,17 @@ function pluginList(): Array<Record<string, unknown>> {
 /** 工作区变化时重建队列与运行时：旧队列里的补丁属于旧工作区，不能带过去 */
 function bindWorkspace(root: string): void {
   runtime?.cancelAll();
+  watcher?.close();
   queue = new PatchQueue(root);
   workspaceRoot = root;
   symbolStore = new SymbolStore(root);
   runtime = makeRuntime(readQzSettings(USER_DATA).llm, root, queue);
+  // 外部改了文件就把窗口叫醒：树与编辑器不该停在旧内容
+  watcher = createWorkspaceWatcher(root, (paths) => {
+    for (const target of BrowserWindow.getAllWindows()) {
+      if (!target.isDestroyed()) target.webContents.send('qz:workspace:touched', { paths, at: Date.now() });
+    }
+  });
 }
 
 /** 补全能力探测结果：存在 settings.json 里，确认不支持后不再每次白打 FIM 请求 */
@@ -204,7 +240,10 @@ function registerIpc(): void {
         temperature: Number(patch.llm.temperature ?? current.llm.temperature),
         apiKey: apiKey || current.llm.apiKey,
       },
+      roles: (patch as { roles?: Record<string, unknown> }).roles as never,
+      notify: (patch as { notify?: boolean }).notify,
     });
+    // 角色模型改了也要重建：工具与模型都是在开跑时定下来的
     if (runtime && workspaceRoot) {
       runtime = makeRuntime(next.llm, workspaceRoot, queue!);
     }
@@ -314,7 +353,10 @@ function registerIpc(): void {
     if (!readQzSettings(USER_DATA).llm.apiKey) {
       throw new Error('还没有配置模型：点右上角「设置」填好 Base URL 与 API Key 再试');
     }
-    return runtime.send(sessionId, text);
+    const orchestrated = (payload as { orchestrated?: boolean }).orchestrated === true;
+    const result = runtime.send(sessionId, text, { orchestrated });
+    runStarted.set(result.runId, Date.now());
+    return result;
   });
 
   register('qz:chat:cancel', (_event: unknown, payload: unknown) => {
@@ -407,6 +449,11 @@ function registerIpc(): void {
     rebuildRuntime();
     return pluginList();
   });
+
+  register('qz:notify:state', () => ({
+    supported: Notification.isSupported(),
+    enabled: readQzSettings(USER_DATA).notify === true,
+  }));
 
   register('qz:plugins:openDir', async () => {
     pluginStore.ensureDir();
@@ -570,6 +617,7 @@ if (!gotLock) {
   // 显式退出：避免只关窗口却留下进程（全帧引擎上踩过的坑）
   app.on('window-all-closed', () => {
     runtime?.cancelAll();
+    watcher?.close();
     pluginHost.dispose();
     app.quit();
   });

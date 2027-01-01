@@ -633,3 +633,52 @@ body {
   color: var(--qz-dim);
   font-size: 11px;
 }
+
+/* ── P3：角色模型 / 通知 / 编排 ── */
+.qz-check {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--qz-text);
+  font-size: 12px;
+}
+
+.qz-check input {
+  accent-color: var(--qz-add);
+}
+
+.qz-check-inline {
+  padding: 0 0 6px;
+  color: var(--qz-dim);
+}
+
+.qz-composer-head {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.qz-roles-head {
+  margin-top: 4px;
+}
+
+/* 编排阶段分隔条 */
+.qz-stage {
+  padding: 4px 8px;
+  border-left: 2px solid var(--qz-add);
+  margin: 6px 0;
+  color: var(--qz-dim);
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+
+.qz-stage-strong {
+  color: var(--qz-text);
+}
+
+/* 插件命令按钮 */
+.qz-plugin-cmds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}

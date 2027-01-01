@@ -309,6 +309,24 @@
       return;
     }
 
+    if (event.type === 'stage') {
+      var stageText = '▸ ' + stageLabel(event.stage) + '（' + event.model + '）' + (event.status === 'done' ? ' 完成' : ' 开始');
+      var row = document.createElement('div');
+      row.className = 'qz-stage';
+      var head = document.createElement('span');
+      head.className = 'qz-stage-strong';
+      head.textContent = stageText;
+      row.appendChild(head);
+      if (event.status === 'done' && event.text) {
+        var body = document.createElement('div');
+        body.textContent = String(event.text).slice(0, 400);
+        row.appendChild(body);
+      }
+      messages().appendChild(row);
+      scrollBottom();
+      return;
+    }
+
     if (event.type === 'notice') {
       appendNotice(event.level === 'error' ? 'error' : 'info', event.text);
       return;
@@ -343,7 +361,7 @@
     state.streaming = null;
     setBusy(true);
     try {
-      var run = await api.chatSend(state.sessionId, text);
+      var run = await api.chatSend(state.sessionId, text, $('qzOrchestrate').checked === true);
       state.runId = run.runId;
     } catch (err) {
       setBusy(false);
@@ -447,6 +465,10 @@
     return '清单有误';
   }
 
+  function stageLabel(stage) {
+    return stage === 'plan' ? '规划阶段' : stage === 'code' ? '编码阶段' : stage === 'review' ? '审查阶段' : String(stage);
+  }
+
   function renderPlugins(list) {
     var box = $('qzPlugins');
     box.textContent = '';
@@ -487,6 +509,26 @@
 
       main.appendChild(title);
       main.appendChild(meta);
+
+      if (plugin.commands && plugin.commands.length) {
+        var cmds = document.createElement('div');
+        cmds.className = 'qz-plugin-cmds';
+        plugin.commands.forEach(function (command) {
+          var btn = document.createElement('button');
+          btn.className = 'qz-mini';
+          btn.textContent = command.title;
+          btn.title = command.prompt.slice(0, 120);
+          btn.addEventListener('click', function () {
+            // 只填入输入框，不自动发送：发出去就花钱，必须由用户按发送
+            closeSettings();
+            $('qzInput').value = command.prompt;
+            $('qzInput').focus();
+            setStatus('已填入插件命令：' + command.title + '（确认后按发送）');
+          });
+          cmds.appendChild(btn);
+        });
+        main.appendChild(cmds);
+      }
 
       var toggle = document.createElement('input');
       toggle.type = 'checkbox';
@@ -529,6 +571,11 @@
       $('qzTemperature').value = String(settings.llm.temperature);
       $('qzApiKey').value = '';
       $('qzApiKey').placeholder = settings.hasKey ? '已保存 ' + settings.apiKeyMasked + '（留空表示不修改）' : '粘贴 API Key';
+      var roles = settings.roles || {};
+      $('qzRolePlan').value = roles.plan || '';
+      $('qzRoleCode').value = roles.code || '';
+      $('qzRoleReview').value = roles.review || '';
+      $('qzNotify').checked = settings.notify === true;
       $('qzSettingsHint').textContent = settings.importedFrom ? '已从 ' + settings.importedFrom + ' 导入' : '';
     })();
   }
@@ -545,6 +592,13 @@
         model: $('qzModel').value.trim(),
         temperature: Number($('qzTemperature').value || 0.2),
       },
+      // 角色留空即跟随主模型，所以空串照原样保存，不在渲染层做「等于主模型」的猜测
+      roles: {
+        plan: $('qzRolePlan').value.trim(),
+        code: $('qzRoleCode').value.trim(),
+        review: $('qzRoleReview').value.trim(),
+      },
+      notify: $('qzNotify').checked,
     };
     try {
       var next = await api.settingsSave(patch);
@@ -782,6 +836,24 @@
       state.selected.clear();
       renderPatches();
       closeEditor();
+    });
+
+    // 外部改了文件：节流后刷新树；正在编辑的文件被外部改动时说清风险，不偷偷覆盖
+    var touchedTimer = null;
+    api.onWorkspaceTouched(function (payload) {
+      if (!payload || !payload.paths || !payload.paths.length) return;
+      if (state.editorRel && payload.paths.indexOf(state.editorRel) >= 0) {
+        $('qzEditorMode').textContent = '该文件已在外部被修改：保存会覆盖外部改动';
+      }
+      if (touchedTimer) return;
+      touchedTimer = setTimeout(function () {
+        touchedTimer = null;
+        api.workspaceTree('.').then(function (tree) {
+          renderTree(tree);
+        }).catch(function () {
+          // 树刷新失败不打扰用户，下一次变更会再试
+        });
+      }, 600);
     });
   }
 

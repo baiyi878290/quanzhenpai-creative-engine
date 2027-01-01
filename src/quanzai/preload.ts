@@ -16,6 +16,12 @@ const api = {
     ipcRenderer.on('qz:workspace:changed', listener);
     return () => ipcRenderer.removeListener('qz:workspace:changed', listener);
   },
+  onWorkspaceTouched: (cb: (payload: Record<string, unknown>) => void) => {
+    const listener = (_event: unknown, payload: Record<string, unknown>) => cb(payload);
+    ipcRenderer.on('qz:workspace:touched', listener);
+    return () => ipcRenderer.removeListener('qz:workspace:touched', listener);
+  },
+  notifyState: () => ipcRenderer.invoke('qz:notify:state'),
   workspaceRead: (rel: string) => ipcRenderer.invoke('qz:workspace:file:read', { rel }),
 
   sessionList: () => ipcRenderer.invoke('qz:session:list'),
@@ -24,7 +30,8 @@ const api = {
   sessionRename: (id: string, title: string) => ipcRenderer.invoke('qz:session:rename', { id, title }),
   sessionRemove: (id: string) => ipcRenderer.invoke('qz:session:remove', { id }),
 
-  chatSend: (sessionId: string, text: string) => ipcRenderer.invoke('qz:chat:send', { sessionId, text }),
+  chatSend: (sessionId: string, text: string, orchestrated?: boolean) =>
+    ipcRenderer.invoke('qz:chat:send', { sessionId, text, orchestrated }),
   chatCancel: (runId: string) => ipcRenderer.invoke('qz:chat:cancel', { runId }),
 
   patchList: () => ipcRenderer.invoke('qz:patch:list'),

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { RoleModels } from './router.js';
 
 /** 全崽自己的模型连接配置；与全帧引擎的 apiConfigs 解耦，只做一次性导入 */
 export interface QzLlmConfig {
@@ -15,6 +16,16 @@ export interface QzSettings {
   importedFrom?: string;
   /** 行内补全的能力探测结果：确认不支持后就不再每次白打一次 FIM 请求 */
   completion?: QzCompletionState;
+  /** 角色模型：规划 / 编码 / 审查分别用哪个模型，空串表示跟随主模型 */
+  roles?: RoleModels;
+  /** 长任务完成后是否弹系统通知（默认关，不打扰） */
+  notify?: boolean;
+}
+
+function normalizeRoles(raw: unknown): RoleModels {
+  const value = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const pick = (key: string): string => (typeof value[key] === 'string' ? String(value[key]).trim() : '');
+  return { plan: pick('plan'), code: pick('code'), review: pick('review') };
 }
 
 export interface QzCompletionState {
@@ -30,6 +41,8 @@ export interface QzPublicSettings {
   apiKeyMasked: string;
   hasKey: boolean;
   importedFrom?: string;
+  roles: RoleModels;
+  notify: boolean;
 }
 
 export const DEFAULT_LLM: QzLlmConfig = {
@@ -68,13 +81,19 @@ function normalizeLlm(raw: unknown): QzLlmConfig {
 
 export function readQzSettings(dir: string): QzSettings {
   const file = settingsPath(dir);
-  if (!fs.existsSync(file)) return { llm: { ...DEFAULT_LLM }, completion: normalizeCompletion(null) };
+  if (!fs.existsSync(file)) return { llm: { ...DEFAULT_LLM }, completion: normalizeCompletion(null), roles: normalizeRoles(null), notify: false };
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
-    return { ...raw, llm: normalizeLlm(raw.llm), completion: normalizeCompletion(raw.completion) } as QzSettings;
+    return {
+      ...raw,
+      llm: normalizeLlm(raw.llm),
+      completion: normalizeCompletion(raw.completion),
+      roles: normalizeRoles(raw.roles),
+      notify: raw.notify === true,
+    } as QzSettings;
   } catch {
     // 文件损坏时不抛错也不删用户数据，回退默认值；下次保存会整体重写
-    return { llm: { ...DEFAULT_LLM }, completion: normalizeCompletion(null) };
+    return { llm: { ...DEFAULT_LLM }, completion: normalizeCompletion(null), roles: normalizeRoles(null), notify: false };
   }
 }
 
@@ -85,6 +104,8 @@ export function writeQzSettings(dir: string, patch: Partial<QzSettings>): QzSett
     ...patch,
     llm: normalizeLlm({ ...current.llm, ...(patch.llm ?? {}) }),
     completion: patch.completion ? normalizeCompletion(patch.completion) : current.completion,
+    roles: patch.roles ? normalizeRoles({ ...current.roles, ...patch.roles }) : current.roles,
+    notify: patch.notify === undefined ? current.notify : patch.notify === true,
   };
   fs.mkdirSync(dir, { recursive: true });
   const file = settingsPath(dir);
@@ -102,7 +123,14 @@ export function maskKey(key: string): string {
 
 export function publicSettings(s: QzSettings): QzPublicSettings {
   const { apiKey, ...rest } = s.llm;
-  return { llm: rest, apiKeyMasked: maskKey(apiKey), hasKey: apiKey.length > 0, importedFrom: s.importedFrom };
+  return {
+    llm: rest,
+    apiKeyMasked: maskKey(apiKey),
+    hasKey: apiKey.length > 0,
+    importedFrom: s.importedFrom,
+    roles: normalizeRoles(s.roles),
+    notify: s.notify === true,
+  };
 }
 
 /**

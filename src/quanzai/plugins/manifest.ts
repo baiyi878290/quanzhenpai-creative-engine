@@ -6,6 +6,14 @@ export interface QzPluginToolDecl {
   parameters: Record<string, unknown>;
 }
 
+/** 插件命令：点一下就发的那段预设提示词（P3 起支持） */
+export interface QzPluginCommandDecl {
+  id: string;
+  title: string;
+  /** 触发后填进输入框并发送的文本 */
+  prompt: string;
+}
+
 export interface QzPluginPermissions {
   /** none：不把工作区路径交给插件；workspace：允许读取工作区（由插件自行遵守） */
   fs?: 'none' | 'workspace';
@@ -21,12 +29,13 @@ export interface QzPluginManifest {
   description?: string;
   engines?: { quanzai?: string };
   main?: string;
-  capabilities?: { tools?: QzPluginToolDecl[] };
+  capabilities?: { tools?: QzPluginToolDecl[]; commands?: QzPluginCommandDecl[] };
   permissions?: QzPluginPermissions;
 }
 
 export const PLUGIN_SCHEMA = 'qz-plugin/1';
 const MAX_TOOLS = 50;
+const MAX_COMMANDS = 20;
 
 export interface ManifestCheck {
   ok: boolean;
@@ -112,6 +121,29 @@ export function validateManifest(raw: unknown): ManifestCheck {
     if (toolsRaw.length > 0 && !main) errors.push('声明了 tools 就必须提供 main 入口文件');
   }
 
+  // 命令只是「预设提示词」，不执行插件代码，所以不要求 main，但字段必须完整
+  const commandsRaw = capabilities.commands;
+  const commands: QzPluginCommandDecl[] = [];
+  if (commandsRaw !== undefined && !Array.isArray(commandsRaw)) errors.push('capabilities.commands 必须是数组');
+  if (Array.isArray(commandsRaw)) {
+    if (commandsRaw.length > MAX_COMMANDS) errors.push(`命令数量不能超过 ${MAX_COMMANDS} 个`);
+    const seen = new Set<string>();
+    commandsRaw.forEach((item, index) => {
+      const command = (item ?? {}) as Record<string, unknown>;
+      const commandId = String(command.id ?? '').trim();
+      const title = String(command.title ?? '').trim();
+      const prompt = String(command.prompt ?? '').trim();
+      if (!/^[a-z][a-z0-9_-]*$/.test(commandId)) errors.push(`第 ${index + 1} 个命令的 id 只能用小写字母、数字、下划线、短横线，且以字母开头`);
+      else if (seen.has(commandId)) errors.push(`命令 id 重复：${commandId}`);
+      else seen.add(commandId);
+      if (!title) errors.push(`命令 ${commandId || index + 1} 缺少 title`);
+      else if (title.length > 40) errors.push(`命令 ${commandId || index + 1} 的 title 不能超过 40 字`);
+      if (!prompt) errors.push(`命令 ${commandId || index + 1} 缺少 prompt`);
+      else if (prompt.length > 4000) errors.push(`命令 ${commandId || index + 1} 的 prompt 不能超过 4000 字`);
+      if (commandId && title && prompt) commands.push({ id: commandId, title, prompt });
+    });
+  }
+
   const permissions = (data.permissions ?? {}) as Record<string, unknown>;
   if (permissions.fs !== undefined && permissions.fs !== 'none' && permissions.fs !== 'workspace') {
     errors.push('permissions.fs 只能是 none 或 workspace');
@@ -133,7 +165,7 @@ export function validateManifest(raw: unknown): ManifestCheck {
     description: data.description === undefined ? undefined : String(data.description),
     engines: (data.engines as { quanzai?: string } | undefined) ?? undefined,
     main,
-    capabilities: { tools },
+    capabilities: { tools, commands },
     permissions: {
       fs: (permissions.fs as 'none' | 'workspace' | undefined) ?? 'none',
       shell: permissions.shell === true,

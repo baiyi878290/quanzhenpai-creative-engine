@@ -1,7 +1,7 @@
 {
-  "version": "0.51.0",
-  "notes": "画布节点优化（参数卡三态、能力校验、对齐分布、Ctrl+K 定位、1000 节点视口裁剪）、设置面板 6 组 16 页与搜索/重置/校验、AI 助手失败续跑与虚拟滚动、灵感入口三件套（一句话 → 三个方向 → 剧本+分镜+画布节点）",
-  "file": "QuanFrame 0.51.0.exe",
-  "sha256": "7a5c8012cfa3c034fd5d73ffe5ca22717e5eec0177a6fbf8f51a234f3cb49abe",
-  "size": 171852430
+  "version": "0.51.1",
+  "notes": "视觉能力：助手可直接看懂图片与视频画面（原生 analyze_image / analyze_video，视频自动抽帧逐帧理解）；新增视觉理解 MCP（describe_image / describe_video，未打包环境亦可用）；新增「视觉模型」独立配置槽位；修复「看一下这段成片画面」被误判成导出、纯问答场景看不到视觉工具两处路由问题",
+  "file": "QuanFrame 0.51.1.exe",
+  "sha256": "73d269217a2c81a682bc2e48e6de03ae156e48c9a8fdc40a0b44b37f53228a51",
+  "size": 171864501
 }

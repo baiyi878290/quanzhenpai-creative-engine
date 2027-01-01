@@ -52,6 +52,14 @@ import {
   type RecipeStore,
 } from './recipes.js';
 import { errorText } from './errors.js';
+import os from 'node:os';
+import {
+  buildShareManifest,
+  collectShareRefs,
+  planShareFiles,
+  sanitizeShareName,
+  validateShareManifest,
+} from './share.js';
 import { ExportQueue } from './exportJobs.js';
 import { uploadHappywanVideo, uploadTosVideo } from './mediaUpload.js';
 import { ActionBus, type ActionHost, type Shot, type VideoExportRequest } from './actions.js';
@@ -747,6 +755,85 @@ ipcMain.handle(CH_IPC.recipesImport, async () => {
     templates: result.store.promptTemplates.length,
     recipes: result.store.canvasRecipes.length,
   };
+});
+
+/* ── 分享包（D4）：画布 + 引用素材 + manifest 打成 zip ──
+   素材清单里的缺失项如实写进 manifest 并回报，不静默丢；只收项目目录内的文件。 */
+ipcMain.handle(CH_IPC.shareExport, async (_event, payload: { id?: string } = {}) => {
+  const id = String(payload?.id || '');
+  if (!id) return { ok: false, error: '缺少项目 id' };
+  const dir = store().dir(id);
+  const canvasFile = path.join(dir, 'canvas.json');
+  if (!fs.existsSync(canvasFile)) return { ok: false, error: '这个项目还没有画布数据（canvas.json 不存在）' };
+  let board: unknown = null;
+  try {
+    board = JSON.parse(fs.readFileSync(canvasFile, 'utf8'));
+  } catch (error) {
+    return { ok: false, error: `画布数据不是合法 JSON：${errorText(error)}` };
+  }
+  const refs = collectShareRefs(board);
+  const planned = planShareFiles(refs, {
+    projectDir: dir,
+    exists: (file) => fs.existsSync(file),
+  });
+  const meta = store().get(id);
+  const projectName = String((meta && meta.name) || id);
+  const manifest = buildShareManifest({
+    projectId: id,
+    projectName,
+    exportedAt: new Date().toISOString(),
+    files: planned.files,
+    missing: planned.missing,
+    bytesOf: (file) => {
+      try {
+        return fs.statSync(file).size;
+      } catch {
+        return 0;
+      }
+    },
+    counts: {
+      nodes: Array.isArray((board as { nodes?: unknown[] }).nodes) ? (board as { nodes: unknown[] }).nodes.length : 0,
+      edges: Array.isArray((board as { edges?: unknown[] }).edges) ? (board as { edges: unknown[] }).edges.length : 0,
+      groups: Array.isArray((board as { groups?: unknown[] }).groups) ? (board as { groups: unknown[] }).groups.length : 0,
+    },
+  });
+  const target = await dialog.showSaveDialog({
+    title: '导出画布分享包',
+    defaultPath: path.join(app.getPath('documents'), `${sanitizeShareName(projectName)}-分享包.zip`),
+    filters: [{ name: '分享包', extensions: ['zip'] }],
+  });
+  if (target.canceled || !target.filePath) return { ok: false, error: '已取消导出' };
+  // canvas.json 与 manifest.json 先落临时文件，再和素材一起进 zip（buildZip 只吃磁盘路径）
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qf-share-'));
+  try {
+    const canvasTmp = path.join(tmpDir, 'canvas.json');
+    const manifestTmp = path.join(tmpDir, 'manifest.json');
+    fs.writeFileSync(canvasTmp, JSON.stringify(board, null, 2), 'utf8');
+    fs.writeFileSync(manifestTmp, JSON.stringify(manifest, null, 2), 'utf8');
+    const entries = [
+      { name: 'canvas.json', file: canvasTmp },
+      { name: 'manifest.json', file: manifestTmp },
+      ...planned.files,
+    ];
+    const buf = buildZip(entries);
+    fs.writeFileSync(target.filePath, buf);
+    return {
+      ok: true,
+      path: target.filePath,
+      bytes: buf.length,
+      files: planned.files.length,
+      missing: planned.missing,
+    };
+  } catch (error) {
+    return { ok: false, error: `打包失败：${errorText(error)}` };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+ipcMain.handle(CH_IPC.shareInspect, (_event, payload: { manifest?: unknown } = {}) => {
+  const checked = validateShareManifest(payload?.manifest);
+  return { ok: checked.ok, issues: checked.issues };
 });
 
 /* 能力包：models/asr 已从安装包移出，首次需要时下载安装到 userData/models/<id> */

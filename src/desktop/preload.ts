@@ -50,6 +50,8 @@ contextBridge.exposeInMainWorld('studio', {
   exportsList: () => ipcRenderer.invoke(CH_IPC.exportsList),
   exportsRetry: (id: string) => ipcRenderer.invoke(CH_IPC.exportsRetry, { id }),
   exportsSkip: (id: string) => ipcRenderer.invoke(CH_IPC.exportsSkip, { id }),
+  shareExport: (id: string) => ipcRenderer.invoke(CH_IPC.shareExport, { id }),
+  shareInspect: (manifest: unknown) => ipcRenderer.invoke(CH_IPC.shareInspect, { manifest }),
   updateCheck: () => ipcRenderer.invoke(CH_IPC.updateCheck),
   updateDownload: () => ipcRenderer.invoke(CH_IPC.updateDownload),
   packInstall: () => ipcRenderer.invoke(CH_IPC.packInstall),

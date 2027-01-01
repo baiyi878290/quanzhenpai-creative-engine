@@ -357,6 +357,8 @@ export const CH_IPC = {
   exportsList: 'exports:list',
   exportsRetry: 'exports:retry',
   exportsSkip: 'exports:skip',
+  shareExport: 'share:export',
+  shareInspect: 'share:inspect',
   updateCheck: 'update:check',
   updateDownload: 'update:download',
   packInstall: 'pack:install',

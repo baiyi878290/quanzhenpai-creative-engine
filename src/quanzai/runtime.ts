@@ -5,7 +5,7 @@ import { buildRepoMap } from '../context/repoMap.js';
 import { errorText } from '../desktop/errors.js';
 import type { ChatMessage, TokenUsage } from '../llm.js';
 import { Approval } from '../safety.js';
-import { toolsFor } from '../tools/index.js';
+import { toolsFor, type AgentTool } from '../tools/index.js';
 import type { IO } from '../tui.js';
 import { diffStat, type PatchQueue } from './patchQueue.js';
 import { withPatchQueue } from './patchTools.js';
@@ -36,6 +36,8 @@ export interface QzRuntimeDeps {
   queue: PatchQueue;
   sessions: QzSessionStore;
   emit: (event: QzRunEvent) => void;
+  /** 外部能力（插件等）：排在内置工具之后，与内置工具一同经 toolsFor 注入 */
+  extraTools?: AgentTool[];
 }
 
 const ROLE_PROMPT =
@@ -194,7 +196,7 @@ export class QzRuntime {
           maxOutput: 24000,
           signal,
         },
-        tools: withPatchQueue(toolsFor(null), queue),
+        tools: withPatchQueue([...toolsFor(null), ...(this.deps.extraTools ?? [])], queue),
         role: 'coding',
         task: `${task}\n\n（当前工作区：${root}）`,
         repoMap: buildRepoMap(root),

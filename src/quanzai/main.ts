@@ -1,10 +1,13 @@
-import { app, BrowserWindow, dialog } from 'electron';
+import { app, BrowserWindow, dialog, shell } from 'electron';
 import path from 'node:path';
 import { register, requireFields } from '../desktop/bridge/router.js';
+import { toolsFor } from '../tools/index.js';
+import type { AgentTool } from '../tools/types.js';
 import { PatchQueue, type PatchEntry } from './patchQueue.js';
+import { PluginHost, PluginStore, pluginTools } from './plugins/index.js';
 import { QzRuntime, type QzPatchView, type QzRunEvent } from './runtime.js';
 import { QzSessionStore } from './sessions.js';
-import { importLlmFromQuanFrame, publicSettings, readQzSettings, writeQzSettings } from './settings.js';
+import { importLlmFromQuanFrame, publicSettings, readQzSettings, writeQzSettings, type QzLlmConfig } from './settings.js';
 import { detectProject, readFileSafe, readTree } from './workspace.js';
 
 // 必须在 ready 之前定好数据目录：全崽与全帧引擎各用各的，避免设置/缓存互相踩
@@ -15,6 +18,8 @@ app.setPath('userData', USER_DATA);
 app.setName('全崽');
 
 const SESSION_DIR = path.join(USER_DATA, 'quanzai-sessions');
+const PLUGINS_DIR = path.join(USER_DATA, 'plugins');
+const PLUGIN_STATE = path.join(USER_DATA, 'plugins-state.json');
 const PRELOAD = path.join(__dirname, 'preload.cjs');
 const PAGE = path.join(__dirname, 'quanzai.html');
 
@@ -24,6 +29,9 @@ let queue: PatchQueue | null = null;
 let runtime: QzRuntime | null = null;
 
 const sessions = new QzSessionStore(SESSION_DIR);
+
+const pluginStore = new PluginStore({ pluginsDir: PLUGINS_DIR, stateFile: PLUGIN_STATE, appVersion: app.getVersion() });
+const pluginHost = new PluginHost({ bootstrapPath: path.join(__dirname, 'plugin-bootstrap.cjs') });
 
 function emit(event: QzRunEvent): void {
   if (win && !win.isDestroyed()) win.webContents.send('qz:run:event', event);
@@ -43,18 +51,52 @@ function patchViews(): QzPatchView[] {
   return queue ? queue.list().map(patchView) : [];
 }
 
+/** 插件工具排在内置工具之后；同名的一律让内置优先，避免第三方遮蔽核心能力 */
+function buildExtraTools(root: string | null): AgentTool[] {
+  const reserved = new Set(toolsFor(null).map((tool) => tool.schema.function.name));
+  const { tools } = pluginTools(pluginStore.active(), pluginHost, {
+    root: root ?? undefined,
+    reservedNames: reserved,
+  });
+  return tools;
+}
+
+function makeRuntime(llm: QzLlmConfig, root: string, patchQueue: PatchQueue): QzRuntime {
+  return new QzRuntime({
+    llm,
+    root,
+    queue: patchQueue,
+    sessions,
+    emit,
+    extraTools: buildExtraTools(root),
+  });
+}
+
+function rebuildRuntime(): void {
+  if (!workspaceRoot || !queue) return;
+  runtime?.cancelAll();
+  runtime = makeRuntime(readQzSettings(USER_DATA).llm, workspaceRoot, queue);
+}
+
+function pluginList(): Array<Record<string, unknown>> {
+  return pluginStore.list().map((entry) => ({
+    id: entry.id,
+    name: entry.manifest?.name ?? entry.id,
+    version: entry.manifest?.version ?? '',
+    status: entry.status,
+    reason: entry.reason ?? null,
+    enabled: entry.enabled,
+    tools: (entry.manifest?.capabilities?.tools ?? []).map((tool) => tool.name),
+    permissions: entry.manifest?.permissions ?? { fs: 'none', shell: false, net: [] },
+  }));
+}
+
 /** 工作区变化时重建队列与运行时：旧队列里的补丁属于旧工作区，不能带过去 */
 function bindWorkspace(root: string): void {
   runtime?.cancelAll();
   queue = new PatchQueue(root);
   workspaceRoot = root;
-  runtime = new QzRuntime({
-    llm: readQzSettings(USER_DATA).llm,
-    root,
-    queue,
-    sessions,
-    emit,
-  });
+  runtime = makeRuntime(readQzSettings(USER_DATA).llm, root, queue);
 }
 
 function createWindow(): void {
@@ -107,7 +149,7 @@ function registerIpc(): void {
       },
     });
     if (runtime && workspaceRoot) {
-      runtime = new QzRuntime({ llm: next.llm, root: workspaceRoot, queue: queue!, sessions, emit });
+      runtime = makeRuntime(next.llm, workspaceRoot, queue!);
     }
     return publicSettings(next);
   });
@@ -206,6 +248,23 @@ function registerIpc(): void {
     const rejected = queue.reject(ids);
     return { rejected, patches: patchViews() };
   });
+
+  register('qz:plugins:list', () => pluginList());
+
+  register('qz:plugins:toggle', (_event: unknown, payload: unknown) => {
+    const { id, enabled } = requireFields(payload, ['id']) as { id: string; enabled: boolean };
+    const entry = pluginStore.setEnabled(id, enabled !== false);
+    if (!entry) throw new Error(`没有找到插件：${id}`);
+    // 工具集变了必须重建运行时，否则本轮跑的还是旧工具列表
+    rebuildRuntime();
+    return pluginList();
+  });
+
+  register('qz:plugins:openDir', async () => {
+    pluginStore.ensureDir();
+    const error = await shell.openPath(pluginStore.dir);
+    return { dir: pluginStore.dir, error: error || null };
+  });
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -232,6 +291,7 @@ if (!gotLock) {
   // 显式退出：避免只关窗口却留下进程（全帧引擎上踩过的坑）
   app.on('window-all-closed', () => {
     runtime?.cancelAll();
+    pluginHost.dispose();
     app.quit();
   });
 }

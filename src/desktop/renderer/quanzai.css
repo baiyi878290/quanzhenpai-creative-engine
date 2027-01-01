@@ -459,3 +459,61 @@ body {
   gap: 8px;
   margin-top: 14px;
 }
+
+/* ── 插件区 ── */
+.qz-plugins-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 14px 0 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--qz-line);
+  color: var(--qz-dim);
+  font-size: 12px;
+}
+
+.qz-plugins {
+  max-height: 168px;
+  overflow: auto;
+}
+
+.qz-plugin-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--qz-line);
+}
+
+.qz-plugin-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.qz-plugin-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.qz-plugin-meta {
+  margin-top: 2px;
+  color: var(--qz-dim);
+  font-size: 11px;
+  word-break: break-word;
+}
+
+.qz-plugin-bad {
+  color: var(--qz-del);
+}
+
+.qz-plugin-warn {
+  color: var(--qz-warn);
+}
+
+.qz-plugin-empty {
+  padding: 8px 4px;
+  color: var(--qz-dim);
+  font-size: 12px;
+}

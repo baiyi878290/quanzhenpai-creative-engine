@@ -25,6 +25,10 @@ const api = {
   patchAccept: (ids: string[]) => ipcRenderer.invoke('qz:patch:accept', { ids }),
   patchReject: (ids: string[]) => ipcRenderer.invoke('qz:patch:reject', { ids }),
 
+  pluginsList: () => ipcRenderer.invoke('qz:plugins:list'),
+  pluginsToggle: (id: string, enabled: boolean) => ipcRenderer.invoke('qz:plugins:toggle', { id, enabled }),
+  pluginsOpenDir: () => ipcRenderer.invoke('qz:plugins:openDir'),
+
   /** 订阅本轮事件，返回取消订阅函数 */
   onRunEvent: (handler: (event: unknown) => void) => {
     const listener = (_e: unknown, payload: unknown) => handler(payload);

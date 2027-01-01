@@ -181,11 +181,13 @@ check('渲染层三个主脚本不再直接读写 localStorage', () => {
   }
 });
 
-check('偏好走 window.qfPrefs，且调用点数量与迁移前一致（12 处）', () => {
+// 迁移后基线：studio 4 + canvas 6 + assistant 4 = 14。
+// 期望值写死而不是区间：有人多写或少写调用点时必须立刻红，避免偏好绕过 qfPrefs 直连 localStorage。
+check('偏好走 window.qfPrefs，且调用点数量与迁移后基线一致（14 处）', () => {
   const total = [studioSrc, canvasSrc, assistantSrc]
     .map((src) => (src.match(/window\.qfPrefs\.(get|set)\(/g) || []).length)
     .reduce((sum, n) => sum + n, 0);
-  assert.equal(total, 12);
+  assert.equal(total, 14);
 });
 
 check('prefs-renderer 优先用主进程快照，localStorage 仅作兜底', () => {

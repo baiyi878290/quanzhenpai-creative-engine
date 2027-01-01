@@ -391,8 +391,87 @@
     setStatus('已拒绝 ' + result.rejected + ' 个补丁');
   }
 
+  function pluginStatusText(plugin) {
+    if (plugin.status === 'ok') return '可用';
+    if (plugin.status === 'incompatible') return '版本不兼容';
+    return '清单有误';
+  }
+
+  function renderPlugins(list) {
+    var box = $('qzPlugins');
+    box.textContent = '';
+    if (!list || !list.length) {
+      var empty = document.createElement('div');
+      empty.className = 'qz-plugin-empty';
+      empty.textContent = '还没有插件。点「打开插件目录」把插件文件夹放进去，再重开设置。';
+      box.appendChild(empty);
+      return;
+    }
+    list.forEach(function (plugin) {
+      var row = document.createElement('div');
+      row.className = 'qz-plugin-row';
+
+      var main = document.createElement('div');
+      main.className = 'qz-plugin-main';
+
+      var title = document.createElement('div');
+      title.className = 'qz-plugin-title';
+      var name = document.createElement('span');
+      name.textContent = plugin.name + ' v' + plugin.version;
+      var status = document.createElement('span');
+      status.className = plugin.status === 'ok' ? '' : plugin.status === 'incompatible' ? 'qz-plugin-warn' : 'qz-plugin-bad';
+      status.textContent = '· ' + pluginStatusText(plugin);
+      title.appendChild(name);
+      title.appendChild(status);
+
+      var meta = document.createElement('div');
+      meta.className = 'qz-plugin-meta';
+      var bits = [];
+      if (plugin.tools && plugin.tools.length) bits.push('工具：' + plugin.tools.join('、'));
+      var perm = plugin.permissions || {};
+      bits.push('fs:' + (perm.fs || 'none'));
+      if (perm.shell) bits.push('shell:允许');
+      if (perm.net && perm.net.length) bits.push('net:' + perm.net.length + ' 个域');
+      if (plugin.reason) bits.push(plugin.reason);
+      meta.textContent = bits.join(' · ');
+
+      main.appendChild(title);
+      main.appendChild(meta);
+
+      var toggle = document.createElement('input');
+      toggle.type = 'checkbox';
+      toggle.checked = Boolean(plugin.enabled);
+      toggle.disabled = plugin.status !== 'ok';
+      toggle.addEventListener('change', function () {
+        void (async function () {
+          try {
+            var next = await api.pluginsToggle(plugin.id, toggle.checked);
+            renderPlugins(next);
+            setStatus('插件「' + plugin.name + '」已' + (toggle.checked ? '启用' : '停用'));
+          } catch (err) {
+            toggle.checked = !toggle.checked;
+            setStatus('切换失败：' + String(err && err.message ? err.message : err));
+          }
+        })();
+      });
+
+      row.appendChild(main);
+      row.appendChild(toggle);
+      box.appendChild(row);
+    });
+  }
+
+  async function refreshPlugins() {
+    try {
+      renderPlugins(await api.pluginsList());
+    } catch (err) {
+      setStatus('读取插件失败：' + String(err && err.message ? err.message : err));
+    }
+  }
+
   function openSettings() {
     $('qzSettings').classList.remove('qz-hidden');
+    void refreshPlugins();
     void (async function () {
       var settings = await api.settingsGet();
       $('qzBaseUrl').value = settings.llm.baseUrl || '';
@@ -472,6 +551,16 @@
     $('qzSettingsClose').addEventListener('click', closeSettings);
     $('qzSettingsSave').addEventListener('click', function () { void saveSettings(); });
     $('qzSettingsTest').addEventListener('click', function () { void testSettings(); });
+    $('qzPluginsDir').addEventListener('click', function () {
+      void (async function () {
+        try {
+          var result = await api.pluginsOpenDir();
+          setStatus(result.error ? '打开插件目录失败：' + result.error : '插件目录：' + result.dir);
+        } catch (err) {
+          setStatus('打开插件目录失败：' + String(err && err.message ? err.message : err));
+        }
+      })();
+    });
     $('qzInput').addEventListener('keydown', function (event) {
       if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
         event.preventDefault();
@@ -491,6 +580,7 @@
       var patches = await api.patchList();
       state.patches = patches;
       renderPatches();
+      await refreshPlugins();
     } catch (err) {
       appendNotice('error', String(err && err.message ? err.message : err));
     }

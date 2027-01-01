@@ -19,6 +19,8 @@ const common = {
 
 await build({ ...common, entryPoints: ['src/quanzai/main.ts'], outfile: `${OUT}/main.cjs` });
 await build({ ...common, entryPoints: ['src/quanzai/preload.ts'], outfile: `${OUT}/preload.cjs` });
+// 插件子进程引导：必须作为独立文件存在，插件在它下面以纯 Node 方式运行
+await build({ ...common, entryPoints: ['src/quanzai/plugins/bootstrap.ts'], outfile: `${OUT}/plugin-bootstrap.cjs` });
 await build({
   entryPoints: ['src/desktop/renderer/quanzai.js'],
   outfile: `${OUT}/quanzai-renderer.js`,

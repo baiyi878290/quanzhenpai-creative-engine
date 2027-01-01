@@ -92,6 +92,28 @@ async function main() {
 
   const debugPort = await freePort();
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'qz-shell-'));
+  // 预置一个最小插件：验证「装进去就能在设置页看到并可启停」这条真实链路
+  const demoPlugin = path.join(userData, 'plugins', 'hello-qz');
+  fs.mkdirSync(demoPlugin, { recursive: true });
+  fs.writeFileSync(
+    path.join(demoPlugin, 'plugin.json'),
+    JSON.stringify(
+      {
+        schema: 'qz-plugin/1',
+        id: 'com.quanzai.hello',
+        name: '示例插件 Hello',
+        version: '0.1.0',
+        main: 'index.cjs',
+        capabilities: {
+          tools: [{ name: 'hello_world', description: '打招呼', parameters: { type: 'object', properties: {} } }],
+        },
+        permissions: { fs: 'none' },
+      },
+      null,
+      2,
+    ),
+  );
+  fs.writeFileSync(path.join(demoPlugin, 'index.cjs'), "exports.run = async function (tool, args) { return 'hi ' + JSON.stringify(args); };\n");
   const child = spawn(
     EXE,
     [ENTRY, '--disable-background-timer-throttling', '--disable-renderer-backgrounding', `--remote-debugging-port=${debugPort}`],
@@ -152,9 +174,18 @@ async function main() {
     check('未配置模型时给出可执行提示', String(emptyHint).includes('设置'), emptyHint.slice(0, 60));
 
     await cdp.evaluate("document.getElementById('qzSettingsBtn').click()");
-    await sleep(300);
+    await sleep(700);
     const drawerOpen = await cdp.evaluate("!document.getElementById('qzSettings').classList.contains('qz-hidden')");
     check('点「设置」能打开抽屉', drawerOpen === true);
+
+    const pluginText = await cdp.evaluate("document.getElementById('qzPlugins')?.textContent || ''");
+    check('设置页能列出已安装插件', String(pluginText).includes('示例插件'), String(pluginText).slice(0, 80));
+    const pluginCount = await cdp.evaluate("window.quanzai.pluginsList().then((list) => list.length)");
+    check('pluginsList 能读到已安装插件', pluginCount === 1, String(pluginCount));
+    const toggled = await cdp.evaluate(
+      "window.quanzai.pluginsToggle('com.quanzai.hello', false).then((list) => list[0] && list[0].enabled)",
+    );
+    check('停用插件后状态变为 false', toggled === false, String(toggled));
 
     await cdp.evaluate(`
       document.getElementById('qzBaseUrl').value = 'https://api.example.com/v1';

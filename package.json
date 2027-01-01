@@ -75,7 +75,8 @@
     "build:quanzai": "node scripts/build-quanzai.mjs",
     "dist:quanzai": "node scripts/build-quanzai.mjs --package",
     "verify:quanzai": "tsx scripts/verify-quanzai.mjs",
-    "verify:quanzai-shell": "node scripts/verify-quanzai-shell.mjs"
+    "verify:quanzai-shell": "node scripts/verify-quanzai-shell.mjs",
+    "verify:quanzai-plugins": "tsx scripts/verify-quanzai-plugins.mjs"
   },
   "build": {
     "appId": "com.mcodex.desktop",

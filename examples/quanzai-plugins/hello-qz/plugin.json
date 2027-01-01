@@ -1,0 +1,25 @@
+{
+  "schema": "qz-plugin/1",
+  "id": "com.quanzai.hello",
+  "name": "示例插件 Hello",
+  "version": "0.1.0",
+  "description": "最小可用插件：提供一个 hello_world 工具，用来验证插件链路是否打通",
+  "engines": { "quanzai": ">=0.50.0" },
+  "main": "index.cjs",
+  "capabilities": {
+    "tools": [
+      {
+        "name": "hello_world",
+        "description": "打招呼。用于验证插件安装与调用链路，不做任何文件操作。",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "who": { "type": "string", "description": "要打招呼的对象，缺省为「世界」" }
+          },
+          "required": []
+        }
+      }
+    ]
+  },
+  "permissions": { "fs": "none", "shell": false, "net": [] }
+}

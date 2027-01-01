@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveEndpoint, type ApiEndpointConfig } from './apiConfig.js';
+import { errorText } from './errors.js';
 
 export type AudioProviderKind = 'ark' | 'openai' | 'custom';
 
@@ -233,6 +234,6 @@ export async function generateAudio(
     if (!target) return { ok: false, error: '接口没有返回音频地址（自定义服务可用附加参数 responsePath 指定取值路径）' };
     return finish(target);
   } catch (err) {
-    return { ok: false, error: (err as Error).message };
+    return { ok: false, error: errorText(err) };
   }
 }

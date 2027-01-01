@@ -308,6 +308,11 @@ body.agent-open {
   overflow-wrap: anywhere;
 }
 
+/* 流式阶段按纯文本写入（不做每帧 markdown 重解析），保留换行与缩进；收尾后整条换成 markdown */
+.assistant-markdown.is-streaming {
+  white-space: pre-wrap;
+}
+
 .assistant-markdown > :first-child {
   margin-top: 0;
 }

@@ -715,14 +715,44 @@ import DOMPurify from 'dompurify';
    */
   const STREAM_MERGE_MS = 50;
   const pendingStream = new Map();
+  /** 流式阶段已写进 DOM 的纯文本（按消息 id），用于判断下个增量是追加还是回溯 */
+  const streamText = new Map();
 
   function scheduleStreamUpdate(message) {
     if (pendingStream.has(message.id)) return;
     const timer = setTimeout(() => {
       pendingStream.delete(message.id);
-      requestAnimationFrame(() => updateMessage(message));
+      requestAnimationFrame(() => renderStreamTick(message));
     }, STREAM_MERGE_MS);
     pendingStream.set(message.id, { timer, message });
+  }
+
+  /* 流式帧只改文本，不重解析 markdown：
+     marked.parse + DOMPurify 是 O(n) 的，每帧对累积全文跑一次，长回答累计就是 O(n²)。
+     这里流式期间按纯文本（pre-wrap 保留换行）追加，收尾（status 不再是 running）再做一次完整
+     markdown 渲染，最终看到的内容与逐帧全量渲染一致。
+     工具/计划/状态这类事件不走这条路径，仍由 updateMessage 全量重建，保证执行卡片同步。 */
+  function renderStreamTick(message) {
+    const article = messageElement(message.id);
+    if (!article) {
+      renderMessages(false);
+      return;
+    }
+    const stick = nearBottom();
+    const host = article.querySelector('.assistant-markdown');
+    const text = String(message.content || '');
+    const written = streamText.get(message.id);
+    // 内容不是「在已写入文本后面追加」（重试 / 回滚）时退回全量重建，避免拼出脏文本
+    if (!host || !text || (written !== undefined && !text.startsWith(written))) {
+      updateMessage(message);
+      return;
+    }
+    if (written === text) return;
+    host.classList.add('is-streaming');
+    host.textContent = text;
+    streamText.set(message.id, text);
+    renderSessionBar();
+    if (stick) requestAnimationFrame(() => scrollToBottom());
   }
 
   function flushStreamUpdate(message) {
@@ -746,6 +776,7 @@ import DOMPurify from 'dompurify';
   function clearStreamUpdates() {
     pendingStream.forEach((entry) => clearTimeout(entry.timer));
     pendingStream.clear();
+    streamText.clear();
   }
 
   function updateMessage(message, forceBottom = false) {
@@ -754,6 +785,8 @@ import DOMPurify from 'dompurify';
       renderMessages(forceBottom);
       return;
     }
+    // 全量重建后 DOM 里是 markdown 结构，纯文本进度作废，下一帧重新记
+    streamText.delete(message.id);
     const stick = forceBottom || nearBottom();
     const openStates = [...previous.querySelectorAll('details')].map((details) => details.open);
     const next = buildMessage(message);

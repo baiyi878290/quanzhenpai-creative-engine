@@ -13,7 +13,7 @@ import { toolsFor } from '../../tools/index.js';
 import type { AgentTool, ToolContext, WebSearchConfig } from '../../tools/types.js';
 import type { CommandPolicy } from '../commandPolicy.js';
 import { prefetchKnowledge } from './prefetch.js';
-import { routeRole } from './route.js';
+import { decideScene, routeRole } from './route.js';
 import { missingGates, requiredGates } from './gates.js';
 import type { ActionBus, ActionHost } from '../actions.js';
 import type { HermesRuntime } from '../hermes.js';
@@ -874,13 +874,22 @@ export class AssistantRuntime {
         // 避免每次闲聊都背着一整套剧组工具与提示词。
         const prefetch = prefetchKnowledge(pack, req.text);
         const route = routeRole(pack, req.text, Boolean(prefetch));
+        const scene = decideScene(req.text);
         const effectivePack = route.level === 5 ? null : pack;
         const selectedPlugins = req.attachments.map((item) => item.pluginId).filter((id): id is string => Boolean(id));
         const extra = [
           ...this.deps.mcpTools(),
           ...integrationAgentTools(selectedPlugins, this.deps.pluginStatuses(), this.deps.runIntegration),
         ];
-        const tools = toolsFor(effectivePack, { app: true, native: this.deps.nativeTools(), extra, skills: this.deps.skills() });
+        const tools = toolsFor(effectivePack, {
+          // 场景化裁剪：纯问答不带工作台动作与本机控制，创作不带本机控制，
+          // 只有明确在说「操作电脑」时才挂原生能力（截屏/鼠标/键盘/窗口）
+          app: scene.scene !== 'chat',
+          native: scene.scene === 'control' ? this.deps.nativeTools() : [],
+          extra: scene.scene === 'chat' ? [] : extra,
+          skills: this.deps.skills(),
+        });
+        console.log(`[assistant] 场景=${scene.scene}（${scene.reason}）路由=L${route.level}（${route.reason}）工具=${tools.length}`);
         const io = {
           isTTY: false,
           print: (text: string) => {

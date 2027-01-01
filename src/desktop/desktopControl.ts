@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PipeBackend } from './backends/pipe.js';
 import { PowerShellBackend } from './backends/powershell.js';
+import { errorText } from './errors.js';
 import { ACTION_SPEC, isLockedAction, needsForeground, type DesktopBackend, type DesktopInteractionMode, type DesktopResult, type DesktopStats } from './backends/types.js';
 
 export type { DesktopResult, DesktopStats } from './backends/types.js';
@@ -193,7 +194,7 @@ export class DesktopControl {
       const count = Number(tree.count || 0);
       return done(Boolean(tree.ok) && count > 0, `「${String(target.title).slice(0, 18)}」读到 ${count} 个节点`);
     } catch (err) {
-      return done(false, err instanceof Error ? err.message : String(err));
+      return done(false, errorText(err));
     }
   }
 }

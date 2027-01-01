@@ -48,6 +48,8 @@
     "verify:video-region": "node scripts/verify-video-region.mjs",
     "verify:box3d": "node scripts/verify-box3d.mjs",
     "verify:assistant": "node scripts/verify-assistant-node.mjs",
+    "verify:assistant-latency": "node scripts/verify-assistant-latency.mjs",
+    "verify:errors": "tsx scripts/verify-errors.mjs",
     "verify:pack": "tsx scripts/verify-pack-instinct.mjs",
     "verify:route": "tsx scripts/verify-pack-route.mjs",
     "verify:memory": "tsx scripts/verify-memory.mjs",

@@ -43,6 +43,49 @@ const CREATIVE_WORDS = [
   '宣发', '片头', '片尾', '预告', '拍摄计划', '场记', '统筹',
 ];
 
+/* ── 场景化工具白名单（C3） ──
+   同一套工具表不该在三种完全不同的场景里都挂满：
+   - chat    纯问答：只给编码/知识工具，不挂工作台动作、不挂本机控制、不挂外部集成；
+   - create  创作与落地：加工作台动作（建项目/生图/拆分镜/导出）与外部集成；
+   - control 电脑控制：再加本机原生能力（截屏/鼠标/键盘/窗口）。
+   判定只看用户这一轮的原话，可复算、可被门禁断言；判错时用户再补一句就能切场景，
+   不会像权限那样把人锁死。 */
+export type ToolScene = 'chat' | 'create' | 'control';
+
+export interface ScenePick {
+  scene: ToolScene;
+  /** 判定依据，写进日志便于核对为什么这么裁 */
+  reason: string;
+}
+
+/** 电脑控制语汇：出现即按"操作本机"处理，优先级高于创作 */
+const CONTROL_WORDS = [
+  '截屏', '截图', '鼠标', '键盘', '右键', '双击', '点击', '拖拽窗口', '桌面',
+  '剪贴板', '输入框', '快捷键', '切换窗口', '打开软件', '自动化操作', '本机',
+  '资源管理器', '任务栏', '窗口大小', '滚动条',
+];
+
+/** 创作/落地语汇：在 CREATIVE_WORDS 之外补上工作台动作与产物形态 */
+const CREATE_WORDS = [
+  '建项目', '新建项目', '工作台', '画布', '节点', '生图', '出图', '生成图片',
+  '生成视频', '时间线', '导出', '渲染', '素材', '配方', '模板', '批量',
+];
+
+function hitWord(input: string, words: string[]): string {
+  return words.find((word) => word && input.includes(word)) ?? '';
+}
+
+/** 场景判定：控制 > 创作 > 问答，命中即停 */
+export function decideScene(text: string): ScenePick {
+  const input = (text || '').trim();
+  if (!input) return { scene: 'chat', reason: '空输入按问答处理' };
+  const control = hitWord(input, CONTROL_WORDS);
+  if (control) return { scene: 'control', reason: `命中控制语汇「${control}」` };
+  const create = hitWord(input, [...CREATIVE_WORDS, ...CREATE_WORDS]);
+  if (create) return { scene: 'create', reason: `命中创作语汇「${create}」` };
+  return { scene: 'chat', reason: '无控制/创作语汇，按纯问答处理' };
+}
+
 /** 触发词里这些片段太泛，匹配上纯属噪声 */
 const WEAK_TOKENS = ['用户', '什么', '或', '要', '可', '等', '如', '见', '搭配', '跨'];
 

@@ -16,6 +16,8 @@
  * 缺少 manifest 时：本体回落到「tag 即版本 + 第一个 .exe 资产」；专家团不回落，直接如实说明该发布未提供专家团包。
  */
 
+import { errorText } from './errors.js';
+
 export const UPDATE_REPO = 'baiyi878290/quanzhenpai-creative-engine';
 export const RELEASES_API = `https://api.github.com/repos/${UPDATE_REPO}/releases?per_page=10`;
 
@@ -278,7 +280,7 @@ export async function downloadVerified(
   try {
     await deps.download(check.asset.url, destPath);
   } catch (err) {
-    return { ok: false, path: '', verified: false, error: (err as Error).message };
+    return { ok: false, path: '', verified: false, error: errorText(err) };
   }
   if (!check.asset.sha256) {
     return {
@@ -292,7 +294,7 @@ export async function downloadVerified(
   try {
     actual = (await deps.sha256(destPath)).toLowerCase();
   } catch (err) {
-    return { ok: false, path: destPath, verified: false, error: '校验失败：' + (err as Error).message };
+    return { ok: false, path: destPath, verified: false, error: '校验失败：' + errorText(err) };
   }
   if (actual !== check.asset.sha256) {
     await deps.remove(destPath).catch(() => undefined);

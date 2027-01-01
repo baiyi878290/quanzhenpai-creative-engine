@@ -43,6 +43,8 @@
     "verify:preset-thumbs": "node scripts/verify-preset-thumbs.mjs",
     "verify:startup": "tsx scripts/verify-startup.mjs",
     "verify:model-packs": "tsx scripts/verify-model-packs.mjs",
+    "verify:model-packs-online": "tsx scripts/verify-model-packs-online.mjs",
+    "packs:upload": "node scripts/upload-packs.mjs",
     "verify:ort-loader": "tsx scripts/verify-ort-loader.mjs",
     "verify:session-share": "tsx scripts/verify-session-share.mjs",
     "pack:models": "node scripts/pack-models.mjs",

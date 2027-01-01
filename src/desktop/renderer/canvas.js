@@ -7852,16 +7852,114 @@
     return removed.length;
   }
 
+  /* ── 连线脏区化（B2） ──
+     原来每帧 `innerHTML = ''` 把整层连线删掉重建：E 条边 × 5 个 SVG 节点 + 事件监听，
+     拖一个节点时 99% 的边其实没动。现在给每条边算一个几何签名（两端取整 + 选中态），
+     签名没变就完全不碰 DOM，只有真的变了的边才改属性；消失的边才 remove。 */
+  let edgeLayerEl = null;
+  const edgeGroups = new Map(); // edgeId -> { group, path, ends, kill, sig }
+
+  function edgeSignature(start, end, selected) {
+    return `${Math.round(start.x)},${Math.round(start.y)}|${Math.round(end.x)},${Math.round(end.y)}|${selected ? 1 : 0}`;
+  }
+
+  function clearEdgeGroups() {
+    edgeGroups.forEach((entry) => entry.group.remove());
+    edgeGroups.clear();
+    edgeLayerEl = null;
+  }
+
+  function updateEdgeGroup(entry, start, end, selected) {
+    const sig = edgeSignature(start, end, selected);
+    if (entry.sig === sig) return false;
+    entry.sig = sig;
+    entry.path.setAttribute('d', curve(start, end));
+    entry.path.setAttribute('class', `cv-edge${selected ? ' selected' : ''}`);
+    entry.group.setAttribute('class', `cv-edge-group${selected ? ' selected' : ''}`);
+    entry.ends[0].setAttribute('transform', `translate(${start.x},${start.y})`);
+    entry.ends[1].setAttribute('transform', `translate(${end.x},${end.y})`);
+    entry.kill.setAttribute('transform', `translate(${(start.x + end.x) / 2},${(start.y + end.y) / 2})`);
+    return true;
+  }
+
+  function createEdgeGroup(layerEl, edge, start, end, selected) {
+    const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    group.setAttribute('class', `cv-edge-group${selected ? ' selected' : ''}`);
+    group.dataset.edgeId = edge.id;
+
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', curve(start, end));
+    path.setAttribute('class', `cv-edge${selected ? ' selected' : ''}`);
+    path.dataset.edgeId = edge.id;
+    path.style.pointerEvents = 'stroke';
+    path.addEventListener('click', (event) => {
+      event.stopPropagation();
+      toggleEdgeSelection(edge.id, event.shiftKey || event.metaKey || event.ctrlKey);
+    });
+    path.addEventListener('dblclick', (event) => {
+      event.stopPropagation();
+      detachEdges([edge.id]);
+    });
+    group.appendChild(path);
+
+    // 两端节点交互区各一个断开入口：hover 连线时浮现，点击断开这一条
+    const ends = [['out', start], ['in', end]].map(([side, point]) => {
+      const endpoint = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      endpoint.setAttribute('class', 'cv-edge-endpoint');
+      endpoint.dataset.edgeId = edge.id;
+      endpoint.dataset.end = String(side);
+      endpoint.setAttribute('transform', `translate(${point.x},${point.y})`);
+      const ring = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      ring.setAttribute('r', '7');
+      const cross = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      cross.setAttribute('d', 'M-2.6,-2.6 L2.6,2.6 M2.6,-2.6 L-2.6,2.6');
+      endpoint.append(ring, cross);
+      endpoint.addEventListener('click', (event) => {
+        event.stopPropagation();
+        detachEdges([edge.id]);
+      });
+      group.appendChild(endpoint);
+      return endpoint;
+    });
+
+    // 选中态在中点给出一个断开按钮，便于不确定按哪个键时直接点
+    const mid = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
+    const kill = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    kill.setAttribute('class', 'cv-edge-kill');
+    kill.dataset.edgeId = edge.id;
+    kill.setAttribute('transform', `translate(${mid.x},${mid.y})`);
+    const killRing = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    killRing.setAttribute('r', '8');
+    const killCross = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    killCross.setAttribute('d', 'M-3,-3 L3,3 M3,-3 L-3,3');
+    kill.append(killRing, killCross);
+    kill.addEventListener('click', (event) => {
+      event.stopPropagation();
+      detachEdges([edge.id]);
+    });
+    group.appendChild(kill);
+
+    layerEl.appendChild(group);
+    return { group, path, ends, kill, sig: edgeSignature(start, end, selected) };
+  }
+
   function drawEdges() {
     // 节点位置/尺寸变化后重新判定小地图是否需要让位（内部已按帧合并）
     updateMiniAvoidance();
     const g = layer();
-    g.innerHTML = '';
+    // 换画布/重建层时旧 group 已经不在文档里，缓存必须整体作废
+    if (edgeLayerEl !== g) {
+      edgeGroups.clear();
+      edgeLayerEl = g;
+    }
     pruneEdgeSel();
-    if (!canvasPrefs().showEdges) return;
-    if (ensureSettings().edges === 'hidden') return;
+    if (!canvasPrefs().showEdges || ensureSettings().edges === 'hidden') {
+      clearEdgeGroups();
+      return;
+    }
     // 两端节点用索引查：原来每条边 find 一次是 O(E×N)，而拖拽时每帧都要跑
     const byId = new Map(cv.nodes.map((n) => [n.id, n]));
+    const alive = new Set();
     cv.edges.forEach((edge) => {
       const from = byId.get(edge.from);
       const to = byId.get(edge.to);
@@ -7871,62 +7969,20 @@
       const start = portPos(from, 'out');
       const end = portPos(to, 'in');
       const selected = cv.edgeSel.has(edge.id);
-      const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-      group.setAttribute('class', `cv-edge-group${selected ? ' selected' : ''}`);
-      group.dataset.edgeId = edge.id;
-
-      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      path.setAttribute('d', curve(start, end));
-      path.setAttribute('class', `cv-edge${selected ? ' selected' : ''}`);
-      path.dataset.edgeId = edge.id;
-      path.style.pointerEvents = 'stroke';
-      path.addEventListener('click', (event) => {
-        event.stopPropagation();
-        toggleEdgeSelection(edge.id, event.shiftKey || event.metaKey || event.ctrlKey);
-      });
-      path.addEventListener('dblclick', (event) => {
-        event.stopPropagation();
-        detachEdges([edge.id]);
-      });
-      group.appendChild(path);
-
-      // 两端节点交互区各一个断开入口：hover 连线时浮现，点击断开这一条
-      [['out', start], ['in', end]].forEach(([side, point]) => {
-        const endpoint = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-        endpoint.setAttribute('class', 'cv-edge-endpoint');
-        endpoint.dataset.edgeId = edge.id;
-        endpoint.dataset.end = String(side);
-        endpoint.setAttribute('transform', `translate(${point.x},${point.y})`);
-        const ring = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-        ring.setAttribute('r', '7');
-        const cross = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        cross.setAttribute('d', 'M-2.6,-2.6 L2.6,2.6 M2.6,-2.6 L-2.6,2.6');
-        endpoint.append(ring, cross);
-        endpoint.addEventListener('click', (event) => {
-          event.stopPropagation();
-          detachEdges([edge.id]);
-        });
-        group.appendChild(endpoint);
-      });
-
-      // 选中态在中点给出一个断开按钮，便于不确定按哪个键时直接点
-      const mid = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
-      const kill = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-      kill.setAttribute('class', 'cv-edge-kill');
-      kill.dataset.edgeId = edge.id;
-      kill.setAttribute('transform', `translate(${mid.x},${mid.y})`);
-      const killRing = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-      killRing.setAttribute('r', '8');
-      const killCross = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      killCross.setAttribute('d', 'M-3,-3 L3,3 M3,-3 L-3,3');
-      kill.append(killRing, killCross);
-      kill.addEventListener('click', (event) => {
-        event.stopPropagation();
-        detachEdges([edge.id]);
-      });
-      group.appendChild(kill);
-
-      g.appendChild(group);
+      alive.add(edge.id);
+      const existing = edgeGroups.get(edge.id);
+      if (!existing) {
+        edgeGroups.set(edge.id, createEdgeGroup(g, edge, start, end, selected));
+        return;
+      }
+      updateEdgeGroup(existing, start, end, selected);
+    });
+    // 已经断开的边：只在真正消失的那一帧 remove
+    [...edgeGroups.keys()].forEach((id) => {
+      if (alive.has(id)) return;
+      const entry = edgeGroups.get(id);
+      if (entry) entry.group.remove();
+      edgeGroups.delete(id);
     });
   }
 

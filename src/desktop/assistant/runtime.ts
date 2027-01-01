@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { runAgent } from '../../agent/agent.js';
+import { runAgent, type AgentResult } from '../../agent/agent.js';
 import { planTask } from '../../agent/orchestrator.js';
 import { detectVerifyCommand, runVerification } from '../../agent/verify.js';
 import { buildRepoMap, repoMapDigest, repoMapFingerprint } from '../../context/repoMap.js';
@@ -252,6 +252,20 @@ export class AssistantRuntime {
       else if (level < budget * 0.6) this.pressure.set(req.sessionId, false);
     };
 
+    /**
+     * 本轮防护记账：把每次 runAgent 的循环拦截/提醒与注入命中累计起来，
+     * 最终一起写进 metrics.jsonl。没有这层数据，就无从判断防护到底起没起作用、误报有多少。
+     */
+    const guardTotals = { blocks: 0, warns: 0, injectionHits: 0 };
+    const trackGuard = (result: AgentResult): AgentResult => {
+      if (result.guard) {
+        guardTotals.blocks += result.guard.blocks;
+        guardTotals.warns += result.guard.warns;
+        guardTotals.injectionHits += result.guard.injectionHits;
+      }
+      return result;
+    };
+
     const persist = (): void => {
       this.deps.store.updateMessage(req.sessionId, assistant.id, {
         content,
@@ -376,7 +390,7 @@ export class AssistantRuntime {
         };
 
         const research = async (instruction: string, repair: string[]) =>
-          runAgent({
+          trackGuard(await runAgent({
             cfg: this.agentConfig(workspace, req.model, req.thinking),
             io: baseIo,
             ctx: researchCtx,
@@ -410,7 +424,7 @@ export class AssistantRuntime {
               this.deps.onTrace?.({ ...record, role: 'assistant', task: req.text });
             },
             onUsage: noteUsage,
-          });
+          }));
 
         let instruction = '';
         let approved = false;
@@ -504,7 +518,7 @@ export class AssistantRuntime {
         }
 
         setPhase('executing', '已批准，开始按计划执行并验证…');
-        const execute = await runAgent({
+        const execute = trackGuard(await runAgent({
           cfg: this.agentConfig(workspace, req.model, req.thinking),
           io: baseIo,
           ctx: {
@@ -545,7 +559,7 @@ export class AssistantRuntime {
             this.deps.onTrace?.({ ...record, role: 'assistant', task: req.text });
           },
           onUsage: noteUsage,
-        });
+        }));
         const executed = `${execute.text || ''}\n${content}`;
         if (executed.includes(SCOPE_CHANGE_MARK)) {
           setPhase('awaiting-approval', '执行中发现需要扩大范围，已暂停');
@@ -749,7 +763,7 @@ export class AssistantRuntime {
           const stepHistory = step.index === 1
             ? this.prepareHistory(req.sessionId, assistant.runId)
             : this.prepareHistory(req.sessionId, assistant.runId).slice(-2);
-          const result = await runAgent({
+          const result = trackGuard(await runAgent({
             cfg: { ...cfg, maxTurns: Math.min(Number(cfg.maxTurns) || 40, 40) },
             io: agentIo,
             ctx: execCtx,
@@ -788,7 +802,7 @@ export class AssistantRuntime {
               this.deps.onTrace?.({ ...record, role: 'assistant', task });
             },
             onUsage: noteUsage,
-          });
+          }));
           step.durationMs = Date.now() - stepStarted;
           step.status = result.cancelled || controller.signal.aborted ? 'failed' : result.ok ? 'done' : 'failed';
           step.summary = (result.text || '').trim().split('\n').filter(Boolean).slice(-1)[0]?.slice(0, 160) || (result.ok ? '已完成' : '未完成');
@@ -935,7 +949,7 @@ export class AssistantRuntime {
         const wrotePaths: string[] = [];
         const pendingWrite = new Map<string, string>();
         const requiredScripts = requiredGates(route.roleId);
-        const runOnce = (taskText: string) => runAgent({
+        const runOnce = async (taskText: string) => trackGuard(await runAgent({
           cfg,
           io,
           ctx,
@@ -973,7 +987,7 @@ export class AssistantRuntime {
             this.deps.onTrace?.({ ...record, role: 'assistant', task: req.text });
           },
           onUsage: noteUsage,
-        });
+        }));
 
         let result = await runOnce(task);
         // 命中岗位却没跑它要求的校验：补跑一轮（只补一次，避免无限重试烧钱）
@@ -1024,6 +1038,10 @@ export class AssistantRuntime {
         // D8：按工具归因本轮工具输出体量，定位「哪个工具在吃 token」
         toolTokensTotal: attribution.total,
         toolTokensTop: attribution.top,
+        // 防护记账：本轮拦了几次循环、提醒几次、几段工具输出命中注入规则
+        loopBlocks: guardTotals.blocks,
+        loopWarns: guardTotals.warns,
+        injectionHits: guardTotals.injectionHits,
         status: finalStatus,
       });
       this.recordBudget(events);

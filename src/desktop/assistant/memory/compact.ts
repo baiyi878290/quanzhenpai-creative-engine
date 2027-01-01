@@ -162,6 +162,10 @@ export function isHardSentence(sentence: string): boolean {
  *
  * 不截断、不拼接：只挑出含数字/否定词/专有名词的完整句子，句子集本身就是压缩结果。
  * 这样「7 秒」「不许改台词」这类硬约束不会因为窗口滑动而消失。
+ *
+ * **只从用户原话里抽**：助手自己的回复也会进短期窗口，但它的措辞可能被工具输出（网页、
+ * MCP 返回值）带偏。若让它复述的句子沉淀成长期事实，就形成「外部内容 → 助手复述 →
+ * 跨会话记忆」的投毒链。事实只能来自用户说过的话。
  */
 export function distill(
   turns: MemoryTurn[],
@@ -175,6 +179,7 @@ export function distill(
   const seen = new Set<string>();
 
   for (const turn of older) {
+    if (turn.role !== 'user') continue;
     for (const sentence of splitSentences(turn.text)) {
       if (!isHardSentence(sentence)) continue;
       // 超过单条上限的句子直接放弃：宁可不收，也不留半句

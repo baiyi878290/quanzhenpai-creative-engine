@@ -56,6 +56,7 @@
     "verify:export-queue": "tsx scripts/verify-export-queue.mjs",
     "verify:history-stack": "node scripts/verify-history-stack.mjs",
     "verify:inject-cache": "tsx scripts/verify-inject-cache.mjs",
+    "verify:guard": "tsx scripts/verify-guard.mjs",
     "verify:lazy-thumbs": "node scripts/verify-lazy-thumbs.mjs",
     "verify:share": "tsx scripts/verify-share.mjs",
     "verify:task-progress": "tsx scripts/verify-task-progress.mjs",

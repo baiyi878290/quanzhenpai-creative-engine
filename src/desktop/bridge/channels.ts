@@ -119,6 +119,12 @@ export const CH_MEDIA = {
   speechCuts: 'mcodex:media:speech-cuts',
 } as const;
 
+/** 音视频处理套件（mediaKit）：探测 / 抽帧 / 拼接 / 烧字幕 / 生成 SRT / 响度归一 / ProRes 导出
+ *  与 CH_MEDIA 分开是因为这一组按「能力 id + 兜底链」调度（op 字段区分），不是固定算子表 */
+export const CH_MEDIA_KIT = {
+  run: 'mcodex:media-kit:run',
+} as const;
+
 /** 视觉识别：图片读图 / 视频抽帧理解（走 OpenAI 兼容的 image_url 协议，可指向云端或本地 Ollama） */
 export const CH_VISION = {
   analyze: 'mcodex:vision:analyze',

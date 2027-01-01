@@ -173,6 +173,9 @@ const CONTROL_WORDS = [
 const CREATE_WORDS = [
   '建项目', '新建项目', '工作台', '画布', '节点', '生图', '出图', '生成图片',
   '生成视频', '时间线', '导出', '渲染', '素材', '配方', '模板', '批量',
+  // 音视频处理与项目记忆：这些词的请求只有挂上 mediaKit / projectMemory 工具才做得了，
+  // 漏在这里就会被判成纯问答，模型只能回「我没有这个能力」
+  '抽帧', '拼接', '烧字幕', '响度', '母版', '转码', 'prores', 'ProRes', '记忆',
 ];
 
 function hitWord(input: string, words: string[]): string {

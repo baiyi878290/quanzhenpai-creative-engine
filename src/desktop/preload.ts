@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { CH_ASSISTANT, CH_BOX3D, CH_DESKTOP, CH_EVENT, CH_IPC, CH_LOCAL, CH_MEDIA, CH_VISION } from './bridge/channels.js';
+import { CH_ASSISTANT, CH_BOX3D, CH_DESKTOP, CH_EVENT, CH_IPC, CH_LOCAL, CH_MEDIA, CH_MEDIA_KIT, CH_VISION } from './bridge/channels.js';
 import type { AssistantAttachment, AssistantSettings } from './assistant/types.js';
 
 /** 渲染层偏好快照：主进程读一次 JSON 同步返回，之后读写都走内存 */
@@ -128,6 +128,13 @@ contextBridge.exposeInMainWorld('studio', {
     ipcRenderer.invoke(CH_MEDIA.card, req),
   audioSpeechCuts: (req: { id: string; file: string; language?: string }) =>
     ipcRenderer.invoke(CH_MEDIA.speechCuts, req),
+  /** 音视频处理套件：op 决定算子（probe / extract_frames / concat / subtitle_burn / make_srt / loudnorm / export_prores） */
+  mediaKit: (req: {
+    op: string;
+    variant?: string;
+    projectId?: string;
+    [key: string]: unknown;
+  }) => ipcRenderer.invoke(CH_MEDIA_KIT.run, req),
   canvasSnapshotSave: (id: string, name: string) => ipcRenderer.invoke(CH_IPC.canvasSnapshotSave, { id, name }),
   canvasSnapshotList: (id: string) => ipcRenderer.invoke(CH_IPC.canvasSnapshotList, { id }),
   canvasSnapshotRestore: (id: string, file: string) => ipcRenderer.invoke(CH_IPC.canvasSnapshotRestore, { id, file }),

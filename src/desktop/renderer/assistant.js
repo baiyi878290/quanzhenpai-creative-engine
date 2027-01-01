@@ -364,6 +364,24 @@ import DOMPurify from 'dompurify';
     search_knowledge: '搜知识库',
     read_knowledge: '读知识库',
     run_pack_script: '跑专家脚本',
+    analyze_image: '看图',
+    analyze_video: '看视频',
+    media_probe: '探测媒体',
+    media_extract_frames: '抽帧',
+    media_concat: '拼接片段',
+    media_subtitle_burn: '烧字幕',
+    media_make_srt: '生成字幕',
+    media_loudnorm: '响度归一',
+    media_export_prores: '导出 ProRes',
+    board_patch: '改分镜字段',
+    canvas_patch: '改画布节点',
+    project_rollback: '回滚改动',
+    memory_read: '读项目记忆',
+    memory_write: '改项目记忆',
+    memory_append: '记一笔',
+    edit_read_timeline: '读工程时间线',
+    edit_write_delivery: '写交付包',
+    notify_user: '发通知',
   };
 
   /** 工作台动作中文名，必须与 src/tools/studio.ts 的 STUDIO_ACTION_LABELS 一致（门禁会比对） */
@@ -1851,7 +1869,31 @@ import DOMPurify from 'dompurify';
     if (!message.events.includes(event)) message.events.push(event);
   }
 
+  /**
+   * 异步通知（导出完成/失败、素材导入完成、Agent 主动 notify_user）：
+   * 这类事件不属于任何一次运行，没有 sessionId，必须先于下面的会话闸门处理，
+   * 否则会被当成"别的会话的事件"直接丢掉。
+   */
+  function showAsyncNotice(payload) {
+    const text = String((payload && payload.text) || '').trim();
+    if (!text) return;
+    const level = ['info', 'success', 'warning', 'error'].includes(payload.level) ? payload.level : 'info';
+    toast(`${payload.title ? `${payload.title}：` : ''}${text}`, level === 'error' ? 'error' : level === 'warning' ? 'info' : 'ok');
+    const box = $('assistantMessages');
+    if (!box) return;
+    const stick = nearBottom();
+    const row = element('div', `assistant-run-notice ${level === 'success' ? 'info' : level}`, text);
+    row.dataset.asyncNotice = String((payload && payload.id) || '');
+    row.dataset.noticeAt = String((payload && payload.at) || '');
+    box.appendChild(row);
+    if (stick) scrollToBottom();
+  }
+
   function onRun(payload) {
+    if (payload && payload.type === 'assistant.notice') {
+      showAsyncNotice(payload);
+      return;
+    }
     if (!payload || !payload.sessionId || !state.active || payload.sessionId !== state.active.id) return;
     if (state.running && state.running.runId && payload.runId && state.running.runId !== payload.runId) return;
     if (payload.runId) state.running = { sessionId: payload.sessionId, runId: payload.runId };

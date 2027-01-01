@@ -132,6 +132,53 @@ interface SearchHit {
   snippet: string;
 }
 
+/** 命中片段的长度上限：够判断"这句是不是我要的"，又不至于把结果列表撑成半个网页 */
+const QUOTE_LIMIT = 200;
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+/** 中文/英文混排的一句话按"词"切：英文按空格，中文按连续汉字段，避免整句当关键词匹配不到 */
+function queryTokens(query: string): string[] {
+  const tokens = String(query ?? '')
+    .split(/[\s,，、。;；:：!！?？"'“”()（）[\]【】]+/)
+    .flatMap((part) => {
+      const words = part.split(/\s+/).filter(Boolean);
+      const cjk = part.match(/[\u4e00-\u9fa5]{2,}/g) ?? [];
+      return [...words.filter((item) => item.length >= 2), ...cjk];
+    })
+    .filter((item) => item.length >= 2);
+  return [...new Set(tokens)];
+}
+
+/**
+ * 取"命中片段"：正文里包含查询词的一段，最多 QUOTE_LIMIT 字。
+ * 拿不到就返回空字符串——宁可空着，也不能把不相关的句子当引用贴给用户（那是编造出处）。
+ */
+export function quoteFrom(text: string, query: string, limit = QUOTE_LIMIT): string {
+  const body = String(text ?? '').replace(/\s+/g, ' ').trim();
+  if (!body) return '';
+  const tokens = queryTokens(query);
+  if (!tokens.length) return '';
+  const lower = body.toLowerCase();
+  let hit = -1;
+  let hitToken = '';
+  for (const token of tokens) {
+    const index = lower.indexOf(token.toLowerCase());
+    if (index >= 0 && (hit < 0 || index < hit)) {
+      hit = index;
+      hitToken = token;
+    }
+  }
+  if (hit < 0) return '';
+  // 片段以命中词为中心向前后各留一段，保证引用里能看到关键词本身
+  const half = Math.floor((limit - hitToken.length) / 2);
+  const start = Math.max(0, hit - half);
+  const slice = body.slice(start, start + limit).trim();
+  return start > 0 ? `…${slice}` : slice;
+}
+
 function resolveProvider(config?: WebSearchConfig): { provider: string; apiKey: string } {
   const envKey =
     process.env.TAVILY_API_KEY || process.env.BRAVE_API_KEY || process.env.SERPER_API_KEY || '';
@@ -248,8 +295,10 @@ export const webSearchTool: AgentTool = {
     function: {
       name: 'web_search',
       description:
-        '联网检索：输入关键词，返回标题 + 链接 + 摘要。需要查资料、找参考、确认时效信息时用它；'
-        + '拿到链接后可用 web_fetch 读正文。未配置检索 Key 时走 DuckDuckGo。',
+        '联网检索：输入关键词，返回标题 + 链接 + 命中片段 + 抓取时间（每条都带 url/fetchedAt/quote）。'
+        + '需要查资料、找参考、确认时效信息时用它；拿到链接后可用 web_fetch 读正文。'
+        + '未配置检索 Key 时依次走 Bing / DuckDuckGo。'
+        + '回答里涉及这些外部事实时必须带出处链接与抓取时间，quote 为空说明没找到包含查询词的原文，不要自己补写引用。',
       parameters: {
         type: 'object',
         properties: {
@@ -283,13 +332,17 @@ export const webSearchTool: AgentTool = {
       );
     }
     if (hits.length === 0) return `没有检索到结果（引擎 ${engine}，关键词「${query}」）`;
-    const lines = [`引擎：${engine}　关键词：${query}　条数：${hits.length}`, ''];
+    const fetchedAt = nowIso();
+    const lines = [`引擎：${engine}　关键词：${query}　条数：${hits.length}　抓取时间：${fetchedAt}`, ''];
     hits.forEach((hit, index) => {
+      // 每条结果都必须能独立成为一处出处：标题 + URL + 抓取时间 + 命中片段
+      const quote = quoteFrom(`${hit.title}\n${hit.snippet}`, query);
       lines.push(`${index + 1}. ${hit.title}`);
-      lines.push(`   ${hit.url}`);
-      if (hit.snippet) lines.push(`   ${hit.snippet.slice(0, 300)}`);
+      lines.push(`   url: ${hit.url}`);
+      lines.push(`   fetchedAt: ${fetchedAt}`);
+      lines.push(`   quote: ${quote || '（无命中片段）'}`);
     });
-    lines.push('', '提示：用 web_fetch 读其中某条链接的正文。');
+    lines.push('', '提示：用 web_fetch 读其中某条链接的正文；回答涉及外部事实时，必须带上 url 与 fetchedAt。');
     return truncate(lines.join('\n'), Math.min(ctx.maxOutput, 12000));
   },
 };
@@ -300,14 +353,17 @@ export const webFetchTool: AgentTool = {
     function: {
       name: 'web_fetch',
       description:
-        '抓取网页正文并转成纯文本（去脚本样式）。用于读文档、文章、API 说明；'
-        + '需要继续跟进页面里的链接时带 links=true 一并返回链接列表。',
+        '抓取网页正文并转成纯文本（去脚本样式），返回标题/URL/抓取时间/命中片段（title/url/fetchedAt/quote）。'
+        + '用于读文档、文章、API 说明；需要继续跟进页面里的链接时带 links=true 一并返回链接列表。'
+        + '要看这一页是否回答了某个问题，把问题关键词放进 query，quote 会取正文里包含它的那一段（找不到就为空，不会编造）。'
+        + '引用这一页的内容时，必须带上这里的 URL 与抓取时间。',
       parameters: {
         type: 'object',
         properties: {
           url: { type: 'string', description: '要抓取的 http/https 链接' },
           maxChars: { type: 'number', description: '正文最多返回多少字符，默认 8000，最大 30000' },
           links: { type: 'boolean', description: '是否同时返回页面内链接列表，默认 false' },
+          query: { type: 'string', description: '可选：要核对的查询词，用于取命中片段（quote）' },
         },
         required: ['url'],
       },
@@ -317,6 +373,8 @@ export const webFetchTool: AgentTool = {
     const target = assertHttpUrl(String(args.url ?? '').trim());
     const maxChars = Math.min(Math.max(Number(args.maxChars ?? 8000) || 8000, 500), 30000);
     const wantLinks = Boolean(args.links);
+    const query = String(args.query ?? '').trim();
+    const fetchedAt = nowIso();
     let res: FetchResult;
     try {
       res = await fetchRaw(target.toString());
@@ -329,9 +387,13 @@ export const webFetchTool: AgentTool = {
     }
     const isHtml = /html|xml/i.test(res.contentType) || /^\s*</.test(res.text.slice(0, 200));
     const parsed = isHtml ? htmlToText(res.text) : { title: '', text: res.text.trim() };
+    // quote 只在给了 query 时才有意义：没给查询词就留空，不拿正文首段冒充"命中片段"
+    const quote = query ? quoteFrom(parsed.text, query) : '';
     const head = [
       parsed.title ? `标题：${parsed.title}` : '标题：（无）',
       `URL：${res.finalUrl}`,
+      `fetchedAt：${fetchedAt}`,
+      `quote：${quote || (query ? '（正文里没有包含查询词的片段）' : '（未提供 query，未取命中片段）')}`,
       `状态：${res.status}　类型：${res.contentType || '未知'}`,
     ].join('\n');
     const body = parsed.text.slice(0, maxChars);

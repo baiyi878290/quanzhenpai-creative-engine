@@ -17,6 +17,12 @@ export interface ToolContext {
   box3d?: (op: string, params: Record<string, unknown>) => Promise<string>;
   /** 视觉能力桥：图片读图 / 视频抽帧理解；CLI 模式下没有，相关工具会如实报「没有接入」 */
   vision?: (payload: Record<string, unknown>) => Promise<string>;
+  /** 音视频处理桥：主进程 mediaKit（走系统 ffmpeg），CLI 模式下没有，媒体工具会如实报「没有接入」 */
+  mediaKit?: (payload: Record<string, unknown>) => Promise<string>;
+  /** 工程解析与交付桥：主进程 editProject（文件级读工程 + 写 exports/ 交付口），CLI 下没有 */
+  editKit?: (payload: Record<string, unknown>) => Promise<string>;
+  /** 通知桥：主进程序列化 notice（界面事件 + 系统通知），CLI 下没有 */
+  notify?: (payload: Record<string, unknown>) => Promise<string>;
   /** 联网检索配置：桌面端从 dataDir()/websearch.json 注入，CLI 走环境变量，缺失时回退 DuckDuckGo */
   web?: WebSearchConfig;
   /**
@@ -39,8 +45,18 @@ export interface AgentTool {
   run(args: Record<string, any>, ctx: ToolContext): Promise<string>;
 }
 
-/** 只读模式下禁止使用的工具 */
-export const WRITE_TOOLS = new Set(['write_file', 'edit_file', 'run_shell']);
+/** 只读模式下禁止使用的工具（含字段级 patch、项目记忆写入与交付口：它们都会写项目内文件） */
+export const WRITE_TOOLS = new Set([
+  'write_file',
+  'edit_file',
+  'run_shell',
+  'board_patch',
+  'canvas_patch',
+  'project_rollback',
+  'memory_write',
+  'memory_append',
+  'edit_write_delivery',
+]);
 
 /** 工具输出必须截断，否则一次 cat 就能撑爆上下文 */
 export function truncate(text: string, limit: number): string {

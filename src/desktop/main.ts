@@ -18,6 +18,9 @@ import { toolsFor } from '../tools/index.js';
 import { c, type IO } from '../tui.js';
 import type { AgentTool, ToolContext } from '../tools/types.js';
 import { ProjectStore } from './store.js';
+import { runMediaKit } from './mediaKit.js';
+import { runEditKit } from './editProject.js';
+import { createNotifier } from './notify.js';
 import {
   API_SLOTS,
   defaultApiConfigs,
@@ -77,7 +80,7 @@ import { FileGrants, type AccessMode, type GrantMode } from './fileGrants.js';
 import { CaptureService } from './capture.js';
 import { DownloadQueue } from './downloads.js';
 import { Diagnostics } from './diagnostics.js';
-import { CH_BOX3D, CH_CAPTURE, CH_CLI, CH_DATA, CH_DESKTOP, CH_DIAG, CH_DOWNLOAD, CH_EVENT, CH_FILES, CH_IPC, CH_LEARN, CH_LOCAL, CH_MCP, CH_MEDIA, CH_PRODUCE, CH_VISION } from './bridge/channels.js';
+import { CH_BOX3D, CH_CAPTURE, CH_CLI, CH_DATA, CH_DESKTOP, CH_DIAG, CH_DOWNLOAD, CH_EVENT, CH_FILES, CH_IPC, CH_LEARN, CH_LOCAL, CH_MCP, CH_MEDIA, CH_MEDIA_KIT, CH_PRODUCE, CH_VISION } from './bridge/channels.js';
 import { runProduction, type RoleAgentRequest } from './production.js';
 import { emptyReport, machineCheck, writeQualityFiles } from './quality.js';
 import { learnStats, mineCandidates, recall, recallText } from './experience.js';
@@ -1222,6 +1225,20 @@ const diagnostics = new Diagnostics(dataDir());
 const assistantStore = new AssistantStore(dataDir());
 /** 三层记忆：与助手数据同根，落在 dataDir()/memory（facts.jsonl + tasks.json） */
 const assistantMemory = createMemoryStore(dataDir());
+/**
+ * 异步通知出口：导出完成/失败、素材导入完成、Agent 主动提醒都从这里出。
+ * 两条路各走各的——系统通知失败只静默降级，不影响事件推给渲染层。
+ */
+const notifier = createNotifier({
+  send: (channel, payload) => assistantBroadcast(channel, payload),
+  systemNotify: ({ title, body }) => {
+    if (!Notification.isSupported()) return false;
+    new Notification({ title, body }).show();
+    return true;
+  },
+  systemEnabled: () => assistantStore.getSettings().notifications.system !== false,
+  keep: 50,
+});
 const assistantWindows = new AssistantWindows(
   path.join(__dirname, 'preload.cjs'),
   path.join(app.getAppPath(), 'src/desktop/renderer/studio.html'),
@@ -1357,6 +1374,9 @@ const assistantRuntime = new AssistantRuntime({
   actionHost,
   box3d: box3dCall,
   vision: visionCall,
+  mediaKit: mediaKitCall,
+  editKit: editKitCall,
+  notify: notifyCall,
   web: () => readWebSearchConfig(dataDir()),
   applyPermission: applyAssistantPermission,
   integrations: readIntegrations,
@@ -1791,6 +1811,15 @@ async function runExportJob(
       ? `[导出队列] ${title} 完成`
       : `[导出队列] ${title} 失败：${result.error || '未知原因'}${tried > 1 ? `（已自动重试 ${tried - 1} 次）` : ''}`,
   );
+  // 导出是长任务：用户这时大概率不在这一页，界面事件 + 系统通知才叫得住人
+  notifier.notify({
+    title: result.ok ? '导出完成' : '导出失败',
+    message: result.ok
+      ? `${title} 已完成${result.path ? `：${path.basename(String(result.path))}` : ''}`
+      : `${title} 失败：${result.error || '未知原因'}`,
+    level: result.ok ? 'success' : 'error',
+    source: 'export',
+  });
   return result;
 }
 
@@ -3012,11 +3041,21 @@ ipcMain.handle(CH_IPC.canvasAddPaths, (_event, payload: { id: string; paths: str
 function copyIntoProject(id: string, files: string[]): { name: string; path: string; kind: 'image' | 'video' | 'audio' }[] {
   store().importFiles(id, files);
   const dir = path.join(store().dir(id), 'assets');
-  return files.map((file) => {
+  const copied = files.map((file) => {
     const name = path.basename(file);
-    const kind = /\.(mp3|wav)$/i.test(name) ? 'audio' : /\.(mp4|webm|mov)$/i.test(name) ? 'video' : 'image';
+    const kind: 'image' | 'video' | 'audio' = /\.(mp3|wav)$/i.test(name) ? 'audio' : /\.(mp4|webm|mov)$/i.test(name) ? 'video' : 'image';
     return { name, kind, path: `file:///${path.join(dir, name).replace(/\\/g, '/')}` };
   });
+  // 导入是批量动作：拷完才通知一次，别每文件弹一条
+  if (copied.length) {
+    notifier.notify({
+      title: '素材导入完成',
+      message: `${copied.length} 个文件已加入项目素材（${copied.slice(0, 3).map((item) => item.name).join('、')}${copied.length > 3 ? ' 等' : ''}）`,
+      level: 'success',
+      source: 'import',
+    });
+  }
+  return copied;
 }
 
 /** 调 OpenAI 兼容的 /images/generations，兼容 size / image_size 两种参数风格 */
@@ -4881,6 +4920,76 @@ register(CH_VISION.analyze, (_event, payload: VisionRequest) => analyzeVision(pa
 /** 助手工具侧的视觉调用：统一回 JSON 文本，工具层负责挑字段给模型看 */
 async function visionCall(payload: Record<string, unknown>): Promise<string> {
   return JSON.stringify(await analyzeVision(payload as unknown as VisionRequest), null, 2);
+}
+
+/* ── 音视频处理套件（mediaKit）：能力执行前先收口项目根目录 ── */
+
+/**
+ * 项目根目录校验：mediaKit 的所有写产物都收口在它下面，
+ * 所以这里必须先把 root 限死在 <dataDir>/projects/<id>，不让渲染层传任意路径进来。
+ */
+function guardMediaRoot(root: unknown): string | null {
+  if (typeof root !== 'string' || !root.trim()) return null;
+  const abs = path.resolve(root);
+  const base = path.resolve(path.join(dataDir(), 'projects'));
+  const rel = path.relative(base, abs);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  return abs;
+}
+
+async function mediaKitRun(payload: Record<string, unknown>): Promise<unknown> {
+  const root = guardMediaRoot(payload?.root);
+  if (!root) {
+    return {
+      ok: false,
+      error: { code: 'root_outside_projects', hint: '音视频处理只能作用于项目目录内的文件' },
+    };
+  }
+  return runMediaKit({ ...payload, root });
+}
+
+/** 助手工具侧的媒体调用：与 IPC 同一条实现，统一回 JSON 文本 */
+async function mediaKitCall(payload: Record<string, unknown>): Promise<string> {
+  return JSON.stringify(await mediaKitRun(payload || {}));
+}
+
+register(CH_MEDIA_KIT.run, (_event, payload: Record<string, unknown>) => mediaKitRun(payload || {}));
+
+/* ── 工程状态/交付口（editProject）：与 mediaKit 同一道路径闸门 ── */
+
+/**
+ * 助手工具侧的工程调用：沿用 guardMediaRoot，root 只可能是 <dataDir>/projects/<id>；
+ * 交付物写 exports/、读工程读项目内文件，越界路径在这一层就被挡掉。
+ */
+async function editKitCall(payload: Record<string, unknown>): Promise<string> {
+  const root = guardMediaRoot(payload?.root);
+  if (!root) {
+    return JSON.stringify({
+      ok: false,
+      error: { code: 'root_outside_projects', hint: '工程解析与交付只能作用于项目目录内的文件' },
+    });
+  }
+  return JSON.stringify(await runEditKit({ ...payload, root }));
+}
+
+/** 助手工具侧的主动通知：走同一条 notifier 出口，返回值给模型看「发没发出去、有没有降级」 */
+async function notifyCall(payload: Record<string, unknown>): Promise<string> {
+  const title = String(payload?.title ?? '').trim();
+  const message = String(payload?.message ?? '').trim();
+  if (!title || !message) {
+    return JSON.stringify({ ok: false, error: { code: 'missing_fields', hint: '通知需要 title 与 message' } });
+  }
+  const notice = notifier.notify({
+    title,
+    message,
+    level: (['info', 'success', 'warning', 'error'].includes(String(payload?.level))
+      ? String(payload.level)
+      : 'info') as 'info' | 'success' | 'warning' | 'error',
+    source: String(payload?.source ?? 'agent'),
+    sound: Boolean(payload?.sound),
+    silent: payload?.silent === true,
+  });
+  return JSON.stringify({ ok: true, data: notice });
 }
 
 /** 本地图像处理：消除 / 抠图 / 扩图 / 白模参考 / 全景拼接（OpenCV，无需模型） */
@@ -7560,6 +7669,9 @@ register(CH_PRODUCE.start, async (_event, payload: { projectId?: string; script?
           pack,
           box3d: box3dCall,
           vision: visionCall,
+          mediaKit: mediaKitCall,
+          editKit: editKitCall,
+          notify: notifyCall,
           app: async (action: string, params: Record<string, unknown>) =>
             JSON.stringify(await bus.run(action, params, actionHost(emitLog)), null, 2),
         };
@@ -7717,6 +7829,9 @@ ipcMain.handle(CH_IPC.studioRun, async (_event, req: RunRequest) => {
     // 桌面端由提案审批面板接管确认，不再走终端式 ask
     box3d: box3dCall,
     vision: visionCall,
+    mediaKit: mediaKitCall,
+    editKit: editKitCall,
+    notify: notifyCall,
     app: async (action: string, params: Record<string, unknown>) => {
       const res = await bus.run(action, params, actionHost((line) => send(logChannel, c.dim(`[动作] ${line}`))));
       return JSON.stringify(res, null, 2);

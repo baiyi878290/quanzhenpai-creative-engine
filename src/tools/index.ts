@@ -15,6 +15,14 @@ import { webFetchTool, webSearchTool } from './web.js';
 import { skillsTools } from './skills.js';
 import { studioActionTool } from './studio.js';
 import { VISION_TOOLS } from './vision.js';
+// 音视频处理工具在模块加载时顺带注册能力（media.probe / extract_frames / concat …），
+// 但能力注册表本身不并入工具列表，模型只看到这 7 个工具
+import { MEDIA_TOOLS } from './media.js';
+import { PROJECT_PATCH_TOOLS } from './projectPatch.js';
+import { PROJECT_MEMORY_TOOLS } from './projectMemory.js';
+// 工程状态/交付口与主动通知同理：都依赖主进程的项目目录与系统通知，只在桌面端挂载
+import { EDIT_TOOLS } from './editProject.js';
+import { NOTIFY_TOOLS } from './notify.js';
 import type { AgentTool } from './types.js';
 import type { SkillLibrary } from '../desktop/skills.js';
 
@@ -42,8 +50,17 @@ export const PACK_TOOLS: AgentTool[] = [
 ];
 
 /** 桌面端工作台动作（建项目/写剧本/拆分镜/生图/建时间线/导出）+ 看图/看视频画面
- *  视觉工具跟着工作台一起挂：CLI 里没有主进程的 ffmpeg 与接口配置，挂上去只会多两次「没有接入」的报错。 */
-export const APP_TOOLS: AgentTool[] = [studioActionTool, ...VISION_TOOLS];
+ *  视觉工具跟着工作台一起挂：CLI 里没有主进程的 ffmpeg 与接口配置，挂上去只会多两次「没有接入」的报错。
+ *  音视频处理、字段级 patch、项目记忆同理：都依赖项目目录与主进程能力，只在桌面端挂载。 */
+export const APP_TOOLS: AgentTool[] = [
+  studioActionTool,
+  ...VISION_TOOLS,
+  ...MEDIA_TOOLS,
+  ...PROJECT_PATCH_TOOLS,
+  ...PROJECT_MEMORY_TOOLS,
+  ...EDIT_TOOLS,
+  ...NOTIFY_TOOLS,
+];
 
 export function toolsFor(pack?: Pack | null, opts?: { app?: boolean; native?: AgentTool[]; extra?: AgentTool[]; skills?: SkillLibrary }): AgentTool[] {
   const base = pack ? [...CORE_TOOLS, ...PACK_TOOLS] : [...CORE_TOOLS];

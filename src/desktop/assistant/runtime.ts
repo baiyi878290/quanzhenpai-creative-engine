@@ -10,6 +10,8 @@ import type { ChatMessage, TokenUsage } from '../../llm.js';
 import type { Pack } from '../../pack/loader.js';
 import { Approval } from '../../safety.js';
 import { toolsFor } from '../../tools/index.js';
+// 项目级记忆摘要注入：<项目>/.trae/memory.md 每分区最近 3 条，跨会话自动带进上下文
+import { projectMemorySummary } from '../../tools/projectMemory.js';
 // 原生视觉工具显式引入：纯问答场景不挂 APP_TOOLS，但"看图/看画面"必须能用原生能力兜底，
 // 否则 vision MCP 掉线时这类请求会静默降级成"模型答不出画面"。
 import { VISION_TOOLS } from '../../tools/vision.js';
@@ -94,6 +96,12 @@ export interface AssistantRuntimeDeps {
   box3d?: (op: string, params: Record<string, unknown>) => Promise<string>;
   /** 视觉能力桥（图片读图 / 视频抽帧理解）；未接入时视觉工具如实报「没有接入」 */
   vision?: (payload: Record<string, unknown>) => Promise<string>;
+  /** 音视频处理桥（主进程 mediaKit，走系统 ffmpeg）；未接入时媒体工具如实报「没有接入」 */
+  mediaKit?: (payload: Record<string, unknown>) => Promise<string>;
+  /** 工程解析与交付桥（主进程 editProject，文件级读工程 + 写 exports/ 交付口）；未接入时工具如实报错 */
+  editKit?: (payload: Record<string, unknown>) => Promise<string>;
+  /** 通知桥：Agent 主动发通知（界面事件 + 系统通知）；未接入时 notify_user 如实报错 */
+  notify?: (payload: Record<string, unknown>) => Promise<string>;
   /** 联网检索配置（dataDir()/websearch.json）；缺失时工具回退 DuckDuckGo */
   web?: () => WebSearchConfig;
   applyPermission: (permission: AssistantPermission) => void;
@@ -389,6 +397,9 @@ export class AssistantRuntime {
           pack,
           box3d: this.deps.box3d,
           vision: this.deps.vision,
+          mediaKit: this.deps.mediaKit,
+          editKit: this.deps.editKit,
+          notify: this.deps.notify,
           web: this.deps.web?.(),
           signal: controller.signal,
           app: appBridge,
@@ -534,6 +545,9 @@ export class AssistantRuntime {
             pack,
             box3d: this.deps.box3d,
             vision: this.deps.vision,
+            mediaKit: this.deps.mediaKit,
+          editKit: this.deps.editKit,
+          notify: this.deps.notify,
           web: this.deps.web?.(),
             signal: controller.signal,
             app: appBridge,
@@ -685,6 +699,9 @@ export class AssistantRuntime {
           pack,
           box3d: this.deps.box3d,
           vision: this.deps.vision,
+          mediaKit: this.deps.mediaKit,
+          editKit: this.deps.editKit,
+          notify: this.deps.notify,
           web: this.deps.web?.(),
           signal: controller.signal,
           app: async (action: string, params: Record<string, unknown>) => {
@@ -940,6 +957,9 @@ export class AssistantRuntime {
           pack: effectivePack,
           box3d: this.deps.box3d,
           vision: this.deps.vision,
+          mediaKit: this.deps.mediaKit,
+          editKit: this.deps.editKit,
+          notify: this.deps.notify,
           web: this.deps.web?.(),
           signal: controller.signal,
           app: async (action: string, params: Record<string, unknown>) => {
@@ -948,10 +968,12 @@ export class AssistantRuntime {
           },
         };
         const history = this.prepareHistory(req.sessionId, assistant.runId);
-        // 注入顺序：记忆（已确认的事实）→ 岗位（由谁干）→ 知识预读（规范依据）
-        // 先给事实再给角色，模型不必在「角色本能」和「用户此前说过的设定」之间自己做取舍
+        // 注入顺序：项目记忆（跨会话设定）→ 会话记忆（已确认的事实）→ 岗位（由谁干）→ 知识预读（规范依据）
+        // 先给事实再给角色，模型不必在「角色本能」和「用户此前说过的设定」之间自己做取舍；
+        // 项目记忆排在最前，因为它是用户手工维护、跨会话最该守的那一层（摘要 ≤1500 字，超出会注明截断）
+        const projectMemory = projectMemorySummary(workspace);
         const memoryBlock = memoryBlockFor(this.memory(), req.sessionId, req.text);
-        const injected = [memoryBlock, route.block, prefetch].filter(Boolean).join('\n\n');
+        const injected = [projectMemory, memoryBlock, route.block, prefetch].filter(Boolean).join('\n\n');
         const task = `${req.text}\n\n${injected ? `${injected}\n\n` : ''}[本轮引用]\n真实引用清单位于 ${contextFile}。\n${JSON.stringify(req.attachments, null, 2)}`;
         // P3 校验闭环：记录本轮实际跑过哪些专家包脚本，用于对照岗位的"必跑校验"
         const ranScripts: string[] = [];

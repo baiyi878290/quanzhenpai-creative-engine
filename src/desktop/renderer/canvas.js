@@ -1297,9 +1297,9 @@
   }
 
   /** 跑一条只读的小云雀 CLI 命令并解析 JSON 输出 */
-  async function cliJsonRun(args) {
+  async function cliJsonRun(args, timeoutMs = 60000) {
     if (!api || !api.cli) throw new Error('当前环境不支持外部命令调用');
-    const res = await api.cli.run({ command: '', args, cwd: '', timeoutMs: 60000 });
+    const res = await api.cli.run({ command: '', args, cwd: '', timeoutMs });
     if (!res || !res.ok) {
       const tail = String((res && (res.stderr || res.stdout)) || '').trim().split(/\r?\n/).slice(-2).join(' ');
       throw new Error(tail || `退出码 ${(res && res.code) || ''}`);
@@ -1307,6 +1307,107 @@
     const json = cliJsonOf(res.stdout);
     if (!json) throw new Error('CLI 输出不是 JSON');
     return json;
+  }
+
+  /** 成片落到项目 assets 目录，file:// 才能直接预览 */
+  function cliMediaDir() {
+    const id = projectId();
+    const root = typeof state !== 'undefined' && state.info && state.info.projectRoot ? state.info.projectRoot : '';
+    return id && root ? `${root}\\${id}\\assets` : '';
+  }
+
+  /** 本地路径 / 远程地址 → 可直接塞进 img、video 的 src */
+  function cliMediaSrc(value) {
+    const text = String(value || '');
+    if (!text) return '';
+    if (/^(https?|file):/i.test(text)) return text;
+    return `file:///${text.replace(/\\/g, '/')}`;
+  }
+
+  /** 按 thread_id / run_id 查成片；completed 之前只标记「等出片」，不抛错 */
+  function cliRunIdsOf(node) {
+    const json = cliJsonOf((node && node.output) || '');
+    if (!json || !json.thread_id || !json.run_id) return null;
+    return { threadId: String(json.thread_id), runId: String(json.run_id) };
+  }
+
+  async function refreshCliMedia(node, options = {}) {
+    if (!node || node.type !== 'cli') return false;
+    const ids = cliRunIdsOf(node);
+    if (!ids) {
+      if (!options.silent) toast('这次输出里没有 thread_id / run_id，无法查询成片');
+      return false;
+    }
+    const { threadId, runId } = ids;
+    const dir = cliMediaDir();
+    // query-result 实测强制要求 thread-id + run-id + download-dir 三个参数
+    const parts = ['query-result', `--thread-id "${threadId}"`, `--run-id "${runId}"`];
+    if (dir) parts.push(`--download-dir "${dir}"`);
+    const result = await cliJsonRun(parts.join(' '), 180000);
+    const listOf = (rows, kind) => (Array.isArray(rows) ? rows : [])
+      .map((item) => ({
+        kind,
+        path: String((item && item.output_path) || ''),
+        url: String((item && item.download_url) || ''),
+      }))
+      .filter((item) => item.path || item.url);
+    const media = listOf(result.videos, 'video')[0] || listOf(result.images, 'image')[0];
+    if (!media) {
+      node.mediaPending = !result.completed;
+      if (!result.completed) {
+        renderAll();
+        return false;
+      }
+      const reason = String(result.error_message || '').trim() || '服务端没返回成片';
+      node.mediaPending = false;
+      renderAll();
+      if (!options.silent) toast(`查询完成：${reason}`);
+      return false;
+    }
+    node.media = media;
+    node.mediaPending = false;
+    renderAll();
+    save();
+    return true;
+  }
+
+  // 生成类节点出片是异步的：按 run_id 轮询，拿到就停；高端模型（Seedance 2.6）实测要 3–5 分钟
+  const CLI_MEDIA_POLL_MAX = 30;
+  const CLI_MEDIA_POLL_GAP = 12000;
+  const cliMediaPoll = new Map();
+
+  function scheduleCliMediaPoll(node) {
+    if (!node || node.type !== 'cli') return;
+    if (!/generate-(image|video)/.test(String(node.args || ''))) return;
+    const existing = cliMediaPoll.get(node.id);
+    if (existing) clearTimeout(existing);
+    node.mediaPending = true;
+    let tries = 0;
+    const stop = () => {
+      const timer = cliMediaPoll.get(node.id);
+      if (timer) clearTimeout(timer);
+      cliMediaPoll.delete(node.id);
+    };
+    const tick = async () => {
+      tries += 1;
+      let done = false;
+      try {
+        done = await refreshCliMedia(node, { silent: true });
+      } catch (error) {
+        if (tries >= CLI_MEDIA_POLL_MAX) toast(`拉取成片失败：${cliErrorText(error)}`);
+      }
+      if (done || tries >= CLI_MEDIA_POLL_MAX) {
+        node.mediaPending = false;
+        stop();
+        renderAll();
+        save();
+        // 长时间没出片不当作失败：保留节点数据，按钮留在「查询成片」可手动重试
+        if (!done) toast('还没查到成片，可稍后点「查询成片」重试');
+        return;
+      }
+      cliMediaPoll.set(node.id, setTimeout(tick, CLI_MEDIA_POLL_GAP));
+    };
+    cliMediaPoll.set(node.id, setTimeout(tick, 4000));
   }
 
   /** 模型列表：图片按 name 取值，视频按 key 取值（CLI 对 --model 的要求不同） */
@@ -1751,6 +1852,8 @@
       if (!node.output && res && res.stdout) node.output = String(res.stdout).slice(-20000);
       if (res && res.stderr && node.status === 'error') node.output = (node.output + '\n' + String(res.stderr)).slice(-20000);
       if (res && res.truncated) node.output += '\n（输出过长已截断）';
+      // 出图 / 出视频提交成功后，按 run_id 轮询成片并回填到预览区
+      if (node.status === 'ok') scheduleCliMediaPoll(node);
     } catch (error) {
       node.status = 'error';
       node.output = (node.output + '\n' + String((error && error.message) || error)).slice(-20000);
@@ -1895,6 +1998,58 @@
         save();
       };
       body.append(cmdInput, argsInput);
+
+      // 成片预览：图片直接显示，视频给出首帧并可播放；还没出片时说明正在自动刷新
+      const cliHasRun = cliRunIdsOf(node);
+      if (node.media || node.mediaPending || cliHasRun) {
+        const blog = document.createElement('div');
+        blog.className = 'cv-cli-media';
+        const src = node.media ? cliMediaSrc(node.media.path || node.media.url) : '';
+        if (src) {
+          if (node.media.kind === 'video') {
+            const video = document.createElement('video');
+            video.src = src;
+            video.controls = true;
+            video.muted = true;
+            video.playsInline = true;
+            video.preload = 'metadata';
+            // 只靠 preload 常常停在黑底，定位到 0.05s 让浏览器渲染出首帧
+            video.addEventListener('loadedmetadata', () => {
+              try {
+                if (video.duration) video.currentTime = 0.05;
+              } catch {
+                /* 元数据异常时保持默认首帧 */
+              }
+            });
+            blog.appendChild(video);
+          } else {
+            const img = document.createElement('img');
+            img.src = src;
+            img.alt = '小云雀生成结果';
+            blog.appendChild(img);
+          }
+        }
+        const line = document.createElement('div');
+        line.className = 'cv-cli-media-bar';
+        const label = document.createElement('span');
+        label.className = 'grow';
+        label.textContent = node.media
+          ? (node.media.kind === 'video' ? '成片已就绪（可播放）' : '图片已生成')
+          : (node.mediaPending ? '等待服务端出片，自动刷新中…' : '已提交，可查询成片');
+        const grab = document.createElement('button');
+        grab.textContent = node.media ? '刷新' : '查询成片';
+        grab.onclick = async (event) => {
+          event.stopPropagation();
+          try {
+            await refreshCliMedia(node);
+          } catch (error) {
+            toast(`查询成片失败：${cliErrorText(error)}`);
+          }
+        };
+        line.append(label, grab);
+        blog.appendChild(line);
+        body.appendChild(blog);
+      }
 
       const out = document.createElement('pre');
       out.className = 'cv-cli-out';
@@ -18198,6 +18353,34 @@
     });
     $('cvExportClose').onclick = () => $('cvExportPanel').classList.remove('show');
     $('cvExportRun').onclick = doExport;
+    /* 画布分享包（D4）：画布 + 引用素材 + manifest 打成 zip。
+       当前项目 id 走 projectId()（= state.current.id），没有打开项目就不导。
+       素材缺失不静默：toast 出缺失数量，明细打到控制台。 */
+    if ($('cvShareBoard')) {
+      $('cvShareBoard').onclick = async () => {
+        const id = projectId();
+        if (!id) {
+          toast('先打开一个项目再导出分享包');
+          return;
+        }
+        const btn = $('cvShareBoard');
+        btn.disabled = true;
+        try {
+          const result = await api.shareExport(id);
+          if (!result || !result.ok) {
+            toast('导出失败：' + ((result && result.error) || '未知原因'));
+            return;
+          }
+          const missing = Array.isArray(result.missing) ? result.missing : [];
+          toast(missing.length ? `分享包已导出，但有 ${missing.length} 个素材没打进去` : '分享包已导出');
+          if (missing.length) console.warn('[分享包] 缺失素材', missing);
+        } catch (err) {
+          toast('导出失败：' + (err && err.message ? err.message : String(err)));
+        } finally {
+          btn.disabled = false;
+        }
+      };
+    }
     $('expVoicePick').onclick = async () => {
       const picked = await api.pickMedia('audio');
       if (picked) {

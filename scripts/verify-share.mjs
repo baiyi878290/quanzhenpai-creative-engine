@@ -158,6 +158,17 @@ check('主进程：zip 内含 canvas.json + manifest.json，且临时目录在 f
   assert.match(main, /finally \{\s*fs\.rmSync\(tmpDir, \{ recursive: true, force: true \}\);/);
 });
 
+check('画布导出面板接了分享包入口：用 projectId() 取当前项目，缺素材要明说', () => {
+  const html = read('src/desktop/renderer/studio.html');
+  assert.match(html, /id="cvShareBoard"/);
+  const canvas = read('src/desktop/renderer/canvas.js');
+  assert.match(canvas, /\$\('cvShareBoard'\)\.onclick/);
+  assert.match(canvas, /api\.shareExport\(id\)/);
+  assert.match(canvas, /const id = projectId\(\);/, '必须走 projectId() 取当前项目，不能自己猜');
+  assert.match(canvas, /个素材没打进去/, '缺失素材必须明确告知用户');
+  assert.match(canvas, /console\.warn\('\[分享包\] 缺失素材'/, '缺失明细要留痕');
+});
+
 check('share.ts 是纯逻辑（不直接读盘）', () => {
   const src = read('src/desktop/share.ts');
   assert.ok(!/from 'node:fs'|require\('fs'\)/.test(src), '不应直接读盘');

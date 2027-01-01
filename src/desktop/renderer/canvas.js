@@ -3,6 +3,8 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const uuid = () => `n${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  // 交互帧合并器（frame-batch.js 提供），拖拽/平移的重活按帧去重
+  const frameBatch = window.qfFrame;
 
   /* 快捷键面板唯一数据源：仅收录 onKey 中真实生效的键位 */
   const CANVAS_SHORTCUTS = [
@@ -498,8 +500,11 @@
     return closed;
   }
 
-  /* ── 视图 ── */
-  function applyView() {
+  /* ── 视图 ──
+     两级绘制：变换、网格贴图与缩放数字必须当帧落地（否则平移有残影）；
+     小地图（整层 canvas 重绘）和选框条属于「一帧算一次就够」的重活，合并到帧尾。
+     平移的 pointermove 可能是 1000Hz，合并后一帧只重绘一次小地图。 */
+  function paintViewTransform() {
     wd().style.transform = `translate(${cv.view.x}px, ${cv.view.y}px) scale(${cv.view.k})`;
     const zoomText = Math.round(cv.view.k * 100) + '%';
     $('cvZoom').textContent = zoomText;
@@ -514,8 +519,16 @@
       vp().style.backgroundPosition = '0 0';
       vp().style.backgroundImage = 'none';
     }
+  }
+
+  function paintViewOverlays() {
     drawMini();
     updateSelbar();
+  }
+
+  function applyView() {
+    paintViewTransform();
+    frameBatch.schedule('view', paintViewOverlays);
   }
 
   /* ── 小地图 ── */
@@ -7691,9 +7704,11 @@
     pruneEdgeSel();
     if (!canvasPrefs().showEdges) return;
     if (ensureSettings().edges === 'hidden') return;
+    // 两端节点用索引查：原来每条边 find 一次是 O(E×N)，而拖拽时每帧都要跑
+    const byId = new Map(cv.nodes.map((n) => [n.id, n]));
     cv.edges.forEach((edge) => {
-      const from = cv.nodes.find((n) => n.id === edge.from);
-      const to = cv.nodes.find((n) => n.id === edge.to);
+      const from = byId.get(edge.from);
+      const to = byId.get(edge.to);
       if (!from || !to) return;
       // 任一端被隐藏时，连线一起隐藏
       if (!isNodeVisible(from) || !isNodeVisible(to)) return;
@@ -7946,6 +7961,23 @@
     const startY = event.clientY;
     const picked = cv.nodes.filter((n) => cv.sel.has(n.id) && !n.locked);
     const origin = new Map(picked.map((n) => [n.id, { x: n.x, y: n.y }]));
+    // 节点元素按 id 只查一次：拖拽期间每个 pointermove 都做属性选择器，
+    // 120 个节点 × 每秒上百个事件就是每秒上万次查询
+    const elements = new Map();
+    const elementOf = (id) => {
+      if (!elements.has(id)) elements.set(id, document.querySelector(`.cv-node[data-id="${id}"]`));
+      return elements.get(id);
+    };
+    let guides = [];
+    /* 每个事件只写节点自身位置（直接写 left/top，便宜且必须当帧生效）；
+       连线 SVG 全量重建、分组框、参考线、编辑卡片定位这些重活合并到帧尾，
+       一帧只做一次——同一帧里做 N 次看到的结果还是最后一份。 */
+    function paintDragFrame() {
+      drawEdges();
+      drawGroups();
+      drawGuides(guides);
+      positionEditorCards();
+    }
     const move = (e) => {
       const rawDx = (e.clientX - startX) / cv.view.k;
       const rawDy = (e.clientY - startY) / cv.view.k;
@@ -7956,20 +7988,20 @@
         const base = origin.get(n.id);
         n.x = base.x + dx;
         n.y = base.y + dy;
-        const target = document.querySelector(`.cv-node[data-id="${n.id}"]`);
+        const target = elementOf(n.id);
         if (target) {
           target.style.left = n.x + 'px';
           target.style.top = n.y + 'px';
         }
       });
-      drawEdges();
-      drawGroups();
-      drawGuides(snapped.guides);
-      positionEditorCards();
+      guides = snapped.guides;
+      frameBatch.schedule('drag', paintDragFrame);
     };
     const up = () => {
       document.removeEventListener('mousemove', move);
       document.removeEventListener('mouseup', up);
+      // 先把最后一帧的重活落地，再清参考线：否则待执行任务会把参考线又画回来
+      frameBatch.flush();
       drawGuides([]);
       pushHistory();
       scheduleSave();
@@ -7995,13 +8027,18 @@
         ? Math.max(320, Math.min(860, raw))
         : (isImage ? Math.max(240, Math.min(760, raw)) : Math.max(120, raw));
       el.style.width = node.w + 'px';
+      // offsetWidth 强制同步布局，连线重建也是整层重算：都合到帧尾，一帧只做一次
+      frameBatch.schedule('resize', paintResizeFrame);
+    };
+    function paintResizeFrame() {
       cv.sizes[node.id] = { w: el.offsetWidth, h: el.offsetHeight };
       drawEdges();
       positionEditorCards();
-    };
+    }
     const up = () => {
       document.removeEventListener('mousemove', move);
       document.removeEventListener('mouseup', up);
+      frameBatch.flush();
       cv.sizes[node.id] = { w: el.offsetWidth, h: el.offsetHeight };
       drawEdges();
       positionEditorCards();

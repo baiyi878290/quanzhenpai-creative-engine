@@ -1878,7 +1878,7 @@ async function main() {
     await sleep(400);
     const dlgStored = await cdp.evaluate(`(() => ({
       msgs: document.querySelectorAll('#cvDlgBody .cv-dlg-msg').length,
-      stored: Boolean(localStorage.getItem(${JSON.stringify(`mcodex:canvas:dialogs:${project.id}`)})),
+      stored: Boolean(window.qfPrefs.get(${JSON.stringify(`mcodex:canvas:dialogs:${project.id}`)})),
     }))()`);
     check('对话记录写入本机并在重开故事板后回显', dlgStored.msgs === 2 && dlgStored.stored, JSON.stringify(dlgStored));
     await cdp.evaluate(`(() => { document.getElementById('cvDlgNew').click(); return true; })()`);
@@ -1998,7 +1998,8 @@ async function main() {
       return {
         clicked: true,
         star: after ? after.textContent : '',
-        stored: localStorage.getItem('mcodex:canvas:asset-favorites') || '',
+        // 画布偏好自 S2 起走主进程快照（window.qfPrefs），localStorage 只作兜底，这里跟着改读取点
+        stored: window.qfPrefs.get('mcodex:canvas:asset-favorites') || '',
       };
     })()`);
     await sleep(300);

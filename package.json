@@ -19,6 +19,7 @@
     "dist:app": "node scripts/build-desktop.mjs --package",
     "verify:video": "node scripts/verify-video-node.mjs",
     "verify:canvas": "node scripts/verify-canvas-parity.mjs",
+    "verify:canvas-frames": "node scripts/verify-canvas-frames.mjs",
     "verify:vsr": "tsx scripts/verify-video-sr.mjs",
     "verify:mcp": "tsx scripts/verify-mcp-cli.mjs",
     "verify:matte": "node scripts/verify-matte-ai.mjs",

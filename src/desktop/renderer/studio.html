@@ -5507,6 +5507,8 @@
   <!-- 首屏分段度量：CSP 只允许 'self'，所以度量走外部脚本 -->
   <script src="./perf-renderer.js"></script>
   <script src="./prefs-renderer.js"></script>
+  <!-- 交互帧合并：必须在 canvas.js 之前加载（画布用它合并拖拽/平移的重活） -->
+  <script src="./frame-batch.js"></script>
   <script src="./studio.js"></script>
 
   <script src="./timeline.js?probe=1"></script>

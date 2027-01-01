@@ -42,6 +42,17 @@ import {
 } from './updater.js';
 import { appendCappedLog, createPerfTrace, PERF_MAX_ENTRIES } from './perf.js';
 import { buildCandidates, downloadPackZip, loadPackRegistry, missingPackReason, packDir, packStates, resolveAsset as resolveAssetPath } from './modelPacks.js';
+import {
+  buildRecipePackage,
+  emptyRecipeStore,
+  importRecipePackage,
+  RECIPE_SCHEMA,
+  RECIPE_VERSION,
+  validateRecipePackage,
+  type RecipeStore,
+} from './recipes.js';
+import { errorText } from './errors.js';
+import { ExportQueue } from './exportJobs.js';
 import { uploadHappywanVideo, uploadTosVideo } from './mediaUpload.js';
 import { ActionBus, type ActionHost, type Shot, type VideoExportRequest } from './actions.js';
 import { HermesRuntime } from './hermes.js';
@@ -659,6 +670,83 @@ ipcMain.on(CH_IPC.prefsSave, (_event, payload: { key?: string; value?: string } 
     .mkdir(path.dirname(rendererPrefsFile()), { recursive: true })
     .then(() => fs.promises.writeFile(rendererPrefsFile(), JSON.stringify(next, null, 2), 'utf8'))
     .catch(() => undefined);
+});
+
+/* ── 模板 / 配方（D2）：用户自定义提示词模板与画布生成配方 ──
+   先全量校验再落盘；写盘先写临时文件再改名，避免断电/异常留下半个文件。 */
+function recipesFile(): string {
+  return path.join(app.getPath('userData'), 'recipes.json');
+}
+
+function readRecipeStoreFrom(file: string): RecipeStore {
+  try {
+    const raw = fs.readFileSync(file, 'utf8');
+    // 读盘也走同一套校验：手工改坏的文件不至于把整块设置炸掉，坏条目直接丢弃
+    return validateRecipePackage({ schema: RECIPE_SCHEMA, version: RECIPE_VERSION, ...JSON.parse(raw) }).store;
+  } catch {
+    return emptyRecipeStore();
+  }
+}
+
+function writeRecipeStoreTo(file: string, store: RecipeStore): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(buildRecipePackage(store, new Date().toISOString()), null, 2), 'utf8');
+  fs.renameSync(tmp, file);
+}
+
+ipcMain.handle(CH_IPC.recipesList, () => {
+  const store = readRecipeStoreFrom(recipesFile());
+  return { ok: true, promptTemplates: store.promptTemplates, canvasRecipes: store.canvasRecipes };
+});
+
+ipcMain.handle(CH_IPC.recipesExport, async () => {
+  const store = readRecipeStoreFrom(recipesFile());
+  if (!store.promptTemplates.length && !store.canvasRecipes.length) {
+    return { ok: false, error: '当前没有自定义模板或配方可导出' };
+  }
+  const target = await dialog.showSaveDialog({
+    title: '导出模板与配方',
+    defaultPath: path.join(app.getPath('documents'), `全帧引擎-配方-${new Date().toISOString().slice(0, 10)}.json`),
+    filters: [{ name: '配方包', extensions: ['json'] }],
+  });
+  if (target.canceled || !target.filePath) return { ok: false, error: '已取消导出' };
+  try {
+    fs.writeFileSync(target.filePath, JSON.stringify(buildRecipePackage(store, new Date().toISOString()), null, 2), 'utf8');
+    return { ok: true, path: target.filePath, templates: store.promptTemplates.length, recipes: store.canvasRecipes.length };
+  } catch (err) {
+    return { ok: false, error: `写入失败：${errorText(err)}` };
+  }
+});
+
+ipcMain.handle(CH_IPC.recipesImport, async () => {
+  const picked = await dialog.showOpenDialog({
+    title: '导入模板与配方',
+    properties: ['openFile'],
+    filters: [{ name: '配方包', extensions: ['json'] }],
+  });
+  if (picked.canceled || !picked.filePaths.length) return { ok: false, error: '已取消导入' };
+  let raw: unknown = null;
+  try {
+    raw = JSON.parse(fs.readFileSync(picked.filePaths[0], 'utf8'));
+  } catch (err) {
+    // 解析失败也属于「校验不过」，一个字节都不写
+    return { ok: false, error: `文件不是合法 JSON：${errorText(err)}`, issues: [] };
+  }
+  const file = recipesFile();
+  const result = importRecipePackage(
+    { read: () => readRecipeStoreFrom(file), write: (store) => writeRecipeStoreTo(file, store) },
+    raw,
+  );
+  return {
+    ok: result.ok,
+    error: result.error,
+    issues: result.issues,
+    added: result.added,
+    replaced: result.replaced,
+    templates: result.store.promptTemplates.length,
+    recipes: result.store.canvasRecipes.length,
+  };
 });
 
 /* 能力包：models/asr 已从安装包移出，首次需要时下载安装到 userData/models/<id> */
@@ -1506,7 +1594,44 @@ function buildZip(files: Array<{ name: string; file: string }>): Buffer {
 }
 
 /** 导出项目到「项目上级目录」（projects/），返回落盘路径 */
-ipcMain.handle(CH_IPC.studioProjectExport, (_event, payload: { id: string }) => {
+/* ── 导出队列（D3）：成片 / 抽帧 / 分享包三类共用一个串行队列 ──
+   串行是为了不让两个 ffmpeg 抢 CPU；失败自动重试 1 次，"已取消"这类明确拒绝重跑。 */
+const exportJobs = new ExportQueue({ maxAttempts: 2, keep: 30 });
+
+function sendExportLog(event: Electron.IpcMainInvokeEvent | null, line: string): void {
+  try {
+    if (event && event.sender && !event.sender.isDestroyed()) event.sender.send(CH_IPC.exportLog, line);
+  } catch {
+    /* 窗口已关，日志丢弃即可 */
+  }
+}
+
+async function runExportJob(
+  event: Electron.IpcMainInvokeEvent | null,
+  kind: 'video' | 'frame' | 'share',
+  title: string,
+  task: () => Promise<{ ok: boolean; path?: string; error?: string }> | { ok: boolean; path?: string; error?: string },
+): Promise<{ ok: boolean; path?: string; error?: string }> {
+  const ahead = exportJobs.queuedCount();
+  sendExportLog(event, `[导出队列] ${title} 已入队${ahead ? `（前面还有 ${ahead} 项）` : ''}`);
+  const result = await exportJobs.run(kind, title, async () => {
+    const out = await task();
+    // 取消不是失败：标记成不可重试，避免又跑一遍同样的工作
+    if (out && out.ok === false && /已取消/.test(String(out.error || ''))) return { ...out, retryable: false };
+    return out;
+  });
+  const job = exportJobs.list().at(-1);
+  const tried = job && job.kind === kind ? job.attempts : 1;
+  sendExportLog(
+    event,
+    result.ok
+      ? `[导出队列] ${title} 完成`
+      : `[导出队列] ${title} 失败：${result.error || '未知原因'}${tried > 1 ? `（已自动重试 ${tried - 1} 次）` : ''}`,
+  );
+  return result;
+}
+
+function runProjectZipExport(payload: { id: string }) {
   try {
     const dir = store().dir(payload.id);
     if (!fs.existsSync(dir)) return { ok: false, error: '项目目录不存在' };
@@ -1521,7 +1646,22 @@ ipcMain.handle(CH_IPC.studioProjectExport, (_event, payload: { id: string }) => 
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
-});
+}
+
+ipcMain.handle(CH_IPC.studioProjectExport, (event, payload: { id: string }) =>
+  runExportJob(event, 'share', `分享包 ${payload?.id || ''}`, () => runProjectZipExport(payload)));
+
+ipcMain.handle(CH_IPC.exportsList, () => exportJobs.list());
+
+ipcMain.handle(CH_IPC.exportsRetry, (_event, payload: { id?: string } = {}) => ({
+  ok: exportJobs.retry(String(payload?.id || '')),
+  jobs: exportJobs.list(),
+}));
+
+ipcMain.handle(CH_IPC.exportsSkip, (_event, payload: { id?: string } = {}) => ({
+  ok: exportJobs.skip(String(payload?.id || '')),
+  jobs: exportJobs.list(),
+}));
 
 ipcMain.handle(CH_IPC.studioProjectImport, async (_event, payload: { id: string }) => {
   const result = await dialog.showOpenDialog({
@@ -3795,7 +3935,10 @@ async function exportTimeline(
   }
 }
 
-ipcMain.handle(CH_IPC.canvasExport, (event, payload: ExportRequest) => {
+ipcMain.handle(CH_IPC.canvasExport, (event, payload: ExportRequest) =>
+  runExportJob(event, 'video', `成片导出 · ${Array.isArray(payload?.items) ? payload.items.length : 0} 段`, () => runCanvasExport(event, payload)));
+
+function runCanvasExport(event: Electron.IpcMainInvokeEvent, payload: ExportRequest) {
   exportJob.running = true;
   exportJob.cancelled = false;
   exportJob.startedAt = Date.now();
@@ -3823,7 +3966,7 @@ ipcMain.handle(CH_IPC.canvasExport, (event, payload: ExportRequest) => {
     else exportJob.percent = 100;
     return result;
   });
-});
+}
 
 /* ── 剪映草稿：把时间线写成 draft_content.json 草稿包（拖进剪映草稿目录即可打开） ── */
 interface DraftPayload {
@@ -4859,7 +5002,10 @@ ipcMain.handle(CH_MEDIA.speechCuts, async (_event, payload: { id: string; file: 
 });
 
 /** 片段截图：按时间点取一帧 PNG 落到项目 assets */
-ipcMain.handle(CH_MEDIA.frame, async (_event, payload: { id: string; file: string; at: number }) => {
+ipcMain.handle(CH_MEDIA.frame, (event, payload: { id: string; file: string; at: number }) =>
+  runExportJob(event, 'frame', `抽帧 ${Number(payload?.at || 0).toFixed(2)}s`, () => runFrameExport(payload)));
+
+async function runFrameExport(payload: { id: string; file: string; at: number }) {
   const source = projectSource(payload?.id, payload?.file);
   if (!source) return { ok: false, error: '源视频不存在或不在项目目录内' };
   const at = Number(payload?.at);
@@ -4882,7 +5028,7 @@ ipcMain.handle(CH_MEDIA.frame, async (_event, payload: { id: string; file: strin
   } finally {
     fs.rmSync(tmp, { force: true });
   }
-});
+}
 
 /** 音频变速：atempo 链路（0.5–2.0 单级即可），输出新 mp3 落到项目 audio */
 ipcMain.handle(CH_MEDIA.audioSpeed, async (_event, payload: { id: string; file: string; factor: number }) => {

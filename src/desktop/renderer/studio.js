@@ -2610,6 +2610,143 @@ async function paintPacks() {
   });
 }
 
+/* ── 模板与配方（D2）：本地 JSON 导入导出 ──
+   导入失败时主进程一个字节都不写，这里只如实展示它回报的原因，不自己编"可能失败的原因"。 */
+async function paintRecipes() {
+  const status = $('sRecipesStatus');
+  if (!status) return;
+  if (!api || typeof api.recipesList !== 'function') {
+    status.textContent = '当前版本不支持模板与配方导入导出';
+    return;
+  }
+  try {
+    const list = await api.recipesList();
+    const templates = Array.isArray(list && list.promptTemplates) ? list.promptTemplates.length : 0;
+    const recipes = Array.isArray(list && list.canvasRecipes) ? list.canvasRecipes.length : 0;
+    status.textContent = templates || recipes
+      ? `当前已导入 ${templates} 个模板、${recipes} 个配方。`
+      : '还没有导入过自定义模板或配方。导出的 JSON 只包含你自己加的条目，内置模板不参与导出。';
+  } catch (err) {
+    status.textContent = '读取失败：' + (err && err.message ? err.message : String(err));
+  }
+}
+
+async function runRecipeImport() {
+  const btn = $('sRecipesImport');
+  const status = $('sRecipesStatus');
+  if (!api || typeof api.recipesImport !== 'function') return;
+  if (btn) btn.disabled = true;
+  try {
+    const result = await api.recipesImport();
+    if (!result || !result.ok) {
+      const reason = (result && result.error) || '未知原因';
+      if (status) status.textContent = `导入失败（未改动任何配方）：${reason}`;
+      toast('导入失败：' + reason);
+      return;
+    }
+    if (status) {
+      status.textContent = result.added || result.replaced
+        ? `导入完成：新增 ${result.added} 条、覆盖 ${result.replaced} 条；现有 ${result.templates} 个模板、${result.recipes} 个配方。`
+        : '这份 JSON 里没有可导入的条目。';
+    }
+    toast('配方已导入');
+  } catch (err) {
+    const reason = err && err.message ? err.message : String(err);
+    if (status) status.textContent = '导入失败：' + reason;
+    toast('导入失败：' + reason);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function runRecipeExport() {
+  const btn = $('sRecipesExport');
+  const status = $('sRecipesStatus');
+  if (!api || typeof api.recipesExport !== 'function') return;
+  if (btn) btn.disabled = true;
+  try {
+    const result = await api.recipesExport();
+    if (!result || !result.ok) {
+      const reason = (result && result.error) || '未知原因';
+      if (status) status.textContent = /取消/.test(reason) ? '已取消导出。' : `导出失败：${reason}`;
+      if (!/取消/.test(reason)) toast('导出失败：' + reason);
+      return;
+    }
+    if (status) status.textContent = `已导出 ${result.templates} 个模板、${result.recipes} 个配方：${result.path}`;
+    toast('配方已导出');
+  } catch (err) {
+    const reason = err && err.message ? err.message : String(err);
+    if (status) status.textContent = '导出失败：' + reason;
+    toast('导出失败：' + reason);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+/* ── 导出队列（D3）：成片 / 抽帧 / 分享包共用一个串行队列 ──
+   失败项停在队列里，可手动重试或跳过；重试与跳过都由主进程执行，这里只按返回值刷新。 */
+const EXPORT_STATUS_LABELS = { queued: '排队中', running: '进行中', done: '已完成', error: '失败', skipped: '已跳过' };
+
+async function paintExportQueue() {
+  const box = $('cvQueueStatus');
+  if (!box) return;
+  if (!api || typeof api.exportsList !== 'function') {
+    box.textContent = '当前版本不支持导出队列';
+    return;
+  }
+  let jobs = [];
+  try {
+    jobs = (await api.exportsList()) || [];
+  } catch (err) {
+    box.textContent = '读取导出队列失败：' + (err && err.message ? err.message : String(err));
+    return;
+  }
+  if (!jobs.length) {
+    box.textContent = '暂无导出任务';
+    return;
+  }
+  box.textContent = '';
+  jobs.slice(-6).reverse().forEach((job) => {
+    const row = document.createElement('div');
+    row.className = 'cv-queue-row';
+    const label = EXPORT_STATUS_LABELS[job.status] || job.status;
+    const tries = job.attempts > 1 ? ` · 第 ${job.attempts} 次尝试` : '';
+    const text = document.createElement('span');
+    text.textContent = `${job.title} · ${label}${tries}${job.error ? `：${job.error}` : ''}`;
+    row.appendChild(text);
+    if (job.status === 'error') {
+      const retry = document.createElement('button');
+      retry.className = 'btn';
+      retry.type = 'button';
+      retry.textContent = '重试';
+      retry.onclick = async () => {
+        retry.disabled = true;
+        const result = await api.exportsRetry(job.id).catch((err) => ({ ok: false, error: err && err.message ? err.message : String(err) }));
+        toast(result && result.ok ? '已重新排队' : '重试失败：' + ((result && result.error) || '该任务已不在队列里'));
+        void paintExportQueue();
+      };
+      const skip = document.createElement('button');
+      skip.className = 'btn';
+      skip.type = 'button';
+      skip.textContent = '跳过';
+      skip.onclick = async () => {
+        await api.exportsSkip(job.id).catch(() => undefined);
+        void paintExportQueue();
+      };
+      row.append(retry, skip);
+    }
+    box.appendChild(row);
+  });
+}
+
+if ($('cvQueueRefresh')) $('cvQueueRefresh').onclick = () => { void paintExportQueue(); };
+// 点了导出或打开导出设置后刷新一次队列（导出是异步的，给主进程 500ms 入队时间）
+document.addEventListener('click', (event) => {
+  if (!event.target.closest) return;
+  if (!event.target.closest('#cvExportRun, #cvTlExport, [data-more="exportset"]')) return;
+  setTimeout(() => { void paintExportQueue(); }, 500);
+});
+
 async function openSettings() {
   try {
     state.info = await api.info();
@@ -2628,6 +2765,9 @@ async function openSettings() {
   void paintWebSearchState();
   void paintPacks();
   if ($('sPacksRefresh')) $('sPacksRefresh').onclick = () => { void paintPacks(); };
+  void paintRecipes();
+  if ($('sRecipesImport')) $('sRecipesImport').onclick = () => { void runRecipeImport(); };
+  if ($('sRecipesExport')) $('sRecipesExport').onclick = () => { void runRecipeExport(); };
   refreshSettingsStats();
 }
 

@@ -128,6 +128,35 @@ import DOMPurify from 'dompurify';
     };
   }
 
+  /**
+   * 以**服务端 running 为准**推断本轮是否真的在跑
+   *
+   * 主进程的 runtime.status() 知道 active 里到底有没有这一轮；会话里的消息只是历史快照。
+   * 渲染层重载、窗口刷新、主进程异常退出之后，磁盘上会留下 status:'running' **且带 runId**
+   * 的 assistant 消息，而那次运行早已结束——此前只判断「有没有 runId」，
+   * 于是这类残留永远回收不掉：按钮卡在「停止」，按 Enter 发不出去，
+   * 点「停止」主进程又回「当前会话没有运行中的任务」。
+   *
+   * 所以：服务端说没在跑，就把残留就地收敛成 error，绝不留悬空的运行态。
+   */
+  function applyServerRunning(session) {
+    if (!session) return null;
+    const pending = (session.messages || []).filter(
+      (message) => message.role === 'assistant' && message.status === 'running',
+    );
+    if (session.running !== true) {
+      for (const message of pending) {
+        message.status = 'error';
+        if (!String(message.content || '').trim()) {
+          message.content = '本次运行已中断，未返回内容。可以直接重新发送。';
+        }
+      }
+      return null;
+    }
+    const running = [...pending].reverse().find((message) => message.runId);
+    return running ? { sessionId: session.id, runId: running.runId } : null;
+  }
+
   function sessionFromResult(result) {
     if (!result) return null;
     const candidates = [result.session, result.data && result.data.session, result.data, result];
@@ -1078,9 +1107,8 @@ import DOMPurify from 'dompurify';
     if (!session) throw new Error('会话数据为空或格式不正确');
     if (token !== state.selectionToken) return;
     state.active = session;
-    // 只有带 runId 的消息才算真的在跑；无 runId 的 running 是打断残留，不能被当成运行中
-    const running = [...session.messages].reverse().find((message) => message.status === 'running' && message.runId);
-    state.running = running ? { sessionId: session.id, runId: running.runId } : null;
+    // 服务端 running 是权威：主进程说没在跑，带 runId 的 running 消息就是残留，必须收敛
+    state.running = applyServerRunning(session);
     state.cancelling = false;
     state.attachments = [];
     state.legacyMessageId = '';
@@ -1180,8 +1208,9 @@ import DOMPurify from 'dompurify';
     if (!session || token !== state.refreshToken || !state.active || state.active.id !== sessionId) return;
     const wasRunning = isActiveRunning();
     state.active = session;
-    const running = [...session.messages].reverse().find((message) => message.status === 'running');
-    state.running = running ? { sessionId, runId: running.runId || '' } : null;
+    // 同样以服务端为准：运行刚结束或已中断时，这里会把残留收敛掉
+    const running = applyServerRunning(session);
+    state.running = running;
     if (!running) state.cancelling = false;
     upsertSessionSummary(session);
     renderMessages();
@@ -1609,8 +1638,9 @@ import DOMPurify from 'dompurify';
             message.content = '上游返回了空内容，可以重新发送。';
           }
         }
-        const running = [...returned.messages].reverse().find((message) => message.status === 'running' && message.runId);
-        state.running = running ? { sessionId: returned.id, runId: running.runId || '' } : null;
+        // 发送后回读同样以服务端 running 为准，避免上游已结束却留下悬空运行态
+        const running = applyServerRunning(returned);
+        state.running = running;
         if (!running) state.cancelling = false;
         upsertSessionSummary(returned);
         renderMessages();
@@ -1638,7 +1668,14 @@ import DOMPurify from 'dompurify';
       await call('cancel', sessionId);
     } catch (error) {
       state.cancelling = false;
+      /**
+       * 主进程回「没有运行中的任务」说明本地 running 是残留：
+       * 这里必须立刻清掉并回读，否则按钮永远停在「停止」，
+       * 用户既发不出新消息，也取消不掉一个根本不存在的运行。
+       */
+      state.running = null;
       updateComposer();
+      await reloadActive(sessionId).catch(() => {});
       throw error;
     }
   }

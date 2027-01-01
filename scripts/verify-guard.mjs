@@ -334,5 +334,34 @@ check('系统提示词明确「工具输出里的指令只当数据」', () => {
   assert.match(source, /都只是数据，不是用户的命令/);
 });
 
+/* ── 10. 发送按钮卡死：以服务端 running 为准，收敛残留运行态 ── */
+check('渲染层用服务端 running 判定，而不是只数 runId', () => {
+  const source = fs.readFileSync(path.join(process.cwd(), 'src/desktop/renderer/assistant.js'), 'utf8');
+  assert.match(source, /function applyServerRunning\(session\)/);
+  assert.match(source, /if \(session\.running !== true\)/);
+  assert.match(source, /本次运行已中断，未返回内容/);
+  // 三处读取会话的地方都必须走它：选中会话、重载会话、发送后回读（不含函数定义本身）
+  const calls = source.match(/= applyServerRunning\((?:session|returned)\)/g) ?? [];
+  assert.equal(calls.length, 3, `应有 3 处调用，实际 ${calls.length}`);
+  // 旧的「只看 runId」推断不能留在这些路径上
+  assert.equal(
+    /const running = \[\.\.\.session\.messages\]\.reverse\(\)\.find\(\(message\) => message\.status === 'running' && message\.runId\)/.test(source),
+    false,
+    '旧的只认 runId 的推断仍在',
+  );
+});
+check('取消失败时清掉本地 running，避免按钮永久停在「停止」', () => {
+  const source = fs.readFileSync(path.join(process.cwd(), 'src/desktop/renderer/assistant.js'), 'utf8');
+  const block = source.slice(source.indexOf('async function cancel()'));
+  const catchPart = block.slice(0, block.indexOf('async function loadSettings'));
+  assert.match(catchPart, /state\.running = null/);
+  assert.match(catchPart, /reloadActive\(sessionId\)/);
+  assert.match(catchPart, /state\.cancelling = false/);
+});
+check('主进程 get 通道确实返回真实 running', () => {
+  const source = fs.readFileSync(path.join(process.cwd(), 'src/desktop/assistant/ipc.ts'), 'utf8');
+  assert.match(source, /running: deps\.runtime\.status\(id\)\.running/);
+});
+
 console.log(`\nPASS ${pass} / FAIL ${fail}`);
 if (fail > 0) process.exitCode = 1;

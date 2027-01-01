@@ -34,6 +34,110 @@ export interface RoleRoute {
   judgementIds: string[];
 }
 
+/* ── 禁止词剥离（2027-01-02 · KD-O） ──
+   用户说「古装戏，不要云海」时，词面匹配会把「云海」当成正向需求，直接拉来
+   云海/水墨类库——正好是要禁的东西。这里先剥离「不要X」「不许X」「避免X」
+   这类**否定辖域**，再做匹配；剥离结果只用于「选岗与取库」，
+   注入给模型的仍是用户原话（改口不可能，删字才是失真）。
+   ⚠️ 只剥离紧邻否定的短辖域（≤12 字，遇标点即止），不做长距离否定分析：
+   句法层面的否定辖域无法用正则完备求解，宁可少剥，不可错剥。 */
+export const NEGATION_PREFIX = ['不要', '不许', '不准', '不能有', '不能出现', '别出现', '别用', '避免', '禁止', '禁用', '去掉', '不用'] as const;
+
+/** 否定辖域的最大长度（字符）：超过就认为不是紧邻否定，不剥 */
+const NEGATION_SPAN = 12;
+
+export interface StripResult {
+  /** 剥离否定辖域后的文本（用于匹配） */
+  text: string;
+  /** 被剥掉的片段，写进日志便于复盘 */
+  removed: string[];
+}
+
+/** 剥离「不要/不许/避免…＋紧邻名词短语」，返回用于匹配的干净文本 */
+export function stripNegated(text: string): StripResult {
+  const input = text || '';
+  const removed: string[] = [];
+  // 以标点为界：否定只作用于紧邻短语，不跨标点，也不跨行
+  const STOP = '\n';
+  const pat = new RegExp(`(?:${NEGATION_PREFIX.join('|')})([^，。！？；、,.!?;${STOP}]{1,${NEGATION_SPAN}})`, 'g');
+  const cleaned = input.replace(pat, (_whole, body: string) => {
+    removed.push(body.trim());
+    return '';
+  });
+  return { text: cleaned, removed };
+}
+
+/* ── 元任务锚点（2027-01-02 · KD-O） ──
+   有三类指令是「关于创作的任务」，本身不含任何具体题材词，因此永远命中不了
+   岗位触发词，会掉到第 5 级零注入：
+     比较 / 两版 / 合成 / 没人拍过
+   实测证据（KD-L、KD-N）：同一场戏做短剧版和电影版 → 零注入；
+   用配方里的对峙加暴雨合成一场 → 零注入；给我一个没人拍过的时间表达 → 零注入。
+   命中后给第 4 级兜底（主理人 + P1 索引），而不是硬塞某个具体岗——
+   元任务的正确接法是「先谈清楚再分工」，不是「假装某个岗能干」。 */
+export interface MetaAnchor {
+  kind: '比较' | '两版' | '合成' | '没人拍过';
+  words: readonly string[];
+}
+
+export const META_ANCHORS: readonly MetaAnchor[] = [
+  { kind: '比较', words: ['比较', '对比', '比一下', '哪个更好', '哪个好', '区别在哪', '差别在哪', '有什么不同'] },
+  { kind: '两版', words: ['两版', '两个版本', '两套方案', '短剧版', '电影版', '一版是', '另一版'] },
+  { kind: '合成', words: ['合成', '结合', '融合', '拼起来', '拼成', '混搭', '结合起来', '揉在一起'] },
+  { kind: '没人拍过', words: ['没人拍过', '没见过', '没看过这样', '新的表达', '突破一下', '来点新的', '不俗套'] },
+];
+
+/** 命中元任务锚点则返回类型，未命中返回 null（取最长命中词，避免"比较"被"比"截断这类噪声） */
+export function hitMetaAnchor(input: string): { kind: MetaAnchor['kind']; word: string } | null {
+  let best: { kind: MetaAnchor['kind']; word: string } | null = null;
+  for (const anchorItem of META_ANCHORS) {
+    for (const word of anchorItem.words) {
+      if (word && input.includes(word) && (!best || word.length > best.word.length)) {
+        best = { kind: anchorItem.kind, word };
+      }
+    }
+  }
+  return best;
+}
+
+/* ── 结构命题锚点（2027-01-02 · KD-P） ──
+   上一轮压测最锋利的一条证据：C1「用三镜讲一个人撒谎，不许出现脸的正面」判 L5 零注入。
+   这句话里"三镜""撒谎""脸"全在 CREATIVE_WORDS 里，却因为没有岗位触发词而掉到第 5 级。
+   同类问法共 4 条（C1–C4）全部零注入，形态都是「用 A 讲 B」「把 A 拍成 B」「N 镜完成」「同时讲 N 条线」——
+   即**形式约束型命题**：有具体题材，但没有一个词属于任何岗位的触发词表。
+   与元任务锚点的区别：元任务是"关于创作的任务"（比较/两版），结构命题是"带着形式约束的创作任务"，
+   两者都该给第 4 级兜底（主理人 + P1 索引），不要硬塞某个具体岗。
+   ⚠️ 这里用正则而不是 includes 词表：单字「用」「把」「以」太泛，按词表匹配会把
+   「把预算压到 30 万」也判成结构命题。正则限定"动词必须在 12 字内出现、不跨标点"。 */
+export interface StructureAnchor {
+  kind: string;
+  re: RegExp;
+}
+
+export const STRUCTURE_ANCHORS: readonly StructureAnchor[] = [
+  // 用三镜讲撒谎 / 用声音讲分手 / 用中医问诊的逻辑排一场审讯（"排"是调度常用动词，不能漏）
+  { kind: '用X讲Y', re: /用[^，。！？；、\n]{1,12}(讲|说|拍|表现|交代|呈现|做完|排|设|搭)/ },
+  // 把一首诗的意象拍成 15 秒 / 把菜谱做成节奏
+  { kind: '把X拍成Y', re: /把[^，。！？；、\n]{1,12}(拍成|拍出|做成|变成|改造成|讲成)/ },
+  // 以…讲…（书面体，多见于剧本阐述）
+  { kind: '以X讲Y', re: /以[^，。！？；、\n]{1,12}(讲|说|拍|呈现|表现)/ },
+  // 三镜讲时间倒流 / 十个镜头讲完一生
+  { kind: 'N镜完成', re: /[0-9一二两三四五六七八九十百]+(镜|个镜头|场)(讲|说|拍|完成|做|讲完|拍完|说完)/ },
+  // 一场戏同时讲三个人的秘密
+  { kind: '同时多线', re: /同时(讲|说|交代|呈现|走|推)/ },
+  // 只有一个机位 / 只有一面白墙 / 只有一盏灯
+  { kind: '只有一个X', re: /只(有|用|给|留)一[个盏面块束道处]/ },
+];
+
+/** 命中结构命题锚点则返回类型，未命中返回 null（按声明顺序取首个，避免多条同时命中时判据漂移） */
+export function hitStructureAnchor(input: string): { kind: string; hit: string } | null {
+  for (const anchorItem of STRUCTURE_ANCHORS) {
+    const m = input.match(anchorItem.re);
+    if (m) return { kind: anchorItem.kind, hit: m[0] };
+  }
+  return null;
+}
+
 /** 创作语汇：出现任意一个就认为"这事与影视创作有关"，否则按无关处理 */
 const CREATIVE_WORDS = [
   '剧本', '分镜', '镜头', '运镜', '景别', '机位', '灯光', '布光', '美术', '场景',
@@ -199,11 +303,20 @@ function decideRole(
     return { level: 5, roleId: null, reason: '未挂载专家包或输入为空', block: '' };
   }
 
+  // 禁止词剥离：匹配用干净文本，注入仍用原话（见 stripNegated 注释）。
+  // 若剥离后连创作语汇都不剩（例如「古装戏，不要云海，也不要水墨」被剥掉两个题材词），
+  // 回退到原文判级——剥离的目的是"别取到被禁的库"，不是"把整句判成无关"。
+  const negative = stripNegated(input);
+  const strippedText = negative.text || input;
+  const strippedKeepsCreative = CREATIVE_WORDS.some((word) => strippedText.includes(word));
+  const matchable = strippedKeepsCreative ? strippedText : input;
+  const negativeNote = negative.removed.length ? `；已剥离否定辖域「${negative.removed.join('、')}」` : '';
+
   // 第 1 级：点名。职务与花名优先于 id，取最长命中，避免"导演"吃掉"执行导演"
   const named = pack.roles
     .map((role) => {
       const instinct = pack.instincts.find((item) => item.id === role.id);
-      const hits = [role.name, role.profession].filter((value) => value && input.includes(value));
+      const hits = [role.name, role.profession].filter((value) => value && matchable.includes(value));
       return { role, instinct, hit: hits.sort((a, b) => b.length - a.length)[0] ?? '' };
     })
     .filter((item) => item.hit)
@@ -221,7 +334,7 @@ function decideRole(
   const scored = pack.instincts
     .map((instinct) => ({
       instinct,
-      score: triggerTokens(instinct).filter((token) => input.includes(token)).length,
+      score: triggerTokens(instinct).filter((token) => matchable.includes(token)).length,
     }))
     .filter((item) => item.score > 0)
     .sort((a, b) => b.score - a.score);
@@ -229,7 +342,7 @@ function decideRole(
   // 入口关键词加权命中数排序：同分时取**门更小**的入口（岗少＝更专业），
   // 避免同分被声明顺序决定（E1 永远排第一 → 「模型能不能做」被立项吃掉）。
   const entry = (pack.entryPoints ?? [])
-    .map((item) => ({ item, score: entryScore(item, input) }))
+    .map((item) => ({ item, score: entryScore(item, matchable) }))
     .filter((item) => item.score > 0)
     .sort((a, b) => b.score - a.score || a.item.roleIds.length - b.item.roleIds.length)[0];
 
@@ -275,7 +388,7 @@ function decideRole(
   const capability = (pack.engineCapabilities ?? [])
     .map((item) => ({
       item,
-      score: item.triggers.filter((token) => token && input.includes(token)).length,
+      score: item.triggers.filter((token) => token && matchable.includes(token)).length,
     }))
     .filter((entry2) => entry2.score > 0)
     .sort((a, b) => b.score - a.score)[0];
@@ -299,13 +412,38 @@ function decideRole(
     return { level: 3, roleId: null, reason: '命中知识库路由表', block: '' };
   }
 
+  // 第 3.4 级：结构命题锚点（KD-P）。放在元任务之前——结构命题比元任务更具体：
+  // 「用三镜讲撒谎」已经给了形式约束，只是没有对口语汇；先认它，再认"比较/两版"。
+  const struct = hitStructureAnchor(matchable);
+  if (struct) {
+    return {
+      level: 4,
+      roleId: null,
+      reason: `命中结构命题锚点「${struct.kind}：${struct.hit}」，无对口岗，交主理人${negativeNote}`,
+      block: fallbackBlock(pack),
+    };
+  }
+
+  // 第 3.5 级：元任务锚点。位置在「无对口岗」之前是刻意的——
+  // 元任务（比较/两版/合成/没人拍过）本身就是"没有对口岗"的任务，
+  // 但它不该零注入，应当给主理人 + P1 索引，先谈清楚再分工。
+  const meta = hitMetaAnchor(matchable);
+  if (meta) {
+    return {
+      level: 4,
+      roleId: null,
+      reason: `命中元任务锚点「${meta.kind}：${meta.word}」，无对口岗，交主理人${negativeNote}`,
+      block: fallbackBlock(pack),
+    };
+  }
+
   // 第 4 级：有创作语汇但没对口岗
-  if (CREATIVE_WORDS.some((word) => input.includes(word))) {
-    return { level: 4, roleId: null, reason: '有创作语汇、无对口岗', block: fallbackBlock(pack) };
+  if (CREATIVE_WORDS.some((word) => matchable.includes(word))) {
+    return { level: 4, roleId: null, reason: `有创作语汇、无对口岗${negativeNote}`, block: fallbackBlock(pack) };
   }
 
   // 第 5 级：与创作无关，零注入
-  return { level: 5, roleId: null, reason: '与影视创作无关', block: '' };
+  return { level: 5, roleId: null, reason: `与影视创作无关${negativeNote}`, block: '' };
 }
 
 /** II-1「前置判定」列的 PC 代号展开：`PC1–PC4` / `PC1–PC7（全量）` / `PC1,PC3` → 代号数组 */

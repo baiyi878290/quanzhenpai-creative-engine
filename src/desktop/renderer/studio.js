@@ -400,6 +400,8 @@ function go(page) {
   if (page === 'downloads') renderDownloads();
   if (page === 'audio') loadAudioPage();
   if (page === 'usage') refreshUsage();
+  // 创意灵感入口只有一份节点，切页时搬过去；不在这里重绘内容，状态由模块自己维护
+  mountInspireForPage(page);
 }
 
 document.querySelectorAll('.nav-item[data-page]').forEach((el) => {
@@ -4314,6 +4316,1495 @@ function refreshUsage() {
 
 /* ── 事件绑定 ── */
 window.__qfPerf && window.__qfPerf.mark('seg:事件绑定');
+/* ══ 创意灵感入口（P1）与方向卡（P2）═══════════════════════════
+   为什么要收成一个模块：首页 / 创作编辑器 / 空画布三处如果各写一份输入行，
+   示例、最近想法、能力门控迟早会漂移（空态与门控已经在别处踩过一次）。
+   所以 DOM 只有 #inspireBar 一个，切页时搬到当前宿主；内容全部由下面的状态投影出来，
+   生成中途切页回来还能看到同样的卡片流——状态不依赖 DOM 是否在文档里。 */
+const INSPIRE_RECENT_KEY = 'mcodex.inspire.recent';
+const INSPIRE_RECENT_MAX = 5;
+/** 示例只求「让第一次用的人敢点」：四个不同题材，一句一行，能直接改成自己的 */
+const INSPIRE_EXAMPLES = [
+  '雨夜便利店，两个陌生人交换秘密',
+  '外卖员送错一单，救了一场婚礼',
+  '老式电梯总停在从未去过的楼层',
+  '奶奶的旧收音机每天播明天的新闻',
+];
+const INSPIRE_STYLES = ['自动', '悬疑', '荒诞喜剧', '温柔治愈', '黑色幽默', '科幻', '纪实'];
+const INSPIRE_DURATIONS = ['自动', '30 秒', '60 秒', '90 秒', '120 秒'];
+/** 等这么久还没收尾就当成失败：卡在「生成中」比给一句可重试的错更难受 */
+const INSPIRE_TIMEOUT_MS = 40000;
+
+const inspire = {
+  text: '',
+  style: INSPIRE_STYLES[0],
+  duration: INSPIRE_DURATIONS[0],
+  /** idle | running | done | error */
+  status: 'idle',
+  directions: [],
+  /** 本轮正在累积的方向（收到一条就替换 directions，做到流式出现） */
+  next: [],
+  degraded: false,
+  error: '',
+  seed: 0,
+  batch: 0,
+  sessionId: '',
+  buffer: '',
+  /** 上一批方向：换一批之后还能退回去 */
+  history: [],
+  recent: [],
+  onPick: null,
+  onDirectGenerate: null,
+  directGenerate: false,
+  canvasOpen: false,
+  timer: 0,
+  host: null,
+  /** 统一入口节点本身：宿主被清空时它会被从文档里摘掉，靠这份引用重新挂回去 */
+  bar: null,
+};
+
+/**
+ * 有没有可用的对话模型。
+ * 判据只用现有接口：主进程 studioInfo 的 hasKey 已经涵盖了 .env、自定义 LLM 与 ollama 三种来源；
+ * 快照还没到或字段缺失时一律当成「已配置」——宁可多放一次失败，也不要误锁住能用的人。
+ */
+function inspireModelReady() {
+  if (!state.info || typeof state.info.hasKey !== 'boolean') return true;
+  return state.info.hasKey;
+}
+
+function openInspireModelsPage() {
+  const host = window.mcodexAssistantHost;
+  if (host && typeof host.openPage === 'function') {
+    Promise.resolve(host.openPage('settings', { page: 'models' })).catch(() => {});
+    return;
+  }
+  openSettingsPage('models').catch(() => {});
+}
+
+function loadInspireRecent() {
+  let list = [];
+  try {
+    const raw = window.qfPrefs && typeof window.qfPrefs.get === 'function' ? window.qfPrefs.get(INSPIRE_RECENT_KEY) : '';
+    const parsed = JSON.parse(raw || '[]');
+    if (Array.isArray(parsed)) list = parsed;
+  } catch { list = []; }
+  const seen = new Set();
+  inspire.recent = list
+    .map((item) => String(item == null ? '' : item).trim())
+    .filter((item) => item && !seen.has(item) && seen.add(item))
+    .slice(0, INSPIRE_RECENT_MAX);
+}
+
+function pushInspireRecent(text) {
+  const idea = String(text || '').trim();
+  if (!idea) return;
+  // 去重后放最前：同一条想法反复用不该在列表里出现两遍
+  inspire.recent = [idea, ...inspire.recent.filter((item) => item !== idea)].slice(0, INSPIRE_RECENT_MAX);
+  try {
+    if (window.qfPrefs && typeof window.qfPrefs.set === 'function') {
+      window.qfPrefs.set(INSPIRE_RECENT_KEY, JSON.stringify(inspire.recent));
+    }
+  } catch { /* 偏好写失败不影响本轮结果 */ }
+  paintInspireRecent();
+}
+
+/** 输入框里的当前值优先：用户可能刚改完还没失焦 */
+function currentInspireText() {
+  const input = $('inspireInput');
+  return String((input ? input.value : inspire.text) || '').trim();
+}
+
+function fillInspireInput(text) {
+  const value = String(text || '');
+  inspire.text = value;
+  const input = $('inspireInput');
+  if (input) {
+    input.value = value;
+    input.focus();
+    // 光标放到末尾而不是全选：用户多半只想在后面补一句
+    const end = value.length;
+    try { input.setSelectionRange(end, end); } catch { /* 部分输入类型不支持选区 */ }
+  }
+  paintInspireExamples();
+}
+
+/* ── 结构：只建一次，之后所有变化都走 sync/paint，避免每次重绘打断正在输入的焦点 ── */
+function buildInspireSkeleton(bar) {
+  if (!bar || bar.dataset.ready === '1') return;
+  bar.dataset.ready = '1';
+  bar.textContent = '';
+
+  const row = document.createElement('div');
+  row.className = 'inspire-row';
+
+  const mark = document.createElement('span');
+  mark.className = 'inspire-mark';
+  mark.textContent = '✦';
+  mark.setAttribute('aria-hidden', 'true');
+
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.id = 'inspireInput';
+  input.className = 'inspire-input';
+  input.maxLength = 120;
+  input.autocomplete = 'off';
+  input.placeholder = '说一句你的想法，例如「雨夜便利店，两个陌生人交换秘密」';
+  input.setAttribute('aria-label', '一句话想法');
+  input.oninput = () => {
+    inspire.text = input.value;
+    paintInspireExamples();
+  };
+  input.onkeydown = (event) => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    // Ctrl+Enter 是给熟练用户的捷径：跳过方向直接产出；没开这条路时与回车等价
+    if ((event.ctrlKey || event.metaKey) && inspire.directGenerate) {
+      void runInspireDirect();
+      return;
+    }
+    void startInspireDirections('new');
+  };
+
+  const styleWrap = buildInspireSelect('inspireStyle', '风格', INSPIRE_STYLES, (value) => {
+    inspire.style = value;
+  });
+  const durationWrap = buildInspireSelect('inspireDuration', '时长', INSPIRE_DURATIONS, (value) => {
+    inspire.duration = value;
+  });
+
+  const go = document.createElement('button');
+  go.type = 'button';
+  go.id = 'inspireGo';
+  go.className = 'btn primary inspire-go';
+  go.textContent = '生成方向';
+  go.onclick = () => {
+    // 置灰态下按钮仍可点：直接把人送到配置页，比「点了没反应」少一次困惑
+    if (!inspireModelReady()) {
+      toast('未配置模型，先去设置接入对话模型', 'error');
+      openInspireModelsPage();
+      return;
+    }
+    void startInspireDirections('new');
+  };
+
+  row.append(mark, input, styleWrap, durationWrap, go);
+
+  const note = document.createElement('button');
+  note.type = 'button';
+  note.id = 'inspireNote';
+  note.className = 'inspire-note';
+  note.hidden = true;
+  note.textContent = '未配置模型 · 去配置';
+  note.onclick = () => openInspireModelsPage();
+
+  const examples = document.createElement('div');
+  examples.className = 'inspire-examples';
+  examples.id = 'inspireExamples';
+  INSPIRE_EXAMPLES.forEach((item) => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'inspire-chip';
+    chip.textContent = item;
+    chip.title = item;
+    chip.onclick = () => fillInspireInput(item);
+    examples.appendChild(chip);
+  });
+
+  const recent = document.createElement('div');
+  recent.className = 'inspire-recent';
+  recent.id = 'inspireRecent';
+  recent.hidden = true;
+
+  const cards = document.createElement('div');
+  cards.className = 'inspire-cards';
+  cards.id = 'inspireCards';
+  cards.hidden = true;
+
+  // 进度面板常挂在入口里（默认隐藏）：切页搬运节点时进度跟着一起走，不用在别处再找一个落点
+  const progress = document.createElement('div');
+  progress.className = 'inspire-progress';
+  progress.id = 'inspireProgress';
+  progress.hidden = true;
+
+  bar.append(row, note, examples, recent, cards, progress);
+}
+
+function buildInspireSelect(id, label, values, onChange) {
+  const wrap = document.createElement('label');
+  wrap.className = 'inspire-pick';
+  const text = document.createElement('span');
+  text.textContent = label;
+  const select = document.createElement('select');
+  select.id = id;
+  select.setAttribute('aria-label', label);
+  values.forEach((value) => {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = value;
+    select.appendChild(option);
+  });
+  select.value = values[0];
+  select.onchange = () => onChange(select.value);
+  wrap.append(text, select);
+  return wrap;
+}
+
+/**
+ * 取统一入口节点。
+ * 画布空态卡片重建时会 textContent 清空宿主，节点会被从文档里摘掉，
+ * 那时 getElementById 找不到它——所以留一份内存引用，重新挂回去即可，
+ * 状态都在 inspire 里，不会因为一次重建就丢。
+ */
+function inspireBarNode() {
+  if (inspire.bar) return inspire.bar;
+  const inDoc = $('inspireBar');
+  if (inDoc) inspire.bar = inDoc;
+  return inspire.bar;
+}
+
+/**
+ * 把一个宿主挂上统一入口：三处入口都调这一个函数，行为因此天然一致。
+ * opts.onPick 留给 P3（选中方向 → 三件套产出）；opts.directGenerate 打开 Ctrl+Enter 捷径。
+ */
+function renderInspireBar(host, opts = {}) {
+  const bar = inspireBarNode();
+  if (!bar || !host) return null;
+  if (typeof opts.onPick === 'function') inspire.onPick = opts.onPick;
+  if (typeof opts.onDirectGenerate === 'function') inspire.onDirectGenerate = opts.onDirectGenerate;
+  if (typeof opts.directGenerate === 'boolean') inspire.directGenerate = opts.directGenerate;
+  buildInspireSkeleton(bar);
+  if (bar.parentElement !== host) host.appendChild(bar);
+  bar.hidden = false;
+  inspire.host = host;
+  syncInspireBar();
+  return bar;
+}
+
+function syncInspireBar() {
+  const bar = $('inspireBar');
+  if (!bar) return;
+  const input = $('inspireInput');
+  // 只在没聚焦时回写：否则流式刷新会把正在输入的光标顶走
+  if (input && document.activeElement !== input && input.value !== inspire.text) input.value = inspire.text;
+  const styleSel = $('inspireStyle');
+  if (styleSel && styleSel.value !== inspire.style) styleSel.value = inspire.style;
+  const durSel = $('inspireDuration');
+  if (durSel && durSel.value !== inspire.duration) durSel.value = inspire.duration;
+  paintInspireGate();
+  paintInspireExamples();
+  paintInspireRecent();
+  paintInspireCards();
+  // 重新挂到新宿主后照状态重画进度：生成中切页回来看到的仍是同一份进度，不会重跑
+  paintInspireProgress();
+}
+
+function paintInspireGate() {
+  const ready = inspireModelReady();
+  const go = $('inspireGo');
+  if (go) {
+    go.classList.toggle('is-gated', !ready);
+    go.setAttribute('aria-disabled', ready ? 'false' : 'true');
+    if (ready) delete go.dataset.gated;
+    else go.dataset.gated = '1';
+  }
+  const note = $('inspireNote');
+  if (note) note.hidden = ready;
+}
+
+function paintInspireExamples() {
+  const box = $('inspireExamples');
+  if (!box) return;
+  // 空输入才给示例：已经写了想法再摆四个例子只会挤占视线
+  box.hidden = Boolean(currentInspireText());
+}
+
+function paintInspireRecent() {
+  const box = $('inspireRecent');
+  if (!box) return;
+  box.textContent = '';
+  if (!inspire.recent.length) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const label = document.createElement('span');
+  label.className = 'inspire-recent-label';
+  label.textContent = '最近想法';
+  box.appendChild(label);
+  inspire.recent.forEach((idea) => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'inspire-chip';
+    chip.textContent = idea;
+    chip.title = idea;
+    chip.onclick = () => fillInspireInput(idea);
+    box.appendChild(chip);
+  });
+}
+
+function paintInspireCards() {
+  const box = $('inspireCards');
+  if (!box) return;
+  box.textContent = '';
+  const hasCards = inspire.directions.length > 0;
+  if (!hasCards && inspire.status === 'idle' && !inspire.error) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  // 第一张还没来时给一条轻量进度：不挡操作、不弹窗，和全站加载态同一套
+  if (inspire.status === 'running' && !hasCards) box.appendChild(ui.loading('正在想 3 个方向…'));
+  inspire.directions.forEach((direction, index) => box.appendChild(renderInspireCard(direction, index)));
+  // 失败只追加一行可重试的说明，已经出现的卡片一张不删
+  if (inspire.status === 'error' && inspire.error) {
+    box.appendChild(ui.error({
+      text: inspire.error,
+      retry: () => { void startInspireDirections('retry'); },
+    }));
+  }
+  if (hasCards) box.appendChild(renderInspireFoot());
+}
+
+function renderInspireCard(direction, index) {
+  const card = document.createElement('div');
+  card.className = `inspire-card${inspire.degraded ? ' is-degraded' : ''}`;
+  card.dataset.index = String(index);
+
+  const title = document.createElement('div');
+  title.className = 'inspire-card-title';
+  title.textContent = direction.title || `方向 ${index + 1}`;
+  card.appendChild(title);
+
+  if (direction.logline) {
+    const logline = document.createElement('div');
+    logline.className = 'inspire-card-logline';
+    logline.textContent = direction.logline;
+    card.appendChild(logline);
+  }
+  if (direction.beats.length) {
+    const list = document.createElement('ul');
+    list.className = 'inspire-beats';
+    direction.beats.forEach((beat) => {
+      const item = document.createElement('li');
+      item.textContent = beat;
+      list.appendChild(item);
+    });
+    card.appendChild(list);
+  }
+  if (direction.output) {
+    const output = document.createElement('div');
+    output.className = 'inspire-card-output';
+    output.textContent = `产出：${direction.output}`;
+    card.appendChild(output);
+  }
+
+  const acts = document.createElement('div');
+  acts.className = 'inspire-card-acts';
+  // 降级卡没有结构化字段，动作统一收在卡片流底部的「直接生成」上，不再逐张摆按钮
+  if (!inspire.degraded) {
+    const pick = document.createElement('button');
+    pick.type = 'button';
+    pick.className = 'btn primary';
+    pick.textContent = '选这个';
+    pick.dataset.act = 'pick';
+    pick.onclick = () => pickInspireDirection(direction);
+    const refine = document.createElement('button');
+    refine.type = 'button';
+    refine.className = 'btn';
+    refine.textContent = '再改一句';
+    refine.dataset.act = 'refine';
+    refine.onclick = () => fillInspireInput(direction.logline || direction.title || '');
+    acts.append(pick, refine);
+  }
+  if (acts.children.length) card.appendChild(acts);
+  return card;
+}
+
+function renderInspireFoot() {
+  const foot = document.createElement('div');
+  foot.className = 'inspire-foot';
+  const hint = document.createElement('span');
+  hint.className = 'inspire-foot-hint';
+  hint.textContent = inspire.degraded
+    ? '模型没按结构返回，先按纯文本拆成了几张卡'
+    : `第 ${Math.max(1, inspire.batch)} 批 · 选一个方向继续`;
+  foot.appendChild(hint);
+
+  const reroll = document.createElement('button');
+  reroll.type = 'button';
+  reroll.className = 'btn';
+  reroll.textContent = '换一批';
+  reroll.onclick = () => { void startInspireDirections('reroll'); };
+  foot.appendChild(reroll);
+
+  // 降级批次只有一个「直接生成」：纯文本卡没有可结构化回填的字段，给多了反而误导
+  if (inspire.degraded) {
+    const direct = document.createElement('button');
+    direct.type = 'button';
+    direct.className = 'btn primary';
+    direct.textContent = '直接生成';
+    direct.onclick = () => { void runInspireDirect(); };
+    foot.appendChild(direct);
+  }
+
+  // 历史只留最近几批：换一批之后手滑还能退回去，不做全局撤销栈
+  if (inspire.history.length) {
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'btn';
+    back.textContent = '回到上一批';
+    back.onclick = () => {
+      const previous = inspire.history.pop();
+      if (!previous) return;
+      inspire.directions = previous.directions;
+      inspire.degraded = previous.degraded;
+      inspire.batch = previous.batch;
+      inspire.status = 'done';
+      inspire.error = '';
+      paintInspireCards();
+    };
+    foot.appendChild(back);
+  }
+  return foot;
+}
+
+/* ── 方向卡：请求与解析 ── */
+
+function inspirePrompt(text, seed) {
+  const style = inspire.style === '自动' ? '不限' : inspire.style;
+  const duration = inspire.duration === '自动' ? '不限' : inspire.duration;
+  // 严格 schema 是有意的：卡片要按字段渲染，模型多寒暄一句就只能退回纯文本卡。
+  // 措辞也有意避开助手的两个前置解析：
+  //   1) 动作解析（hermes）：命中「时长 / 字幕 / 导出」这类词会把消息当成时间线指令直接派发，
+  //      根本不会走对话模型，方向卡就拿不到 JSON；
+  //   2) 自动编排：命中「依次 / 再 / 最后」与「生成 / 改写」这类词的长消息会被升级成编排流程，
+  //      而编排需要项目工作区，在首页 / 空画布上会被直接拒绝。
+  // 所以时长写成「片长」，也不使用「生成 / 改写 / 依次」这些词。
+  return [
+    '只输出 JSON，不要解释，也不要 Markdown 代码块。',
+    `想法：${text}`,
+    `风格：${style}；片长：${duration}`,
+    `随机种子：${seed}（换种子要给完全不同的方向）`,
+    '按下面的结构返回，必须 3 条：',
+    '{"directions":[{"title":"悬疑 · 90 秒","logline":"一句定位","beats":["主角","冲突","落点"],"output":"剧本 + 6 镜分镜"}]}',
+    '字段要求：title 带风格与片长；logline 一句 30 字内；beats 刚好 3 条，对应主角 / 冲突 / 落点；output 说明成品是什么。',
+  ].join('\n');
+}
+
+function normalizeInspireDirections(list) {
+  const rows = Array.isArray(list) ? list : [];
+  const out = [];
+  for (const item of rows) {
+    if (!item || typeof item !== 'object') continue;
+    const title = String(item.title == null ? '' : item.title).trim();
+    const logline = String(item.logline || item.summary || item.idea || '').trim();
+    if (!title && !logline) continue;
+    const beats = Array.isArray(item.beats)
+      ? item.beats.map((beat) => String(beat == null ? '' : beat).trim()).filter(Boolean).slice(0, 3)
+      : [];
+    out.push({
+      title: title || '未命名方向',
+      logline,
+      beats,
+      output: String(item.output || '').trim(),
+    });
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
+/** 找与 open 位置配平的花括号；返回 -1 表示流式还没闭合 */
+function matchInspireBrace(text, open) {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = open; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (!depth) return i;
+    }
+  }
+  return -1;
+}
+
+/** 兜底：逐个「花括号配平」的对象试解析，流式未闭合时跳过、继续找下一个 */
+function scanInspireDirections(text) {
+  const out = [];
+  const seen = new Set();
+  let index = 0;
+  while (index < text.length && out.length < 3) {
+    const open = text.indexOf('{', index);
+    if (open < 0) break;
+    const close = matchInspireBrace(text, open);
+    if (close < 0) {
+      // 外层对象还没闭合：从下一个 { 继续，先把内层已经完整的对象捡出来
+      index = open + 1;
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(text.slice(open, close + 1));
+      const rows = parsed && Array.isArray(parsed.directions) ? parsed.directions : [parsed];
+      for (const direction of normalizeInspireDirections(rows)) {
+        const key = `${direction.title}|${direction.logline}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(direction);
+        if (out.length >= 3) break;
+      }
+    } catch { /* 不是合法 JSON：跳过这一段 */ }
+    index = close + 1;
+  }
+  return out;
+}
+
+/**
+ * 解析模型回复。先尝试「首个 { 到末个 }」整段 JSON；
+ * 流式未闭合或整段解析失败时退回逐对象扫描，这样第一张卡能先出现；
+ * 完全解析不出来则由调用方降级成纯文本卡——不允许卡在「生成中」。
+ */
+function parseInspireResponse(raw) {
+  const text = String(raw || '');
+  if (!text.trim()) return [];
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    try {
+      const data = JSON.parse(text.slice(start, end + 1));
+      const list = normalizeInspireDirections(data && (data.directions || data.list || data.items));
+      if (list.length) return list;
+    } catch { /* 落到逐对象扫描 */ }
+  }
+  return scanInspireDirections(text);
+}
+
+/** 降级：按空行切段，首行当标题、其余当定位；段数不足就按行三等分 */
+function degradeInspireText(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return [];
+  let blocks = text.split(/\n\s*\n/).map((block) => block.trim()).filter(Boolean);
+  if (blocks.length < 2) {
+    const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
+    if (lines.length >= 3) {
+      const size = Math.ceil(lines.length / 3);
+      blocks = [lines.slice(0, size), lines.slice(size, size * 2), lines.slice(size * 2)]
+        .filter((group) => group.length)
+        .map((group) => group.join(' '));
+    }
+  }
+  return blocks.slice(0, 3).map((block, index) => {
+    const rows = block.split('\n').map((line) => line.trim()).filter(Boolean);
+    const title = String(rows[0] || `方向 ${index + 1}`)
+      .replace(/^[#*\-\s]+/, '')
+      .replace(/^\d+[.、)]\s*/, '')
+      .slice(0, 40);
+    return { title, logline: rows.slice(1).join(' '), beats: [], output: '' };
+  });
+}
+
+function absorbInspireBuffer() {
+  const parsed = parseInspireResponse(inspire.buffer);
+  if (parsed.length <= inspire.next.length) return;
+  // 收到一条就换掉一处：第一张先可点，不必等三张齐
+  inspire.next = parsed;
+  inspire.directions = parsed.slice();
+  inspire.degraded = false;
+  paintInspireCards();
+}
+
+function finishInspire(kind, message) {
+  clearTimeout(inspire.timer);
+  inspire.timer = 0;
+  const parsed = parseInspireResponse(inspire.buffer);
+  if (parsed.length) {
+    inspire.next = parsed;
+    inspire.directions = parsed.slice();
+    inspire.degraded = false;
+    inspire.status = 'done';
+    inspire.error = '';
+    pushInspireRecent(inspire.text);
+  } else if (kind === 'done' && inspire.buffer.trim()) {
+    // 模型没按结构说：降级成纯文本卡 + 「直接生成」，流程照常往下走
+    inspire.directions = degradeInspireText(inspire.buffer);
+    inspire.degraded = true;
+    inspire.status = 'done';
+    inspire.error = '';
+    pushInspireRecent(inspire.text);
+  } else {
+    inspire.status = 'error';
+    inspire.error = message || '没拿到方向，可以重试';
+    // 已经出现的卡片保持不动，只多一条可重试的失败行
+  }
+  const go = $('inspireGo');
+  if (go) ui.busy(go, false);
+  paintInspireCards();
+  paintInspireGate();
+  if (inspire.status === 'error') toast(inspire.error, 'error');
+}
+
+async function ensureInspireSession(text) {
+  if (inspire.sessionId) return inspire.sessionId;
+  const created = await api.assistant.create({ title: `灵感方向 · ${text.slice(0, 12)}` });
+  const id = created && created.id ? String(created.id) : '';
+  if (!id) throw new Error('无法创建助手会话');
+  inspire.sessionId = id;
+  return id;
+}
+
+/**
+ * 生成三个方向。
+ * kind：new=新想法（开新会话）/ reroll=换一批（同输入换种子）/ retry=失败重试
+ */
+async function startInspireDirections(kind = 'new') {
+  if (inspire.status === 'running') {
+    toast('正在生成，稍等一下');
+    return;
+  }
+  const text = currentInspireText();
+  if (!text) {
+    const input = $('inspireInput');
+    if (input) input.focus();
+    toast('先写一句想法');
+    return;
+  }
+  inspire.text = text;
+  if (!inspireModelReady()) {
+    toast('未配置模型，先去设置接入对话模型', 'error');
+    openInspireModelsPage();
+    return;
+  }
+  if (!api.assistant || typeof api.assistant.send !== 'function') {
+    toast('助手尚未就绪，请稍后重试', 'error');
+    return;
+  }
+
+  // 换一批 / 重试用同一条会话（保留上下文差异很小），新想法另起一条，
+  // 免得历史列表里堆一串几乎相同的会话
+  if (kind === 'new') inspire.sessionId = '';
+  if (inspire.directions.length) {
+    inspire.history.push({
+      directions: inspire.directions,
+      degraded: inspire.degraded,
+      batch: inspire.batch,
+    });
+    if (inspire.history.length > 5) inspire.history.shift();
+  }
+  if (kind === 'reroll') inspire.seed += 1;
+  inspire.batch += 1;
+  inspire.status = 'running';
+  inspire.error = '';
+  inspire.buffer = '';
+  inspire.next = [];
+  // 上一批已经进了 history（可「回到上一批」），这里先清空旧卡：
+  // 否则流式替换时卡片会先少后多，看起来像闪了一下
+  inspire.directions = [];
+  inspire.degraded = false;
+  paintInspireCards();
+  paintInspireGate();
+  const go = $('inspireGo');
+  if (go) ui.busy(go, true, '生成中…');
+
+  clearTimeout(inspire.timer);
+  inspire.timer = setTimeout(() => {
+    if (inspire.status !== 'running') return;
+    finishInspire('timeout', '生成超时，可以重试');
+  }, INSPIRE_TIMEOUT_MS);
+
+  try {
+    const sessionId = await ensureInspireSession(text);
+    const result = await api.assistant.send({
+      sessionId,
+      projectId: (state.current && state.current.id) || undefined,
+      text: inspirePrompt(text, inspire.seed),
+      model: 'auto',
+      thinking: 'default',
+      // 只要一段 JSON，不该停下来等工具审批；manual 反而会把流程卡在「等待允许」
+      permission: 'auto',
+    });
+    if (!result || result.ok === false) throw new Error((result && result.error) || '发送失败');
+  } catch (err) {
+    finishInspire('error', `生成失败：${errText(err)}`);
+  }
+}
+
+/** Ctrl+Enter 捷径：跳过方向直接产出（真正的三件套在 P3，这里先把入口接好） */
+async function runInspireDirect(direction) {
+  const text = currentInspireText();
+  if (!text) {
+    const input = $('inspireInput');
+    if (input) input.focus();
+    toast('先写一句想法');
+    return;
+  }
+  const payload = direction || { title: '', logline: text, beats: [], output: '' };
+  const handler = inspire.onDirectGenerate
+    || (window.qfInspire && typeof window.qfInspire.onDirectGenerate === 'function' ? window.qfInspire.onDirectGenerate : null);
+  if (typeof handler === 'function') {
+    try {
+      const out = handler(payload, inspireContext());
+      if (out && typeof out.then === 'function') out.catch((err) => toast(`直接生成失败：${errText(err)}`, 'error'));
+    } catch (err) {
+      toast(`直接生成失败：${errText(err)}`, 'error');
+    }
+    return;
+  }
+  toast('「直接生成剧本 + 分镜」在下一步接入');
+}
+
+function inspireContext() {
+  return {
+    idea: inspire.text,
+    style: inspire.style,
+    duration: inspire.duration,
+    batch: inspire.batch,
+    seed: inspire.seed,
+    degraded: inspire.degraded,
+  };
+}
+
+/**
+ * 「选这个」：本轮只把方向交给宿主回调（P3 用它产出剧本 / 分镜 / 画布节点）。
+ * 回调签名：onPick(direction, context)
+ *   direction = { title, logline, beats: string[], output }
+ *   context   = { idea, style, duration, batch, seed, degraded }
+ */
+function pickInspireDirection(direction) {
+  const handler = inspire.onPick
+    || (window.qfInspire && typeof window.qfInspire.onPick === 'function' ? window.qfInspire.onPick : null);
+  if (typeof handler !== 'function') {
+    toast('已选中这个方向，「生成剧本 + 分镜」在下一步接入');
+    return;
+  }
+  try {
+    const out = handler(direction, inspireContext());
+    if (out && typeof out.then === 'function') out.catch((err) => toast(`选这个失败：${errText(err)}`, 'error'));
+  } catch (err) {
+    toast(`选这个失败：${errText(err)}`, 'error');
+  }
+}
+
+/* ══ 创意灵感入口（P3）：选中即产出三件套 ═══════════════════════════
+   为什么把三段拆成三条独立的段而不是一个大事务：剧本、分镜、画布失败的原因完全不同
+   （模型没按结构说 / 等待超时 / 写盘失败），串成一个大事务时任何一段失败都会把
+   已经写好的产出一起判死刑，用户看到的是「全没了」。所以每段自己落盘、自己记状态、
+   自己可重试，后一段不依赖前一段的内容——画布链路只用方向本身。 */
+
+/** 每段的等待上限：卡在「进行中」比给一句可重试的失败更难受 */
+const INSPIRE_ASK_TIMEOUT_MS = 60000;
+const INSPIRE_STEP_TEXT = { pending: '待处理', running: '进行中', done: '完成', failed: '失败' };
+
+/**
+ * 三件套的运行态。放模块级而不是挂在 DOM 上：切页会把 #inspireBar 搬到别的宿主，
+ * 空画布卡重建还会把节点摘掉，进度只要存在 DOM 里就会随一次重建归零。
+ * 状态在这里，paintInspireProgress 只负责按状态重画，因此「生成中离开再回来」不丢进度、也不重跑。
+ */
+const inspireRun = {
+  /** idle | running | done */
+  status: 'idle',
+  projectId: '',
+  sessionId: '',
+  direction: null,
+  context: null,
+  /** 结果条上的 N：取 board.json 的真实镜数，不拿模型说的镜数 */
+  shots: 0,
+  collapsed: false,
+  steps: ['script', 'board', 'canvas'].map((key) => ({
+    key,
+    label: { script: '剧本', board: '分镜', canvas: '画布' }[key],
+    status: 'pending',
+    error: '',
+    /** 同一段连续重试时用来丢弃过期结果，避免旧的一轮把新的一轮覆盖成失败 */
+    token: 0,
+  })),
+};
+
+function inspireRunStep(key) {
+  return inspireRun.steps.find((step) => step.key === key) || null;
+}
+
+function normalizeInspireDirection(direction, context) {
+  const dir = direction && typeof direction === 'object' ? direction : {};
+  const beats = Array.isArray(dir.beats)
+    ? dir.beats.map((beat) => String(beat == null ? '' : beat).trim()).filter(Boolean).slice(0, 3)
+    : [];
+  const ctx = context && typeof context === 'object' ? context : inspireContext();
+  return {
+    title: String(dir.title || '').trim(),
+    logline: String(dir.logline || '').trim() || String(ctx.idea || '').trim(),
+    beats,
+    output: String(dir.output || '').trim(),
+    idea: String(ctx.idea || '').trim(),
+    style: ctx.style || inspire.style,
+    duration: ctx.duration || inspire.duration,
+  };
+}
+
+/**
+ * 没有项目就先建一个。
+ * 不复用页面上的 createProject()：那个会弹 askText 取名，而这条路径的约定是「不打断、不弹窗」，
+ * 所以直接用默认名（想法前 12 字）建，建完顺手打开——后续三段都要落到这个项目目录里。
+ */
+async function ensureInspireProject(idea) {
+  if (state.current && state.current.id) return state.current;
+  const name = String(idea || '').trim().slice(0, 12) || '灵感草稿';
+  const meta = await api.createProject(name);
+  if (!meta || !meta.id) throw new Error('项目创建失败');
+  await loadProjects();
+  await openProject(meta.id);
+  toast(`已按这句想法建了项目：${meta.name || name}`);
+  return meta;
+}
+
+/* ── 助手会话：把一轮回复等成一段文本 ──
+   三件套里的剧本与分镜都要模型正文，而 api.assistant.send 只负责「发出去」，
+   正文与结束信号走 onRun 事件流。这里把「发 + 等这一轮结束」收成一个 Promise，
+   并且只认自己那条会话，避免和面板里的对话、方向卡的流式解析互相抢事件。 */
+let inspireAskPending = null;
+
+function inspireAsk(sessionId, text) {
+  if (!api.assistant || typeof api.assistant.send !== 'function') {
+    return Promise.reject(new Error('助手尚未就绪'));
+  }
+  return new Promise((resolve, reject) => {
+    const pending = { sessionId, buffer: '', done: false };
+    const settle = (error, content) => {
+      if (pending.done) return;
+      pending.done = true;
+      clearTimeout(timer);
+      if (inspireAskPending === pending) inspireAskPending = null;
+      if (error) reject(error);
+      else resolve(content);
+    };
+    const timer = setTimeout(() => settle(new Error('等待模型超时，可以重试这一段')), INSPIRE_ASK_TIMEOUT_MS);
+    // 事件监听在闭包外面，结算函数必须挂在 pending 上才能被那边取到
+    pending.settle = settle;
+    inspireAskPending = pending;
+    Promise.resolve(api.assistant.send({
+      sessionId,
+      projectId: inspireRun.projectId || (state.current && state.current.id) || undefined,
+      text,
+      model: 'auto',
+      thinking: 'default',
+      // 只要一段正文，不该停下来等工具审批；manual 会把流程卡在「等待允许」
+      permission: 'auto',
+    }))
+      .then((res) => {
+        if (!res || res.ok === false) settle(new Error((res && res.error) || '发送失败'));
+      })
+      .catch((err) => settle(err instanceof Error ? err : new Error(errText(err))));
+  });
+}
+
+(function listenInspireAsk() {
+  if (!api.assistant || typeof api.assistant.onRun !== 'function') return;
+  api.assistant.onRun((payload) => {
+    const pending = inspireAskPending;
+    if (!pending || pending.done) return;
+    const event = payload && (payload.event || payload);
+    if (!event || !event.type) return;
+    const sessionId = String((payload && payload.sessionId) || event.sessionId || '');
+    if (sessionId && sessionId !== pending.sessionId) return;
+    if (event.type === 'message.delta' || event.type === 'delta') {
+      pending.buffer += String(event.text == null ? '' : event.text);
+      return;
+    }
+    if (event.type === 'run.finished') {
+      const content = String(event.content || '') || pending.buffer;
+      if (event.status === 'error' || event.status === 'cancelled') {
+        pending.settle(new Error(content.trim().slice(0, 80) || '模型执行失败'));
+        return;
+      }
+      pending.settle(null, content);
+      return;
+    }
+    if (event.type === 'run.failed' || event.type === 'error') {
+      pending.settle(new Error(String(event.text || event.message || '模型执行失败')));
+    }
+  });
+})();
+
+async function ensureInspireRunSession(title) {
+  if (inspireRun.sessionId) return inspireRun.sessionId;
+  // 剧本与分镜必须同一条会话：分镜要接着剧本的上下文，换会话等于让模型重新猜一遍
+  const created = await api.assistant.create({
+    projectId: inspireRun.projectId || (state.current && state.current.id) || undefined,
+    title: `灵感产出 · ${String(title || '').slice(0, 16) || '未命名'}`,
+  });
+  const id = created && created.id ? String(created.id) : '';
+  if (!id) throw new Error('无法创建助手会话');
+  inspireRun.sessionId = id;
+  return id;
+}
+
+/* ── 三段各自的提示语 ──
+   措辞刻意避开两处前置解析，否则请求不会走到对话模型：
+     1) hermes 动作解析：命中「时长 / 生图 / 分镜脚本 / 导出」这类词会被当成时间线或出图指令直接派发；
+     2) 自动编排升级：命中「依次 / 拆成 / 先…再…最后」再加动作词，长消息会被升级成编排流程，
+        而编排需要项目工作区，在首页 / 空画布上直接失败。
+   所以这里不用「时长」用「几秒 / 片长」，不用「文生图」用「绘图模型」，不用「依次」「拆分镜」。 */
+function inspireScriptPrompt(dir) {
+  const style = dir.style === '自动' ? '不限' : dir.style;
+  const duration = dir.duration === '自动' ? '不限' : dir.duration;
+  return [
+    '只输出剧本正文，不要解释，也不要 Markdown 代码块。',
+    `想法：${dir.idea || dir.logline}`,
+    `方向：${dir.title || '未命名方向'}｜${dir.logline}`,
+    dir.beats.length ? `要点：${dir.beats.join('；')}` : '',
+    `风格：${style}；片长：${duration}`,
+    '格式：每场先一行场景标题（例如「场景 1 · 夜 · 便利店」），随后写人物、动作描述与台词。',
+    '总量控制在 6 到 10 个镜头能讲完，只写剧本正文。',
+  ].filter(Boolean).join('\n');
+}
+
+function inspireBoardPrompt(script) {
+  return [
+    '只输出 JSON 数组，不要解释，也不要 Markdown 代码块。',
+    '剧本正文：',
+    String(script || '').slice(0, 8000),
+    '按剧本顺序给出 6 到 12 个镜头，数组元素字段如下：',
+    'no(镜号数字)、scene(场次)、shotSize(景别，如 特写/中景/远景)、camera(机位与运镜)、',
+    'seconds(这个镜头占几秒，0.5-8 的数字)、visual(画面描述，写清人物位置与动作)、',
+    'dialogue(台词或旁白，没有就空串)、prompt(可直接给绘图模型的首帧提示词)。',
+  ].join('\n');
+}
+
+/** 找与 open 位置配平的方括号；返回 -1 表示还没闭合（流式截断或只是文本里的一个 [） */
+function matchInspireBracket(text, open) {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = open; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '[') depth += 1;
+    else if (ch === ']') {
+      depth -= 1;
+      if (!depth) return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * 从模型回复里取镜头数组。
+ * 为什么不是「首个 [ 到末个 ]」一刀切：助手在交付前缺跑校验时会再跑一轮并把两轮正文拼在一起
+ * （runtime.ts 的「补齐校验」），模型两轮说了同一段 JSON 时整段会重复一次，
+ * 一刀切会得到 `[…][…]` 这种非法 JSON。这里逐个配平括号试解析，取第一段合法的数组。
+ */
+function parseInspireShots(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return [];
+  const tryParse = (piece) => {
+    try {
+      const data = JSON.parse(piece);
+      if (Array.isArray(data)) return data;
+      if (data && Array.isArray(data.shots)) return data.shots;
+      if (data && Array.isArray(data.list)) return data.list;
+    } catch { /* 这一段不是合法 JSON，继续往后找 */ }
+    return null;
+  };
+  const whole = tryParse(text);
+  if (whole) return whole;
+  let index = text.indexOf('[');
+  while (index >= 0 && index < text.length) {
+    const close = matchInspireBracket(text, index);
+    if (close < 0) break;
+    const parsed = tryParse(text.slice(index, close + 1));
+    if (parsed) return parsed;
+    index = text.indexOf('[', close + 1);
+  }
+  const objStart = text.indexOf('{');
+  const objEnd = text.lastIndexOf('}');
+  if (objStart >= 0 && objEnd > objStart) {
+    const sliced = tryParse(text.slice(objStart, objEnd + 1));
+    if (sliced) return sliced;
+  }
+  return [];
+}
+
+/**
+ * 两轮回复一模一样时去掉重复的一半。
+ * 同上的「补齐校验」会让正文出现两次；完全相同的重复没有信息量，写进 script.md 只会让人以为生成坏了。
+ */
+function dedupeRepeatedInspireText(text) {
+  const body = String(text || '').trim();
+  if (body.length < 40) return body;
+  const half = body.length / 2;
+  if (!Number.isInteger(half)) return body;
+  return body.slice(0, half) === body.slice(half) ? body.slice(0, half).trim() : body;
+}
+
+async function produceInspireScript(step) {
+  const dir = inspireRun.direction;
+  const sessionId = await ensureInspireRunSession(dir.title || dir.logline);
+  const content = dedupeRepeatedInspireText(await inspireAsk(sessionId, inspireScriptPrompt(dir)));
+  if (!content) throw new Error('模型没有返回剧本正文');
+  await api.writeText(inspireRun.projectId, 'script.md', content + '\n');
+  step.note = `${content.length} 字`;
+}
+
+async function produceInspireBoard(step) {
+  const id = inspireRun.projectId;
+  // 分镜直接读刚落盘的 script.md：这样「重试这一段」也能拿到真实剧本，不依赖上一段的内存状态
+  const script = String(await api.readText(id, 'script.md') || '').trim();
+  if (!script) throw new Error('还没有剧本，先完成剧本这一段');
+  const sessionId = await ensureInspireRunSession(inspireRun.direction.title);
+  const content = await inspireAsk(sessionId, inspireBoardPrompt(script));
+  const list = parseInspireShots(content);
+  if (!list.length) {
+    const body = String(content || '');
+    throw new Error(`模型没有按结构返回镜头数组（${body.length} 字，结尾「${body.slice(-30)}」）`);
+  }
+  // 字段照现有 board.json 对齐（与剧本页「AI 拆解分镜」同一条 normalizeShot），不改数据结构
+  const rows = list.map((item, index) => normalizeShot(item || {}, index));
+  await api.writeText(id, 'board.json', JSON.stringify(rows, null, 2));
+  // 分镜页内存里的那份可能还是旧的：下次打开会 loadBoard 重读，这里只同步镜数给结果条
+  state.board = rows;
+  inspireRun.shots = rows.length;
+  step.note = `${rows.length} 镜`;
+}
+
+/** 画布页没显示时 getBoundingClientRect 全是 0，用窗口尺寸兜底，保证写进去的 view 仍是「居中」 */
+function inspireCanvasViewport() {
+  const el = $('cvViewport');
+  const rect = el ? el.getBoundingClientRect() : null;
+  return {
+    w: rect && rect.width > 160 ? rect.width : Math.max(720, Math.round(window.innerWidth * 0.7)),
+    h: rect && rect.height > 100 ? rect.height : Math.max(480, Math.round(window.innerHeight * 0.6)),
+  };
+}
+
+async function produceInspireCanvas(step) {
+  const id = inspireRun.projectId;
+  if (!id) throw new Error('没有项目');
+  const dir = inspireRun.direction;
+  let data = {};
+  try {
+    const raw = await api.readText(id, 'canvas.json');
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === 'object') data = parsed;
+  } catch { data = {}; }
+  const nodes = Array.isArray(data.nodes) ? data.nodes.slice() : [];
+  const edges = Array.isArray(data.edges) ? data.edges.slice() : [];
+  // 首镜提示词给「出图」节点：分镜还没产出时退回方向定位，链路本身不因此失败
+  let shotPrompt = '';
+  try {
+    const shots = JSON.parse(await api.readText(id, 'board.json') || '[]');
+    if (Array.isArray(shots) && shots[0]) shotPrompt = String(shots[0].prompt || shots[0].visual || '');
+  } catch { /* 没有分镜也能画链路 */ }
+
+  const stamp = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+  const ids = { text: `n${stamp}t`, image: `n${stamp}i`, video: `n${stamp}v` };
+  const widths = { text: 280, image: 280, video: 520 };
+  const gap = 60;
+  const totalW = widths.text + widths.image + widths.video + gap * 2;
+  const maxH = 240;
+  // 已有内容时整体落到它们下方，避免新链路盖住别人正在编辑的节点
+  const bottom = nodes.reduce((low, node) => Math.max(low, (Number(node.y) || 0) + (Number(node.h) || 200)), 0);
+  const y = nodes.length ? Math.round(bottom + 80) : 0;
+  const x0 = -Math.round(totalW / 2);
+  const z = Math.max(0, ...nodes.map((node) => Number(node.z) || 1));
+  const axis = [x0, x0 + widths.text + gap, x0 + widths.text + gap + widths.image + gap];
+  const visible = (node) => (typeof node.visible === 'boolean' ? node.visible : (node.visible = true));
+  const prompt = shotPrompt || dir.logline || dir.idea;
+
+  const textNode = {
+    id: ids.text,
+    type: 'text',
+    x: axis[0],
+    y,
+    w: widths.text,
+    h: 180,
+    z: z + 1,
+    text: [dir.title || dir.idea, dir.logline, ...dir.beats.map((beat, index) => `${index + 1}. ${beat}`)]
+      .filter(Boolean)
+      .join('\n'),
+  };
+  const imageNode = {
+    id: ids.image,
+    type: 'image',
+    title: '首帧出图',
+    prompt,
+    model: '',
+    ratio: '16:9',
+    quality: '2K',
+    count: 1,
+    style: '',
+    color: '',
+    comp: '',
+    refIds: [],
+    seed: '',
+    negative: '',
+    x: axis[1],
+    y,
+    w: widths.image,
+    h: 200,
+    z: z + 2,
+  };
+  const videoNode = {
+    id: ids.video,
+    type: 'video',
+    title: '成片镜头',
+    prompt,
+    ratio: '16:9',
+    duration: 10,
+    resolution: '1080P',
+    count: 1,
+    // 视频节点吃前一个出图节点的结果，所以 mode 固定 image（text 模式会变成纯文生视频）
+    mode: 'image',
+    engine: 'direct',
+    model: '',
+    style: '',
+    color: '',
+    comp: '',
+    rhythm: '',
+    camera: '',
+    move: '',
+    workflow: '',
+    workflowName: '',
+    frameRefIds: [ids.image],
+    x: axis[2],
+    y,
+    w: widths.video,
+    h: maxH,
+    z: z + 3,
+  };
+  [textNode, imageNode, videoNode].forEach(visible);
+  nodes.push(textNode, imageNode, videoNode);
+  edges.push(
+    { id: `e${stamp}a`, from: ids.text, to: ids.image },
+    { id: `e${stamp}b`, from: ids.image, to: ids.video },
+  );
+
+  // 链路中心对齐到视口中心：链路以 x=0 为中心排布，k=1 时 view 直接是「视口中心 - 链路中心」
+  const view = inspireCanvasViewport();
+  data.nodes = nodes;
+  data.edges = edges;
+  if (!Array.isArray(data.groups)) data.groups = [];
+  if (!data.mode) data.mode = 'free';
+  data.view = {
+    x: Math.round(view.w / 2),
+    y: Math.round(view.h / 2 - (y + maxH / 2)),
+    k: 1,
+  };
+  await api.writeText(id, 'canvas.json', JSON.stringify(data, null, 2));
+  // 画布若已经载入过这个项目，不会自己重读文件：显式 reload，打开画布时新节点一定在
+  if (window.mcodexCanvas && typeof window.mcodexCanvas.reload === 'function') {
+    Promise.resolve(window.mcodexCanvas.reload()).catch(() => {});
+  }
+  step.note = '3 个节点';
+}
+
+/** 跑一段：自己置状态、自己落盘、失败只标这一段，已完成的产出一个字都不动 */
+async function runInspireStep(key) {
+  const step = inspireRunStep(key);
+  if (!step || step.status === 'running') return;
+  if (!inspireRun.projectId) {
+    step.status = 'failed';
+    step.error = '还没有项目，先写一句想法重新开始';
+    paintInspireProgress();
+    return;
+  }
+  const token = step.token + 1;
+  step.token = token;
+  step.status = 'running';
+  step.error = '';
+  step.note = '';
+  paintInspireProgress();
+  try {
+    if (key === 'script') await produceInspireScript(step);
+    else if (key === 'board') await produceInspireBoard(step);
+    else await produceInspireCanvas(step);
+    if (step.token !== token) return;
+    step.status = 'done';
+  } catch (err) {
+    if (step.token !== token) return;
+    step.status = 'failed';
+    step.error = errText(err);
+    toast(`「${step.label}」没做完：${step.error}`, 'error');
+  }
+  paintInspireProgress();
+}
+
+/**
+ * 三件套主流程：onPick 与 onDirectGenerate 共用这一条。
+ * 顺序跑三段而不是并发：分镜要吃剧本、画布要读分镜的首帧提示词，并发只会互相等；
+ * 但每段一结束就重画进度，所以「每段完成即可点」是即时生效的，不必等全部结束。
+ */
+async function runInspirePipeline(direction, context) {
+  if (inspireRun.status === 'running') {
+    toast('正在产出，进度在入口下方');
+    return;
+  }
+  const dir = normalizeInspireDirection(direction, context);
+  if (!dir.idea && !dir.logline) {
+    toast('先写一句想法');
+    return;
+  }
+  inspireRun.status = 'running';
+  inspireRun.direction = dir;
+  inspireRun.context = context && typeof context === 'object' ? context : inspireContext();
+  inspireRun.shots = 0;
+  inspireRun.sessionId = '';
+  inspireRun.projectId = '';
+  inspireRun.collapsed = false;
+  inspireRun.steps.forEach((step) => {
+    step.status = 'pending';
+    step.error = '';
+    step.note = '';
+  });
+  paintInspireProgress();
+  try {
+    const project = await ensureInspireProject(dir.idea || dir.logline);
+    inspireRun.projectId = project.id;
+  } catch (err) {
+    inspireRun.steps.forEach((step) => {
+      step.status = 'failed';
+      step.error = '项目没建起来';
+    });
+    inspireRun.status = 'done';
+    paintInspireProgress();
+    toast(`项目没建起来：${errText(err)}`, 'error');
+    return;
+  }
+  for (const step of inspireRun.steps) {
+    await runInspireStep(step.key);
+  }
+  // 三段都到了终态（可能带失败段）：允许逐段重试，结果条按 board.json 的真实镜数给
+  inspireRun.status = 'done';
+  paintInspireProgress();
+}
+
+/** 结果条上的就地跳转：全部走助手的 openPage，不再让用户自己找侧栏 */
+function openInspireArtifact(key) {
+  const host = window.mcodexAssistantHost;
+  const page = key === 'script' ? 'script' : key === 'board' ? 'board' : 'canvas';
+  const projectId = inspireRun.projectId || (state.current && state.current.id) || undefined;
+  if (host && typeof host.openPage === 'function') {
+    Promise.resolve(host.openPage(page, { projectId })).catch((err) => toast(`打开失败：${errText(err)}`, 'error'));
+    return;
+  }
+  go(page);
+}
+
+/**
+ * 进度面板：完全由 inspireRun 投影出来。
+ * 每次切页回来都会重挂 #inspireBar，重挂后 syncInspireBar → 这里重画一次，
+ * 所以进度不依赖「谁还留在页面上」，也不会因为重挂就重跑一遍生成。
+ */
+function paintInspireProgress() {
+  const box = $('inspireProgress');
+  if (!box) return;
+  if (inspireRun.status === 'idle') {
+    box.hidden = true;
+    box.textContent = '';
+    return;
+  }
+  box.hidden = false;
+  box.textContent = '';
+
+  const head = document.createElement('div');
+  head.className = 'inspire-progress-head';
+  const title = document.createElement('span');
+  title.className = 'inspire-progress-title';
+  const finished = inspireRun.steps.filter((step) => step.status === 'done').length;
+  title.textContent = inspireRun.status === 'running'
+    ? `正在产出三件套（${finished}/3 完成）`
+    : `产出结果（${finished}/3 完成）`;
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'btn inspire-progress-toggle';
+  toggle.id = 'inspireProgressToggle';
+  toggle.textContent = inspireRun.collapsed ? '展开' : '收起';
+  toggle.setAttribute('aria-expanded', String(!inspireRun.collapsed));
+  toggle.onclick = () => {
+    inspireRun.collapsed = !inspireRun.collapsed;
+    paintInspireProgress();
+  };
+  head.append(title, toggle);
+  box.appendChild(head);
+  if (inspireRun.collapsed) return;
+
+  const list = document.createElement('ul');
+  list.className = 'inspire-steps';
+  list.id = 'inspireSteps';
+  inspireRun.steps.forEach((step) => {
+    const row = document.createElement('li');
+    row.className = `inspire-step is-${step.status}`;
+    row.dataset.step = step.key;
+    row.dataset.status = step.status;
+    const name = document.createElement('span');
+    name.className = 'inspire-step-name';
+    name.textContent = step.label;
+    const status = document.createElement('span');
+    status.className = 'inspire-step-state';
+    status.textContent = INSPIRE_STEP_TEXT[step.status] || step.status;
+    row.append(name, status);
+    if (step.note && step.status === 'done') {
+      const note = document.createElement('span');
+      note.className = 'inspire-step-note';
+      note.textContent = step.note;
+      row.appendChild(note);
+    }
+    if (step.status === 'failed') {
+      const why = document.createElement('span');
+      why.className = 'inspire-step-error';
+      why.textContent = step.error || '这一段没完成';
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'btn inspire-step-retry';
+      retry.dataset.act = 'retry';
+      retry.dataset.step = step.key;
+      retry.textContent = '重试这一段';
+      // 只重跑这一段：其它两段的产出和状态保持原样
+      retry.onclick = () => {
+        ui.busy(retry, true, '重试中…');
+        Promise.resolve(runInspireStep(step.key)).finally(() => ui.busy(retry, false));
+      };
+      row.append(why, retry);
+    } else if (step.status === 'done') {
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'btn inspire-step-open';
+      open.dataset.act = 'open';
+      open.dataset.step = step.key;
+      open.textContent = '打开';
+      open.onclick = () => openInspireArtifact(step.key);
+      row.appendChild(open);
+    }
+    list.appendChild(row);
+  });
+  box.appendChild(list);
+
+  if (inspireRun.status === 'done') {
+    const result = document.createElement('div');
+    result.className = 'inspire-result';
+    result.id = 'inspireResult';
+    const text = document.createElement('span');
+    text.className = 'inspire-result-text';
+    // N 取 board.json 的真实镜数：模型说「6 镜」但实际写出 8 条时以文件为准
+    text.textContent = inspireRun.shots ? `已生成 ${inspireRun.shots} 镜` : '分镜还没产出';
+    result.appendChild(text);
+    const acts = [
+      ['canvas', '打开画布'],
+      ['board', '打开分镜'],
+      ['script', '继续改剧本'],
+    ];
+    acts.forEach(([key, label]) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn inspire-result-act';
+      btn.dataset.act = `open-${key}`;
+      btn.textContent = label;
+      btn.onclick = () => openInspireArtifact(key);
+      result.appendChild(btn);
+    });
+    const canvasStep = inspireRunStep('canvas');
+    if (canvasStep && canvasStep.status === 'done') {
+      // 如实说清限制：画布节点是外部写盘追加的，画布的撤销栈里没有这一步
+      // （载入 canvas.json 时会被 reset 成基线），Ctrl+Z 回不到「没有这条链路」的状态
+      const hint = document.createElement('span');
+      hint.className = 'inspire-result-hint';
+      hint.id = 'inspireUndoHint';
+      hint.textContent = '画布节点是写盘追加的，撤销栈里没有这一步：要回退请删掉这条链路的 3 个节点';
+      result.appendChild(hint);
+    }
+    box.appendChild(result);
+  }
+}
+
+/** 切页时把同一个节点搬到对应宿主：三处入口因此永远是同一份状态 */
+function mountInspireForPage(page) {
+  if (page === 'home') {
+    const host = $('inspireHome');
+    if (host) renderInspireBar(host, { directGenerate: true });
+    return;
+  }
+  if (page === 'editor') {
+    const host = $('inspireEditor');
+    if (host) renderInspireBar(host, { directGenerate: true });
+    return;
+  }
+  if (page === 'canvas' && inspire.canvasOpen) {
+    // 画布上只有点过「✦ 说一句想法」才展开；没点过就不搬，免得把别处正在输入的内容搬进浮层
+    const host = $('cvInspireHost');
+    if (host && host.isConnected) renderInspireBar(host, { directGenerate: true });
+  }
+}
+
+/* 助手事件：只认自己那条会话，避免和面板里的对话互相污染 */
+(function listenInspireRuns() {
+  if (!api.assistant || typeof api.assistant.onRun !== 'function') return;
+  api.assistant.onRun((payload) => {
+    if (inspire.status !== 'running') return;
+    const event = payload && (payload.event || payload);
+    if (!event || !event.type) return;
+    const sessionId = String((payload && payload.sessionId) || event.sessionId || '');
+    if (!inspire.sessionId || sessionId !== inspire.sessionId) return;
+    if (event.type === 'message.delta' || event.type === 'delta') {
+      const piece = String(event.text == null ? '' : event.text);
+      if (!piece) return;
+      inspire.buffer += piece;
+      absorbInspireBuffer();
+      return;
+    }
+    if (event.type === 'run.finished') {
+      const content = String(event.content || '');
+      // 会话里可能被裁剪过事件，收尾时以完整内容为准
+      if (content.length > inspire.buffer.length) inspire.buffer = content;
+      finishInspire(event.status === 'error' ? 'error' : 'done', event.status === 'error' ? '生成失败，可以重试' : '');
+      return;
+    }
+    if (event.type === 'run.failed' || event.type === 'error') {
+      finishInspire('error', String(event.text || event.message || '生成失败，可以重试'));
+    }
+  });
+})();
+
+/** 给 canvas.js / P3 用的跨脚本约定（同 window.qfPrefs / window.qfThumbs 的用法） */
+window.qfInspire = {
+  render: renderInspireBar,
+  mount: renderInspireBar,
+  /** 空画布点「✦ 说一句想法」后展开：把同一个节点挂到画布宿主上 */
+  expand(host) {
+    inspire.canvasOpen = true;
+    return renderInspireBar(host);
+  },
+  isExpanded: () => inspire.canvasOpen,
+  /** P3：选中即产出的唯一入口——「选这个」与 Ctrl+Enter 走同一条流水线 */
+  onPick: (direction, context) => runInspirePipeline(direction, context),
+  onDirectGenerate: (direction, context) => runInspirePipeline(direction, context),
+  getState: () => ({ ...inspire, history: inspire.history.slice() }),
+  /** 三件套运行态：门禁脚本据此断言进度与结果条，不需要去翻 DOM 猜 */
+  getRun: () => ({
+    status: inspireRun.status,
+    projectId: inspireRun.projectId,
+    shots: inspireRun.shots,
+    steps: inspireRun.steps.map((step) => ({ key: step.key, status: step.status, error: step.error })),
+  }),
+};
+
+function initInspire() {
+  loadInspireRecent();
+  const host = $('inspireHome');
+  if (host) renderInspireBar(host, { directGenerate: true });
+}
+
 async function startFromHome() {
   const prompt = $('homePrompt').value.trim();
   if (!prompt) return toast('先写一句想拍的剧');
@@ -6367,6 +7858,8 @@ renderIgTemplates();
   renderRoles();
   refreshUsage();
   updateAgentCtx();
+  // 灵感入口的能力门控依赖 hasKey，所以等 info 落地后再挂，避免先闪一下「未配置模型」
+  initInspire();
 })();
 
 /* ── 预设与模板（对齐参照画布） ── */

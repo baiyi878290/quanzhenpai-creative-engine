@@ -2478,6 +2478,101 @@
   .skin-hint{font-size:var(--fs-sm);color:var(--muted);margin-top:3px;line-height:1.45}
   .skin-on{position:absolute;right:9px;top:9px;display:none;font-size:var(--fs-2xs);color:var(--gold-ink);border:1px solid rgba(var(--tint),.4);border-radius:999px;padding:1px 6px}
   .skin-card.on .skin-on{display:block}
+
+  /* ── 创意灵感入口（P1/P2）──
+     三处入口共用同一个 #inspireBar 节点，样式只写一份：宿主给宽度，这里只做
+     自适应排布（窄列自动竖排卡片），所以不写死栅格列宽，也不新建色板。 */
+  .inspire-slot{display:block}
+  #inspireHome{max-width:940px;margin:0 0 var(--space-8)}
+  #inspireEditor{padding: var(--space-4) var(--space-4) 0;border-bottom:1px solid var(--border)}
+  .inspire-bar{display:flex;flex-direction:column;gap: var(--space-4);padding: var(--space-5) var(--space-6);
+    border:1px solid var(--border);border-radius:var(--r-card);background:var(--card)}
+  .inspire-bar[hidden]{display:none}
+  .inspire-row{display:flex;align-items:center;gap: var(--space-4);flex-wrap:wrap;row-gap: var(--space-4)}
+  .inspire-mark{flex:none;font-size: var(--fs-lg);line-height:1;color:var(--accent)}
+  .inspire-input{flex:1 1 200px;min-width:0;background:var(--field-bg);border:1px solid var(--field-border);
+    border-radius:var(--r-ctrl);padding: var(--space-4) var(--space-5);color:var(--text);
+    font-size: var(--fs-md);font-family:inherit;outline:none;
+    transition:border-color var(--dur-fast) var(--ease),box-shadow var(--dur-fast) var(--ease)}
+  .inspire-input::placeholder{color:var(--muted)}
+  .inspire-input:focus{border-color:var(--accent-strong);box-shadow:0 0 0 3px var(--ring)}
+  .inspire-pick{display:inline-flex;align-items:center;gap: var(--space-2);flex:none;font-size: var(--fs-sm);color:var(--muted)}
+  .inspire-pick select{background:var(--field-bg);border:1px solid var(--field-border);border-radius:var(--r-sm);
+    color:var(--sub);font-size: var(--fs-sm);padding: var(--space-2) var(--space-3);outline:none;font-family:inherit}
+  .inspire-pick select:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+  .inspire-go{flex:none;white-space:nowrap}
+  /* 未配置模型：置灰但仍可点——点一下直接去配置，比 disabled 更少一次「点了没反应」 */
+  .inspire-go.is-gated{opacity:.5;filter:grayscale(1);cursor:not-allowed}
+  .inspire-note{align-self:flex-start;padding:0;border:0;background:none;cursor:pointer;
+    color:var(--warning-ink);font-size: var(--fs-sm);text-decoration:underline dotted;text-underline-offset:3px}
+  .inspire-note[hidden]{display:none}
+  .inspire-note:hover{color:var(--accent-ink)}
+  .inspire-examples,.inspire-recent{display:flex;align-items:center;flex-wrap:wrap;gap: var(--space-3)}
+  .inspire-examples[hidden],.inspire-recent[hidden]{display:none}
+  .inspire-recent{font-size: var(--fs-sm);color:var(--muted)}
+  .inspire-recent-label{flex:none;color:var(--muted)}
+  .inspire-chip{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+    border:1px solid var(--border);border-radius:999px;padding: var(--space-2) var(--space-5);
+    background:var(--card-hi);color:var(--sub);font-size: var(--fs-sm);
+    transition:border-color var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease)}
+  .inspire-chip:hover{border-color:var(--accent-line);color:var(--text)}
+  .inspire-recent .inspire-chip{background:none;color:var(--muted)}
+  .inspire-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap: var(--space-5)}
+  .inspire-cards[hidden]{display:none}
+  .inspire-card{display:flex;flex-direction:column;gap: var(--space-3);min-width:0;
+    padding: var(--space-5) var(--space-6);border:1px solid var(--border);border-radius:var(--r-card);background:var(--card-hi)}
+  .inspire-card.is-degraded{border-style:dashed}
+  .inspire-card-title{font-size: var(--fs-md);font-weight:600;color:var(--text)}
+  .inspire-card-logline{font-size: var(--fs-base);line-height:1.6;color:var(--sub)}
+  .inspire-beats{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap: var(--space-1);
+    font-size: var(--fs-sm);line-height:1.6;color:var(--muted)}
+  .inspire-beats li{display:flex;gap: var(--space-3)}
+  .inspire-beats li::before{content:'·';flex:none;color:var(--accent)}
+  .inspire-card-output{font-size: var(--fs-sm);color:var(--accent-ink)}
+  .inspire-card-acts{display:flex;flex-wrap:wrap;gap: var(--space-3);margin-top:auto;padding-top: var(--space-3)}
+  .inspire-card-acts .btn{flex:none;padding: var(--space-2) var(--space-5);font-size: var(--fs-sm)}
+  .inspire-foot{grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap: var(--space-4);padding-top: var(--space-2)}
+  .inspire-foot-hint{margin-right:auto;font-size: var(--fs-sm);color:var(--muted)}
+  .inspire-foot .btn{padding: var(--space-2) var(--space-5);font-size: var(--fs-sm)}
+  /* 编辑器列只有 348px：卡片再挤一行会截字，统一竖排，示例只留一行内滚动 */
+  #inspireEditor .inspire-bar{padding:0;border:0;background:none}
+  #inspireEditor .inspire-cards{grid-template-columns:1fr}
+  /* 三件套进度（P3）：三段各一行，失败行会多一条原因 + 「重试这一段」，
+     所以行内用 flex-wrap，窄列（编辑器 348px）下原因换行而不是把按钮挤出去 */
+  .inspire-progress{display:flex;flex-direction:column;gap: var(--space-3);padding-top: var(--space-4);
+    border-top:1px solid var(--border)}
+  .inspire-progress[hidden]{display:none}
+  .inspire-progress-head{display:flex;align-items:center;gap: var(--space-4)}
+  .inspire-progress-title{margin-right:auto;font-size: var(--fs-sm);color:var(--muted)}
+  .inspire-progress-toggle{padding: var(--space-1) var(--space-4);font-size: var(--fs-2xs)}
+  .inspire-steps{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap: var(--space-2)}
+  .inspire-step{display:flex;align-items:center;flex-wrap:wrap;gap: var(--space-3);
+    padding: var(--space-2) var(--space-4);border:1px solid var(--border);border-radius:var(--r-sm);background:var(--card-hi)}
+  .inspire-step-name{font-size: var(--fs-sm);color:var(--text);font-weight:600}
+  .inspire-step-state{font-size: var(--fs-2xs);color:var(--muted)}
+  .inspire-step-note{font-size: var(--fs-2xs);color:var(--muted)}
+  .inspire-step.is-running{border-color:var(--accent-line)}
+  .inspire-step.is-running .inspire-step-state{color:var(--accent-ink)}
+  .inspire-step.is-done .inspire-step-state{color:var(--success-ink)}
+  .inspire-step.is-failed{border-color:var(--danger-line)}
+  .inspire-step.is-failed .inspire-step-state{color:var(--danger-ink)}
+  .inspire-step-error{flex:1 1 100%;font-size: var(--fs-2xs);line-height:1.5;color:var(--muted)}
+  .inspire-step .btn{padding: var(--space-1) var(--space-4);font-size: var(--fs-2xs);margin-left:auto}
+  .inspire-result{display:flex;align-items:center;flex-wrap:wrap;gap: var(--space-3);
+    padding-top: var(--space-2)}
+  .inspire-result-text{font-size: var(--fs-sm);color:var(--text);font-weight:600}
+  .inspire-result-act{padding: var(--space-2) var(--space-5);font-size: var(--fs-sm)}
+  .inspire-result-hint{flex:1 1 100%;font-size: var(--fs-2xs);line-height:1.5;color:var(--muted)}
+  /* 空画布入口：三张起步卡下面补一行，点开才展开输入行 */
+  .cv-inspire{grid-column:1/-1;display:flex;flex-direction:column;gap: var(--space-4);pointer-events:auto}
+  .cv-inspire-entry{width:100%;padding: var(--space-4) var(--space-5);cursor:pointer;text-align:center;
+    border:1px dashed var(--cv-border);border-radius:10px;background:var(--cv-panel-veil);color:var(--cv-text-dim);font-size: var(--fs-base)}
+  .cv-inspire-entry:hover{color:var(--cv-text);border-color:var(--cv-accent)}
+  .cv-inspire-entry[hidden]{display:none}
+  .cv-inspire-host{width:100%}
+  .cv-inspire-host[hidden]{display:none}
+  .cv-inspire .inspire-bar{background:var(--cv-panel-veil);border-color:var(--cv-border)}
+  .cv-inspire .inspire-cards{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
 </style>
 <link rel="stylesheet" href="./assistant.css" />
 <!-- 助手 C 组 UX 增补：只补新类，不改 assistant.css 里既有规则（放在其后面，新增类的同名覆盖也有序） -->
@@ -2680,6 +2775,13 @@
           </div>
           <div class="pills" id="homePills"></div>
         </div>
+      </div>
+
+      <!-- 创意灵感统一入口的首页挂载点：最近项目之上，进来第一眼就是「一句话想法」 -->
+      <div class="inspire-slot" id="inspireHome">
+        <!-- 三处入口（首页 / 创作编辑器 / 空画布）共用这一个节点：
+             切页时由 studio.js 搬过去，内容全由模块状态投影，避免三份输入行各自漂移 -->
+        <div id="inspireBar" class="inspire-bar" hidden></div>
       </div>
 
       <div class="row-head">
@@ -4901,6 +5003,8 @@
         </div>
         <div class="col">
           <div class="col-head">创作对话</div>
+          <!-- 创意灵感入口的编辑器挂载点：对话列顶部，#edTask 上方 -->
+          <div class="inspire-slot" id="inspireEditor"></div>
           <div class="chat" id="edChat"></div>
           <div id="ask-bar">
             <div class="q" id="askQ"></div>

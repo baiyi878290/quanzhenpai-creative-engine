@@ -7087,6 +7087,34 @@
         action: { label: card.title, primary: true, onClick: card.run },
       }));
     });
+    /* 灵感入口：空画布上再给一条更短的路——一句想法直接出三个方向。
+       这里只放入口按钮与宿主，输入行与生成逻辑都在 studio.js 的 renderInspireBar，
+       三处入口共用同一份状态；画布不复制一份输入逻辑，避免行为漂移。 */
+    const entry = document.createElement('div');
+    entry.className = 'cv-inspire';
+    const entryBtn = document.createElement('button');
+    entryBtn.type = 'button';
+    entryBtn.id = 'cvInspireEntry';
+    entryBtn.className = 'cv-inspire-entry';
+    entryBtn.textContent = '✦ 说一句想法';
+    const slot = document.createElement('div');
+    slot.id = 'cvInspireHost';
+    slot.className = 'cv-inspire-host';
+    slot.hidden = true;
+    entryBtn.onclick = () => {
+      if (!window.qfInspire || typeof window.qfInspire.expand !== 'function') return;
+      slot.hidden = false;
+      entryBtn.hidden = true;
+      window.qfInspire.expand(slot);
+    };
+    entry.append(entryBtn, slot);
+    host.appendChild(entry);
+    // 上一轮已经展开过（例如从别的页切回空画布）：直接挂到新的宿主上，省一次点击
+    if (window.qfInspire && typeof window.qfInspire.isExpanded === 'function' && window.qfInspire.isExpanded()) {
+      slot.hidden = false;
+      entryBtn.hidden = true;
+      window.qfInspire.expand(slot);
+    }
     host.classList.add('show');
   }
 

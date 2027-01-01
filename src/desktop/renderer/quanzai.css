@@ -517,3 +517,119 @@ body {
   color: var(--qz-dim);
   font-size: 12px;
 }
+
+/* ── P2：符号搜索 ── */
+.qz-sym {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--qz-line);
+}
+
+.qz-symbols {
+  max-height: 150px;
+  overflow: auto;
+}
+
+.qz-symbol {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  padding: 3px 6px;
+  border-radius: 4px;
+  color: var(--qz-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.qz-symbol:hover {
+  background: var(--qz-panel);
+}
+
+.qz-symbol-kind {
+  color: var(--qz-dim);
+  font-size: 11px;
+}
+
+.qz-symbol-path {
+  margin-left: auto;
+  color: var(--qz-dim);
+  font-size: 11px;
+}
+
+/* ── P2：编辑器与行内补全 ── */
+.qz-editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  border-bottom: 1px solid var(--qz-line);
+}
+
+.qz-editor-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--qz-line);
+}
+
+.qz-editor-path {
+  flex: 1;
+  overflow: hidden;
+  color: var(--qz-text);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qz-editor-area {
+  flex: 1;
+  min-height: 120px;
+  padding: 10px;
+  border: 0;
+  background: var(--qz-bg);
+  color: var(--qz-text);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  resize: none;
+  outline: none;
+}
+
+.qz-preview {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 6px 10px;
+  border-top: 1px dashed var(--qz-line);
+  background: var(--qz-panel);
+}
+
+.qz-preview-body {
+  flex: 1;
+  max-height: 120px;
+  margin: 0;
+  overflow: auto;
+  color: var(--qz-add);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+.qz-preview-acts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.qz-editor-foot {
+  padding: 4px 10px;
+  border-top: 1px solid var(--qz-line);
+}
+
+.qz-hint {
+  color: var(--qz-dim);
+  font-size: 11px;
+}

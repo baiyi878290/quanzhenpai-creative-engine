@@ -105,4 +105,57 @@ export class PluginStore {
   active(): PluginEntry[] {
     return this.list().filter((entry) => entry.status === 'ok' && entry.enabled && (entry.manifest?.capabilities?.tools?.length ?? 0) > 0);
   }
+
+  /**
+   * 从本地目录安装（P2 的「本地市场」：不联网，只认目录）。
+   *
+   * 顺序固定成「先验后用」：源目录必须有自己的 plugin.json 且能过校验 → 目标目录不能重名 →
+   * 才复制。复制到临时目录再改名，避免装到一半留下半个插件把自己搞成 invalid。
+   */
+  installFrom(sourceDir: string, opts: { overwrite?: boolean } = {}): PluginInstallResult {
+    const src = path.resolve(sourceDir);
+    const manifestFile = path.join(src, 'plugin.json');
+    if (!fs.existsSync(manifestFile)) return { ok: false, errors: [`源目录里没有 plugin.json：${src}`] };
+
+    let raw: unknown;
+    try {
+      raw = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+    } catch (err) {
+      return { ok: false, errors: [`plugin.json 不是合法 JSON：${(err as Error).message}`] };
+    }
+    const checked = validateManifest(raw);
+    if (!checked.ok || !checked.manifest) return { ok: false, errors: checked.errors };
+
+    const manifest = checked.manifest;
+    this.ensureDir();
+    const target = path.join(this.opts.pluginsDir, manifest.id);
+    if (fs.existsSync(target) && !opts.overwrite) {
+      return { ok: false, errors: [`已存在同名插件：${manifest.id}（如需覆盖请显式指定 overwrite）`], id: manifest.id };
+    }
+
+    const staging = `${target}.installing-${process.pid}`;
+    try {
+      fs.rmSync(staging, { recursive: true, force: true });
+      fs.cpSync(src, staging, { recursive: true });
+      if (fs.existsSync(target)) fs.rmSync(target, { recursive: true, force: true });
+      fs.renameSync(staging, target);
+    } catch (err) {
+      try {
+        fs.rmSync(staging, { recursive: true, force: true });
+      } catch {
+        // 暂存目录清不掉也不影响结论，错误已经带回去了
+      }
+      return { ok: false, errors: [`复制失败：${(err as Error).message}`], id: manifest.id };
+    }
+
+    const installed = this.list().find((entry) => entry.id === manifest.id) ?? null;
+    return { ok: true, errors: [], id: manifest.id, entry: installed };
+  }
+}
+
+export interface PluginInstallResult {
+  ok: boolean;
+  errors: string[];
+  id?: string;
+  entry?: PluginEntry | null;
 }

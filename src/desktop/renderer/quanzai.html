@@ -28,6 +28,10 @@
           <button id="qzRefreshTree" class="qz-mini" title="刷新">刷新</button>
         </div>
         <div id="qzTree" class="qz-tree"></div>
+        <div class="qz-sym">
+          <input id="qzSymbolInput" class="qz-input-line" placeholder="搜符号：函数 / 类名" />
+          <div id="qzSymbolList" class="qz-symbols"></div>
+        </div>
         <div class="qz-col-head qz-col-head-gap">
           <span>会话</span>
           <button id="qzNewSession" class="qz-mini" title="新建会话">新建</button>
@@ -36,6 +40,26 @@
       </aside>
 
       <section class="qz-col qz-chat">
+        <div id="qzEditor" class="qz-editor qz-hidden">
+          <div class="qz-editor-bar">
+            <span id="qzEditorPath" class="qz-editor-path">未打开文件</span>
+            <span id="qzEditorMode" class="qz-status"></span>
+            <button id="qzComplete" class="qz-mini" title="按光标位置请求补全（Ctrl+Enter）">补全</button>
+            <button id="qzStage" class="qz-mini" title="把当前内容放进待确认队列">存入补丁</button>
+            <button id="qzEditorClose" class="qz-mini">返回对话</button>
+          </div>
+          <textarea id="qzEditorArea" class="qz-editor-area" spellcheck="false"></textarea>
+          <div id="qzPreview" class="qz-preview qz-hidden">
+            <pre id="qzPreviewBody" class="qz-preview-body"></pre>
+            <div class="qz-preview-acts">
+              <button id="qzPreviewAccept" class="qz-mini">插入（Tab）</button>
+              <button id="qzPreviewDiscard" class="qz-mini">丢弃</button>
+            </div>
+          </div>
+          <div class="qz-editor-foot">
+            <span id="qzEditorHint" class="qz-hint">Ctrl+Enter 请求补全 · Tab 插入预览</span>
+          </div>
+        </div>
         <div id="qzMessages" class="qz-messages"></div>
         <div class="qz-composer">
           <textarea id="qzInput" class="qz-input" placeholder="描述你要做的事，例如：把 utils.ts 里的时间格式化改成支持时区"></textarea>
@@ -85,6 +109,7 @@
         </label>
         <div class="qz-plugins-head">
           <span>插件</span>
+          <button id="qzPluginsInstall" class="qz-mini">从本地安装</button>
           <button id="qzPluginsDir" class="qz-mini">打开插件目录</button>
         </div>
         <div id="qzPlugins" class="qz-plugins"></div>

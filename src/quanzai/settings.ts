@@ -13,6 +13,15 @@ export interface QzSettings {
   llm: QzLlmConfig;
   /** 记录首次从哪个应用导入了连接信息；非空后不再自动导入，避免覆盖用户后来的修改 */
   importedFrom?: string;
+  /** 行内补全的能力探测结果：确认不支持后就不再每次白打一次 FIM 请求 */
+  completion?: QzCompletionState;
+}
+
+export interface QzCompletionState {
+  /** null 表示还没探测过 */
+  fimSupported: boolean | null;
+  checkedAt: string;
+  reason: string;
 }
 
 /** 对外可见的设置（apiKey 只给打码串，不把原文递给渲染层） */
@@ -34,6 +43,16 @@ export function settingsPath(dir: string): string {
   return path.join(dir, 'settings.json');
 }
 
+function normalizeCompletion(raw: unknown): QzCompletionState {
+  const value = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const supported = value.fimSupported;
+  return {
+    fimSupported: typeof supported === 'boolean' ? supported : null,
+    checkedAt: typeof value.checkedAt === 'string' ? value.checkedAt : '',
+    reason: typeof value.reason === 'string' && value.reason ? value.reason : '尚未探测',
+  };
+}
+
 function normalizeLlm(raw: unknown): QzLlmConfig {
   const llm = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const baseUrl = typeof llm.baseUrl === 'string' && llm.baseUrl.trim() ? llm.baseUrl.trim() : DEFAULT_LLM.baseUrl;
@@ -49,13 +68,13 @@ function normalizeLlm(raw: unknown): QzLlmConfig {
 
 export function readQzSettings(dir: string): QzSettings {
   const file = settingsPath(dir);
-  if (!fs.existsSync(file)) return { llm: { ...DEFAULT_LLM } };
+  if (!fs.existsSync(file)) return { llm: { ...DEFAULT_LLM }, completion: normalizeCompletion(null) };
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
-    return { ...raw, llm: normalizeLlm(raw.llm) } as QzSettings;
+    return { ...raw, llm: normalizeLlm(raw.llm), completion: normalizeCompletion(raw.completion) } as QzSettings;
   } catch {
     // 文件损坏时不抛错也不删用户数据，回退默认值；下次保存会整体重写
-    return { llm: { ...DEFAULT_LLM } };
+    return { llm: { ...DEFAULT_LLM }, completion: normalizeCompletion(null) };
   }
 }
 
@@ -65,6 +84,7 @@ export function writeQzSettings(dir: string, patch: Partial<QzSettings>): QzSett
     ...current,
     ...patch,
     llm: normalizeLlm({ ...current.llm, ...(patch.llm ?? {}) }),
+    completion: patch.completion ? normalizeCompletion(patch.completion) : current.completion,
   };
   fs.mkdirSync(dir, { recursive: true });
   const file = settingsPath(dir);

@@ -8,12 +8,14 @@ import { chat, type ChatMessage } from '../llm.js';
 import { toolsFor } from '../tools/index.js';
 import type { AgentTool } from '../tools/types.js';
 import { PatchQueue, type PatchEntry } from './patchQueue.js';
+import { Completer, type FimState } from './complete.js';
 import { PluginHost, PluginStore, pluginTools } from './plugins/index.js';
 import { QzRuntime, type QzPatchView, type QzRunEvent } from './runtime.js';
 import { QzSessionStore } from './sessions.js';
 import { importLlmFromQuanFrame, publicSettings, readQzSettings, writeQzSettings, type QzLlmConfig } from './settings.js';
 import { TeamStore, type QzTeamState } from './team.js';
 import { createTeamWindow } from './teamWindow.js';
+import { SymbolStore } from './symbols.js';
 import { runVerify, preflightVerify, verifyRepairPrompt } from './verify.js';
 import { detectProject, readFileSafe, readTree } from './workspace.js';
 
@@ -34,6 +36,7 @@ let win: BrowserWindow | null = null;
 let workspaceRoot: string | null = null;
 let queue: PatchQueue | null = null;
 let runtime: QzRuntime | null = null;
+let symbolStore: SymbolStore | null = null;
 
 const sessions = new QzSessionStore(SESSION_DIR);
 
@@ -135,7 +138,22 @@ function bindWorkspace(root: string): void {
   runtime?.cancelAll();
   queue = new PatchQueue(root);
   workspaceRoot = root;
+  symbolStore = new SymbolStore(root);
   runtime = makeRuntime(readQzSettings(USER_DATA).llm, root, queue);
+}
+
+/** 补全能力探测结果：存在 settings.json 里，确认不支持后不再每次白打 FIM 请求 */
+function fimProbe(): FimState {
+  const state = readQzSettings(USER_DATA).completion;
+  if (!state) return { supported: null, checkedAt: '', reason: '尚未探测' };
+  return { supported: state.fimSupported, checkedAt: state.checkedAt, reason: state.reason };
+}
+
+function persistProbe(probe: FimState): void {
+  if (!probe.checkedAt || probe.supported === null) return;
+  writeQzSettings(USER_DATA, {
+    completion: { fimSupported: probe.supported, checkedAt: probe.checkedAt, reason: probe.reason },
+  });
 }
 
 function createWindow(): void {
@@ -240,13 +258,19 @@ function registerIpc(): void {
     if (!stat.isDirectory()) throw new Error(`不是目录：${dir}`);
     bindWorkspace(root);
     const project = detectProject(root);
-    return {
+    const opened = {
       root,
       name: path.basename(root),
       kinds: project.kinds,
       testCommand: project.testCommand,
       tree: readTree(root, '.', 1),
     };
+    // 工作区可能不是从「打开文件夹」进来的（脚本、门禁、将来的会话恢复），
+    // 广播一次让所有窗口自己刷新树与会话，避免界面停在旧状态
+    for (const target of BrowserWindow.getAllWindows()) {
+      if (!target.isDestroyed()) target.webContents.send('qz:workspace:changed', opened);
+    }
+    return opened;
   });
 
   register('qz:workspace:tree', (_event: unknown, payload: unknown) => {
@@ -336,6 +360,43 @@ function registerIpc(): void {
     };
   });
 
+  /** 符号搜索：轻量索引，回答「这个函数定义在哪个文件第几行」 */
+  register('qz:symbols:search', (_event: unknown, payload: unknown) => {
+    if (!workspaceRoot || !symbolStore) throw new Error('还没有打开工作区');
+    const input = (payload ?? {}) as { query?: string; limit?: number };
+    const query = String(input.query ?? '').trim();
+    if (!query) return { hits: [], files: 0, truncated: false };
+    const limit = Number.isFinite(Number(input.limit)) ? Math.min(Math.max(Number(input.limit), 1), 200) : 50;
+    return symbolStore.search(query, limit);
+  });
+
+  /**
+   * 行内补全：FIM 优先，模型不支持就降级为上下文补全，
+   * 并把探测结果落盘，下次不再白打一次 404。
+   */
+  register('qz:complete:request', async (_event: unknown, payload: unknown) => {
+    const input = requireFields(payload, ['rel', 'prefix', 'suffix']) as { rel: string; prefix: string; suffix: string };
+    const rel = String(input.rel ?? '').trim();
+    const prefix = String(input.prefix ?? '');
+    const suffix = String(input.suffix ?? '');
+    if (!rel) throw new Error('缺少文件路径');
+    if (prefix.length + suffix.length > 40000) throw new Error('文件片段过长：把光标放到需要补全的位置附近再试');
+    const { llm } = readQzSettings(USER_DATA);
+    if (!llm.apiKey) throw new Error('还没有配置模型：点右上角「设置」填好 Base URL 与 API Key 再试');
+    const completer = new Completer({ llm, probe: fimProbe(), timeoutMs: 20000 });
+    const outcome = await completer.run({ relPath: rel, prefix, suffix });
+    persistProbe(outcome.probe);
+    return outcome;
+  });
+
+  /** 编辑器内容入待审队列：与 agent 写文件同一条路径，仍然先审后落盘 */
+  register('qz:file:stage', (_event: unknown, payload: unknown) => {
+    const input = requireFields(payload, ['rel', 'content']) as { rel: string; content: string };
+    if (!queue) throw new Error('还没有打开工作区');
+    const entry = queue.stageWrite(queue.resolveTarget(String(input.rel)), String(input.content ?? ''));
+    return { staged: { id: entry.id, relPath: entry.relPath, kind: entry.kind }, patches: patchViews() };
+  });
+
   register('qz:plugins:list', () => pluginList());
 
   register('qz:plugins:toggle', (_event: unknown, payload: unknown) => {
@@ -351,6 +412,27 @@ function registerIpc(): void {
     pluginStore.ensureDir();
     const error = await shell.openPath(pluginStore.dir);
     return { dir: pluginStore.dir, error: error || null };
+  });
+
+  /** 本地安装：只认本地目录，不联网（P2 的「本地市场」范围） */
+  register('qz:plugins:install', (_event: unknown, payload: unknown) => {
+    const input = (payload ?? {}) as { dir?: string; overwrite?: boolean };
+    const dir = String(input.dir ?? '').trim();
+    if (!dir) throw new Error('缺少源目录');
+    const result = pluginStore.installFrom(dir, { overwrite: input.overwrite === true });
+    if (result.ok) rebuildRuntime();
+    return result;
+  });
+
+  register('qz:plugins:pickInstall', async () => {
+    const picked = await dialog.showOpenDialog({
+      title: '选择插件目录（需包含 plugin.json）',
+      properties: ['openDirectory'],
+    });
+    if (picked.canceled || !picked.filePaths.length) return { canceled: true, ok: false, errors: [] };
+    const result = pluginStore.installFrom(picked.filePaths[0]);
+    if (result.ok) rebuildRuntime();
+    return { canceled: false, ...result };
   });
 
   // ── 团队工作台 ──

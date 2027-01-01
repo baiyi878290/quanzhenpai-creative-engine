@@ -80,6 +80,8 @@
     "verify:quanzai-team-shell": "node scripts/verify-quanzai-team-shell.mjs",
     "verify:quanzai-p1": "tsx scripts/verify-quanzai-p1.mjs",
     "verify:quanzai-p1-shell": "node scripts/verify-quanzai-p1-shell.mjs",
+    "verify:quanzai-p2": "tsx scripts/verify-quanzai-p2.mjs",
+    "verify:quanzai-p2-shell": "node scripts/verify-quanzai-p2-shell.mjs",
     "verify:quanzai-plugins": "tsx scripts/verify-quanzai-plugins.mjs"
   },
   "build": {

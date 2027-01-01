@@ -11,6 +11,11 @@ const api = {
   workspaceChoose: () => ipcRenderer.invoke('qz:workspace:choose'),
   workspaceOpen: (path: string) => ipcRenderer.invoke('qz:workspace:open', { path }),
   workspaceTree: (rel: string) => ipcRenderer.invoke('qz:workspace:tree', { rel }),
+  onWorkspaceChanged: (cb: (payload: Record<string, unknown>) => void) => {
+    const listener = (_event: unknown, payload: Record<string, unknown>) => cb(payload);
+    ipcRenderer.on('qz:workspace:changed', listener);
+    return () => ipcRenderer.removeListener('qz:workspace:changed', listener);
+  },
   workspaceRead: (rel: string) => ipcRenderer.invoke('qz:workspace:file:read', { rel }),
 
   sessionList: () => ipcRenderer.invoke('qz:session:list'),
@@ -29,9 +34,17 @@ const api = {
   // 一键验证：跑项目测试命令；失败时返回原文与回灌提示词
   verifyRun: (input?: Record<string, unknown>) => ipcRenderer.invoke('qz:verify:run', input ?? {}),
 
+  // P2：符号索引与行内补全
+  symbolsSearch: (query: string, limit?: number) => ipcRenderer.invoke('qz:symbols:search', { query, limit }),
+  completeRequest: (rel: string, prefix: string, suffix: string) =>
+    ipcRenderer.invoke('qz:complete:request', { rel, prefix, suffix }),
+  fileStage: (rel: string, content: string) => ipcRenderer.invoke('qz:file:stage', { rel, content }),
+
   pluginsList: () => ipcRenderer.invoke('qz:plugins:list'),
   pluginsToggle: (id: string, enabled: boolean) => ipcRenderer.invoke('qz:plugins:toggle', { id, enabled }),
   pluginsOpenDir: () => ipcRenderer.invoke('qz:plugins:openDir'),
+  pluginsInstall: (dir: string, overwrite?: boolean) => ipcRenderer.invoke('qz:plugins:install', { dir, overwrite }),
+  pluginsPickInstall: () => ipcRenderer.invoke('qz:plugins:pickInstall'),
 
   // 团队工作台
   teamOpen: () => ipcRenderer.invoke('qz:team:open'),

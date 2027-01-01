@@ -19,6 +19,8 @@
     patches: [],
     selected: new Set(),
     busy: false,
+    editorRel: null,
+    preview: null,
   };
 
   function setStatus(text) {
@@ -180,13 +182,8 @@
   }
 
   async function openFile(rel) {
-    try {
-      var file = await api.workspaceRead(rel);
-      var body = file.content + (file.truncated ? '\n…（文件较大，已截断显示）' : '');
-      appendNotice('info', '--- ' + rel + ' ---\n' + body);
-    } catch (err) {
-      appendNotice('error', String(err && err.message ? err.message : err));
-    }
+    // P2：文件不再往对话里贴全文，而是进编辑器，补全与「存入补丁」都在那里
+    await openEditor(rel);
   }
 
   async function expandDir(el) {
@@ -581,6 +578,213 @@
     }
   }
 
+  // ── P2：编辑器 + 行内补全 + 符号搜索 ──
+
+  function editorArea() {
+    return $('qzEditorArea');
+  }
+
+  function showEditor(on) {
+    $('qzEditor').classList.toggle('qz-hidden', !on);
+    // 编辑器与对话在同一列：打开编辑器时把对话收起，避免抢同一块高度
+    messages().classList.toggle('qz-hidden', on);
+  }
+
+  function lineOffset(text, line) {
+    var target = Math.max(1, Number(line) || 1);
+    var offset = 0;
+    for (var i = 1; i < target; i++) {
+      var next = text.indexOf('\n', offset);
+      if (next < 0) return text.length;
+      offset = next + 1;
+    }
+    return offset;
+  }
+
+  async function openEditor(rel, line) {
+    try {
+      var file = await api.workspaceRead(rel);
+      state.editorRel = rel;
+      $('qzEditorPath').textContent = rel + (file.truncated ? '（较大，已截断）' : '');
+      $('qzEditorMode').textContent = '';
+      var area = editorArea();
+      area.value = file.content;
+      discardPreview();
+      showEditor(true);
+      area.focus();
+      if (line) {
+        var at = lineOffset(area.value, line);
+        area.setSelectionRange(at, at);
+        area.scrollTop = Math.max(0, (Number(line) - 6) * 18);
+      }
+    } catch (err) {
+      appendNotice('error', errText(err));
+    }
+  }
+
+  function closeEditor() {
+    showEditor(false);
+    state.editorRel = null;
+    discardPreview();
+  }
+
+  function discardPreview() {
+    state.preview = null;
+    $('qzPreview').classList.add('qz-hidden');
+    $('qzPreviewBody').textContent = '';
+  }
+
+  async function requestCompletion() {
+    var rel = state.editorRel;
+    if (!rel) return;
+    var area = editorArea();
+    var value = area.value;
+    var at = area.selectionStart || 0;
+    $('qzEditorMode').textContent = '补全中…';
+    try {
+      var result = await api.completeRequest(rel, value.slice(0, at), value.slice(at));
+      if (!result) {
+        $('qzEditorMode').textContent = '';
+        return;
+      }
+      // 降级要显式标注：用户得知道当前不是 FIM 直出，而是上下文补全
+      $('qzEditorMode').textContent = result.note || (result.mode === 'fim' ? 'FIM 直出' : '上下文补全');
+      if (!result.ok || !result.text) {
+        if (result.error) {
+          setStatus('补全失败：' + result.error);
+          appendNotice('error', '补全失败：' + result.error);
+        }
+        return;
+      }
+      state.preview = { text: result.text, at: at };
+      $('qzPreviewBody').textContent = result.text;
+      $('qzPreview').classList.remove('qz-hidden');
+    } catch (err) {
+      $('qzEditorMode').textContent = '';
+      var text = errText(err);
+      setStatus('补全失败：' + text);
+      appendNotice('error', '补全失败：' + text);
+    }
+  }
+
+  function acceptPreview() {
+    if (!state.preview) return;
+    var area = editorArea();
+    var value = area.value;
+    var at = Math.min(state.preview.at, value.length);
+    var inserted = state.preview.text;
+    area.value = value.slice(0, at) + inserted + value.slice(at);
+    var caret = at + inserted.length;
+    area.focus();
+    area.setSelectionRange(caret, caret);
+    discardPreview();
+    setStatus('已插入补全');
+  }
+
+  async function stageEditor() {
+    var rel = state.editorRel;
+    if (!rel) return;
+    try {
+      var result = await api.fileStage(rel, editorArea().value);
+      applyPatchResult(result);
+      setStatus('已存入待确认队列：' + rel);
+    } catch (err) {
+      setStatus('存入失败：' + errText(err));
+    }
+  }
+
+  var symbolTimer = null;
+
+  async function runSymbolSearch() {
+    var box = $('qzSymbolList');
+    var query = $('qzSymbolInput').value.trim();
+    while (box.firstChild) box.removeChild(box.firstChild);
+    if (!query) return;
+    try {
+      var result = await api.symbolsSearch(query, 20);
+      var hits = (result && result.hits) || [];
+      if (!hits.length) {
+        var empty = document.createElement('div');
+        empty.className = 'qz-plugin-empty';
+        empty.textContent = '没有匹配的符号';
+        box.appendChild(empty);
+        return;
+      }
+      hits.forEach(function (hit) {
+        var row = document.createElement('div');
+        row.className = 'qz-symbol';
+        row.dataset.rel = hit.relPath;
+        row.dataset.line = String(hit.line);
+        var name = document.createElement('span');
+        name.textContent = hit.name;
+        var kind = document.createElement('span');
+        kind.className = 'qz-symbol-kind';
+        kind.textContent = hit.kind;
+        var where = document.createElement('span');
+        where.className = 'qz-symbol-path';
+        where.textContent = hit.relPath + ':' + hit.line;
+        row.appendChild(name);
+        row.appendChild(kind);
+        row.appendChild(where);
+        row.addEventListener('click', function () { void openEditor(hit.relPath, hit.line); });
+        box.appendChild(row);
+      });
+      if (result.truncated) {
+        var tip = document.createElement('div');
+        tip.className = 'qz-plugin-empty';
+        tip.textContent = '索引已截断（文件过多），结果可能不全';
+        box.appendChild(tip);
+      }
+    } catch (err) {
+      var fail = document.createElement('div');
+      fail.className = 'qz-plugin-empty';
+      fail.textContent = errText(err);
+      box.appendChild(fail);
+    }
+  }
+
+  function bindEditor() {
+    $('qzComplete').addEventListener('click', function () { void requestCompletion(); });
+    $('qzStage').addEventListener('click', function () { void stageEditor(); });
+    $('qzEditorClose').addEventListener('click', closeEditor);
+    $('qzPreviewAccept').addEventListener('click', acceptPreview);
+    $('qzPreviewDiscard').addEventListener('click', discardPreview);
+
+    editorArea().addEventListener('keydown', function (event) {
+      if (event.key === 'Tab' && state.preview) {
+        event.preventDefault();
+        acceptPreview();
+        return;
+      }
+      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        void requestCompletion();
+        return;
+      }
+      if (event.key === 'Escape') {
+        discardPreview();
+      }
+    });
+
+    $('qzSymbolInput').addEventListener('input', function () {
+      if (symbolTimer) clearTimeout(symbolTimer);
+      symbolTimer = setTimeout(function () { void runSymbolSearch(); }, 250);
+    });
+  }
+
+  function bindWorkspaceEvents() {
+    // 工作区可能由别的入口打开（脚本 / 门禁 / 以后的会话恢复），收到广播就自己对齐
+    api.onWorkspaceChanged(function (payload) {
+      if (!payload || !payload.root) return;
+      $('qzWorkspace').textContent = payload.root;
+      renderTree(payload.tree || []);
+      state.patches = [];
+      state.selected.clear();
+      renderPatches();
+      closeEditor();
+    });
+  }
+
   function bind() {
     $('qzOpen').addEventListener('click', function () { void chooseWorkspace(); });
     $('qzRefreshTree').addEventListener('click', function () {
@@ -608,9 +812,27 @@
     $('qzReject').addEventListener('click', function () { void rejectSelected(); });
     $('qzSettingsBtn').addEventListener('click', openSettings);
     $('qzVerify').addEventListener('click', function () { void runVerify(); });
+    bindEditor();
+    bindWorkspaceEvents();
     $('qzSettingsClose').addEventListener('click', closeSettings);
     $('qzSettingsSave').addEventListener('click', function () { void saveSettings(); });
     $('qzSettingsTest').addEventListener('click', function () { void testSettings(); });
+    $('qzPluginsInstall').addEventListener('click', function () {
+      void (async function () {
+        try {
+          var result = await api.pluginsPickInstall();
+          if (!result || result.canceled) return;
+          if (!result.ok) {
+            setStatus('安装失败：' + (result.errors || []).join('；'));
+            return;
+          }
+          renderPlugins(await api.pluginsList());
+          setStatus('已安装插件：' + result.id);
+        } catch (err) {
+          setStatus('安装失败：' + errText(err));
+        }
+      })();
+    });
     $('qzPluginsDir').addEventListener('click', function () {
       void (async function () {
         try {

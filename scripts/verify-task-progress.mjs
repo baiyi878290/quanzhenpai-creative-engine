@@ -172,5 +172,88 @@ check('两处真实接线：能力包安装与分享包导出都有阶段进度'
   assert.match(main, /task\.fail\(download\.error \|\| '下载失败'\)/);
 });
 
+check('取消：只有声明 cancelable 的任务能被取消，且信号真的 abort', () => {
+  const hub = new TaskProgress();
+  const cancelable = hub.start('k1', '可取消', { cancelable: true });
+  assert.equal(hub.get('k1').cancelable, true);
+  assert.equal(cancelable.signal.aborted, false);
+  assert.equal(hub.cancel('k1'), true);
+  assert.equal(cancelable.signal.aborted, true, '取消必须 abort 信号，否则耗时操作停不下来');
+  assert.equal(hub.get('k1').state, 'cancelled');
+  assert.equal(hub.get('k1').phase, '已取消');
+  assert.equal(hub.runningCount(), 0);
+});
+
+check('不可取消的任务按取消返回 false，状态不变（不给"按了没反应"的按钮）', () => {
+  const hub = new TaskProgress();
+  hub.start('k2', '不可取消');
+  assert.equal(hub.get('k2').cancelable, false);
+  assert.equal(hub.cancel('k2'), false);
+  assert.equal(hub.get('k2').state, 'running');
+  assert.equal(hub.cancel('不存在'), false);
+});
+
+check('取消之后 update / done 都不再生效（避免取消后又被写成完成）', () => {
+  const hub = new TaskProgress();
+  const task = hub.start('k3', '任务', { cancelable: true });
+  hub.cancel('k3');
+  task.update({ percent: 80, phase: '下载中' });
+  task.done('其实没完成');
+  const snapshot = hub.get('k3');
+  assert.equal(snapshot.state, 'cancelled');
+  assert.equal(snapshot.phase, '已取消');
+});
+
+check('取消后可以重新 start 再跑一遍', () => {
+  const hub = new TaskProgress();
+  hub.start('k4', '任务', { cancelable: true });
+  hub.cancel('k4');
+  const again = hub.start('k4', '任务', { cancelable: true });
+  assert.equal(hub.get('k4').state, 'running');
+  assert.equal(again.signal.aborted, false, '重新开始要换一个新的信号');
+  again.done();
+  assert.equal(hub.get('k4').state, 'done');
+});
+
+check('isRunning 反映真实状态（取消后立刻为 false）', () => {
+  const hub = new TaskProgress();
+  hub.start('k5', '任务', { cancelable: true });
+  assert.equal(hub.isRunning('k5'), true);
+  hub.cancel('k5');
+  assert.equal(hub.isRunning('k5'), false);
+});
+
+check('取消也走统一广播，渲染层能收到 cancelled 状态', () => {
+  const seen = [];
+  const hub = new TaskProgress({ onChange: (tasks) => seen.push(tasks) });
+  hub.start('k6', '任务', { cancelable: true });
+  hub.cancel('k6');
+  assert.equal(seen.at(-1)[0].state, 'cancelled');
+});
+
+check('通道与 preload 暴露 progressCancel，渲染层只在 cancelable 时给取消按钮', () => {
+  const channels = read('src/desktop/bridge/channels.ts');
+  assert.ok(channels.includes("progressCancel: 'progress:cancel'"));
+  const preload = read('src/desktop/preload.ts');
+  assert.match(preload, /progressCancel: \(key: string\) => ipcRenderer\.invoke\(CH_IPC\.progressCancel/);
+  const main = read('src/desktop/main.ts');
+  assert.match(main, /ipcMain\.handle\(CH_IPC\.progressCancel/);
+  assert.match(main, /taskProgress\.cancel\(String\(payload\?\.key \|\| ''\)\)/);
+  const js = read('src/desktop/renderer/studio.js');
+  assert.match(js, /if \(task\.cancelable && typeof api\.progressCancel === 'function'\)/);
+  assert.match(js, /cancelled: '已取消'/);
+});
+
+check('下载真的会被中断：信号传进 downloadPackZip，并在循环里检查 aborted', () => {
+  const main = read('src/desktop/main.ts');
+  assert.match(main, /\}, task\.signal\);/);
+  assert.match(main, /cancelable: true/);
+  assert.match(main, /fs\.rmSync\(zip, \{ force: true \}\)/, '取消/失败要清掉半包临时文件');
+  const packs = read('src/desktop/modelPacks.ts');
+  assert.match(packs, /signal\?: AbortSignal/);
+  assert.match(packs, /fetchImpl\(pack\.url, signal \? \{ signal \} : undefined\)/, '要把信号交给 fetch');
+  assert.match(packs, /if \(signal && signal\.aborted\) return \{ ok: false, bytes: received, error: '已取消下载' \}/);
+});
+
 console.log(`\n结果：PASS ${pass} / FAIL ${fail}`);
 if (fail) process.exit(1);

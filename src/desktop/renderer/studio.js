@@ -2749,7 +2749,7 @@ document.addEventListener('click', (event) => {
 
 /* ── 长任务进度（C5）：主进程统一推送（能力包下载/解压、分享包打包…），界面只画这一处 ──
    percent 为 null 时画不确定态（整条半透明），不给假进度条。 */
-const TASK_STATE_LABELS = { running: '进行中', done: '完成', error: '失败' };
+const TASK_STATE_LABELS = { running: '进行中', done: '完成', error: '失败', cancelled: '已取消' };
 
 function paintTaskProgress(tasks) {
   const box = $('taskProgress');
@@ -2779,6 +2779,21 @@ function paintTaskProgress(tasks) {
       fill.style.cssText = `height:100%;width:${percent === null ? '100%' : `${percent}%`};background:${percent === null ? 'rgba(255,255,255,.3)' : 'var(--accent, #5b8cff)'}`;
       bar.appendChild(fill);
       line.appendChild(bar);
+      // 只有主进程声明 cancelable 的任务才给取消按钮，避免"按了没反应"
+      if (task.cancelable && typeof api.progressCancel === 'function') {
+        const cancel = document.createElement('button');
+        cancel.className = 'btn';
+        cancel.type = 'button';
+        cancel.textContent = '取消';
+        cancel.style.cssText = 'margin-top:4px;padding:2px 8px;font-size:11px';
+        cancel.onclick = async () => {
+          cancel.disabled = true;
+          const result = await api.progressCancel(task.key).catch((err) => ({ ok: false, error: err && err.message ? err.message : String(err) }));
+          if (!result || !result.ok) toast('取消失败：' + ((result && result.error) || '该任务不可取消或已结束'));
+          paintTaskProgress((result && result.tasks) || []);
+        };
+        line.appendChild(cancel);
+      }
     }
     if (task.detail) {
       const detail = document.createElement('div');

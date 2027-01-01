@@ -125,12 +125,13 @@ export async function downloadPackZip(
   destFile: string,
   fetchImpl: typeof fetch = fetch,
   onProgress?: (info: DownloadProgress) => void,
+  signal?: AbortSignal,
 ): Promise<DownloadOutcome> {
   if (!pack.sha256) {
     return { ok: false, bytes: 0, error: `${pack.title} 尚未产出校验值（sha256 为空），拒绝下载未经验证的包` };
   }
   try {
-    const response = await fetchImpl(pack.url);
+    const response = await fetchImpl(pack.url, signal ? { signal } : undefined);
     if (!response.ok) {
       return { ok: false, bytes: 0, error: `下载失败：HTTP ${response.status}` };
     }
@@ -150,10 +151,13 @@ export async function downloadPackZip(
         const chunk = Buffer.from(step.value);
         chunks.push(chunk);
         received += chunk.byteLength;
+        // 取消：这里停手，半包不落盘（调用方负责清理临时文件）
+        if (signal && signal.aborted) return { ok: false, bytes: received, error: '已取消下载' };
         if (onProgress) onProgress({ received, total });
       }
     } else {
       const buffer = Buffer.from(await response.arrayBuffer());
+      if (signal && signal.aborted) return { ok: false, bytes: 0, error: '已取消下载' };
       chunks.push(buffer);
       received = buffer.byteLength;
       if (onProgress) onProgress({ received, total });

@@ -249,6 +249,7 @@ contextBridge.exposeInMainWorld('studio', {
     ipcRenderer.on(CH_IPC.exportLog, (_event, line: string) => cb(line));
   },
   progressList: () => ipcRenderer.invoke(CH_IPC.progressList),
+  progressCancel: (key: string) => ipcRenderer.invoke(CH_IPC.progressCancel, { key }),
   onProgress: (cb: (tasks: unknown) => void) => {
     ipcRenderer.on(CH_IPC.progressUpdate, (_event, tasks: unknown) => cb(tasks));
   },

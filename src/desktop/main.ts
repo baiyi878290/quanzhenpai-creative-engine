@@ -874,6 +874,11 @@ function broadcastProgress(tasks: TaskSnapshot[]): void {
 
 ipcMain.handle(CH_IPC.progressList, () => taskProgress.list());
 
+ipcMain.handle(CH_IPC.progressCancel, (_event, payload: { key?: string } = {}) => ({
+  ok: taskProgress.cancel(String(payload?.key || '')),
+  tasks: taskProgress.list(),
+}));
+
 ipcMain.handle(CH_IPC.packsInstall, async (_event, payload: { id?: string } = {}) => {
   const packs = loadPackRegistry(modelPackRegistryFile());
   const pack = packs.find((item) => item.id === String(payload?.id || ''));
@@ -883,6 +888,7 @@ ipcMain.handle(CH_IPC.packsInstall, async (_event, payload: { id?: string } = {}
     phase: '下载中',
     percent: null,
     detail: pack.file || '',
+    cancelable: true,
   });
   try {
     let lastPush = 0;
@@ -897,9 +903,15 @@ ipcMain.handle(CH_IPC.packsInstall, async (_event, payload: { id?: string } = {}
         percent: info.total ? (info.received / info.total) * 100 : null,
         detail: info.total ? `${mb(info.received)}MB / ${mb(info.total)}MB` : `已下载 ${mb(info.received)}MB（总长未知）`,
       });
-    });
+    }, task.signal);
     if (!download.ok) {
       task.fail(download.error || '下载失败');
+      // 取消/失败都不留半包：临时 zip 直接清掉，下次重下即可
+      try {
+        fs.rmSync(zip, { force: true });
+      } catch {
+        /* 文件可能还没生成 */
+      }
       return { ok: false, error: download.error || '下载失败' };
     }
     task.update({ phase: '解压中', percent: null, detail: `已下载 ${(download.bytes / 1024 / 1024).toFixed(1)}MB` });

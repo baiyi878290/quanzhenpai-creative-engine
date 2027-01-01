@@ -361,6 +361,7 @@ export const CH_IPC = {
   shareInspect: 'share:inspect',
   progressUpdate: 'progress:update',
   progressList: 'progress:list',
+  progressCancel: 'progress:cancel',
   updateCheck: 'update:check',
   updateDownload: 'update:download',
   packInstall: 'pack:install',

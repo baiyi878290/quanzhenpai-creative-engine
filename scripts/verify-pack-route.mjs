@@ -137,15 +137,24 @@ check('入口分组：6 个入口 / roleIds 合计 46 / 与 roles 一一对应',
 });
 
 check('入口收窄：入口命中但入口内无触发词 → 第 2 级该入口内首个 P1', () => {
-  const sentence = '这项目到底能不能做';
-  const hits = (pack.entryPoints ?? []).filter((entry) =>
-    entry.keywords.some((word) => sentence.includes(word)),
-  );
-  assert(
-    hits.length === 1,
-    `测试句应恰命中 1 个入口，实际 ${hits.map((e) => `${e.code}${e.name}`).join(' / ') || '0 个'}`,
-  );
-  const entry = hits[0];
+  /* 2027-01-01 修：原句写死 '这项目到底能不能做'，而 model-researcher 的触发词里也有「能不能做」，
+     于是「入口内无触发词命中」这个分支根本验证不到（断言永远 FAIL，只是此前脚本不汇总、看不见）。
+     改为**从包内数据里挑一句**：只命中 1 个入口、且不命中任何岗位触发词。包改版后它会自己重挑。 */
+  const build = (word) => `这个${word}的事儿怎么定`;
+  const candidate = (pack.entryPoints ?? [])
+    .flatMap((entry) => entry.keywords.map((word) => ({ entry, word })))
+    .find(({ word }) => {
+      const s = build(word);
+      const hitEntry = (pack.entryPoints ?? []).filter((e) => e.keywords.some((w) => s.includes(w)));
+      if (hitEntry.length !== 1) return false;
+      return !pack.instincts.flatMap(splitTrigger).some((t) => s.includes(t));
+    });
+  assert(candidate, '包内找不到「只命中入口、不命中岗位触发词」的测试句');
+  const sentence = build(candidate.word);
+  const entry = (pack.entryPoints ?? []).filter((e) =>
+    e.keywords.some((word) => sentence.includes(word)),
+  )[0];
+  assert(entry, `测试句「${sentence}」没有命中任何入口`);
   const fired = pack.instincts.flatMap(splitTrigger).filter((t) => sentence.includes(t));
   assert(!fired.length, `测试句意外命中岗位触发词「${fired.join('、')}」，验证不了入口内无命中的分支`);
   const route = routeRole(pack, sentence);
@@ -326,6 +335,46 @@ const CORPUS = [
   ['结尾要不要留钩子', ['剧本医生', '编剧']],
   ['这一集多长合适', ['剧本医生', '制片']],
   ['这个 IP 能不能改编', ['监制', '剧本医生']],
+
+  // ---- 3.137/3.138 新增五域（KD-D / KD-F / KD-G）：这 32 句只按"用户会怎么说"写，
+  //      不为凑数改措辞；跑出来哪句不对，先查包内触发词是不是缺，而不是改句子。
+  // 美学拆解（visual-aesthetics）
+  ['这场戏要什么调性，帮我定一下', ['导演', '分镜', '美术']],
+  ['画面有没有味道，我说不上来', ['导演', '美术']],
+  ['这段看起来像不像电影', ['分镜', '导演']],
+  ['给我讲讲这部片的符号怎么用', ['美术', '导演']],
+  ['色彩氛围我想要更冷一点', ['美术', '调色', '导演']],
+  ['这个构图太满了，怎么留白', ['摄影', '美术', '导演']],
+  ['帮我做一次美学拆解', ['导演', '分镜', '美术']],
+  ['光线太硬了，想要柔一点', ['摄影', '美术']],
+  // 场景一致性（scene-consistency）
+  ['这两个场景看着不连续', ['场记', '美术']],
+  ['上一场和这一场的光位对不上', ['场记', '摄影', '美术']],
+  ['场景设计前后不一致', ['美术', '场记']],
+  ['衣服颜色上一场是灰的这一场变蓝了', ['场记', '美术', '服装']],
+  ['连戏出问题了，帮我查一遍', ['场记']],
+  ['场景陈设太新了', ['美术']],
+  // 走位与调度（staging-solver）
+  ['三个人站位怎么排', ['分镜', '走位', '导演']],
+  ['两人对峙的机位怎么切', ['分镜', '摄影', '导演']],
+  ['这条走位太乱了', ['走位', '分镜', '导演']],
+  ['打斗编排的走位怎么设计', ['走位', '武术']],
+  ['镜头怎么切能保住他的压迫感', ['分镜', '导演']],
+  ['逆光下两个人站位怎么调', ['分镜', '摄影']],
+  ['我想先做个白模预演看看走位', ['走位', '分镜']],
+  // 配乐交付（bgm-cue-sheet）
+  ['BGM 怎么铺，我拿不准', ['配乐', '声音']],
+  ['主题曲要几条', ['配乐']],
+  ['配乐的情绪线怎么走', ['配乐']],
+  ['音乐动机用同一段旋律变奏', ['配乐']],
+  ['配乐版权能不能商用', ['配乐', '制片', '质检']],
+  ['环境声和配乐抢了，怎么压', ['声音', '配乐']],
+  // 工具链与剪辑执行（director-toolchain / ai-editing-agent）
+  ['字卡动效用什么做', ['后期']],
+  ['片头片尾用什么工具做', ['后期']],
+  ['Remotion 还是 HyperFrames 更好改', ['后期']],
+  ['导出设置怎么改才不掉画质', ['剪辑', '质检']],
+  ['每个切点都有啪的一声', ['剪辑']],
 ];
 const corpusRows = CORPUS.map(([text, want]) => {
   const r = routeRole(pack, text);
@@ -359,3 +408,16 @@ check(`真实语料 ${total} 句：命中 ${nOk}/${total}（${rate}%），该命
   assert(nWrong <= 2, `错配 ${nWrong} 句 > 2`);
   return `命中率 ${rate}%`;
 });
+
+/* 收尾：打印逐项结论并给非零退出码。
+   2027-01-01 补：此前本脚本只 check 不汇总，**断言失败也返回 0**，
+   `npm run verify:route` 等于永远绿——门禁被当成摆设。与 verify-pack-instinct 口径对齐。 */
+const failed = results.filter((r) => !r.ok);
+for (const r of results) {
+  console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? `  — ${r.detail}` : ''}`);
+}
+console.log(
+  `\n${results.length - failed.length}/${results.length} 通过`
+  + (failed.length ? `，失败：${failed.map((r) => r.name).join('、')}` : ''),
+);
+process.exit(failed.length ? 1 : 0);

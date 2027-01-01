@@ -21,6 +21,7 @@
     busy: false,
     editorRel: null,
     preview: null,
+    marketUrl: null,
   };
 
   function setStatus(text) {
@@ -797,6 +798,120 @@
     }
   }
 
+  // ── P4：市场 ──
+
+  function marketTag(text) {
+    var el = document.createElement('span');
+    el.className = 'qz-market-tag';
+    el.textContent = text;
+    return el;
+  }
+
+  async function fetchMarket(quiet) {
+    var url = $('qzMarketUrl').value.trim();
+    var box = $('qzMarketList');
+    while (box.firstChild) box.removeChild(box.firstChild);
+    if (!url) {
+      if (!quiet) setStatus('先填市场索引地址');
+      return;
+    }
+    if (!quiet) setStatus('拉取市场索引…');
+    try {
+      var result = await api.marketIndex(url);
+      if (!result || !result.ok) {
+        setStatus('市场索引不可用：' + ((result && result.errors) || []).join('；'));
+        return;
+      }
+      state.marketUrl = url;
+      renderMarket(result.entries || []);
+      if (!quiet) setStatus('市场条目 ' + (result.entries || []).length + ' 个');
+    } catch (err) {
+      setStatus('拉取失败：' + errText(err));
+    }
+  }
+
+  function renderMarket(entries) {
+    var box = $('qzMarketList');
+    while (box.firstChild) box.removeChild(box.firstChild);
+    if (!entries.length) {
+      var empty = document.createElement('div');
+      empty.className = 'qz-plugin-empty';
+      empty.textContent = '索引里没有插件';
+      box.appendChild(empty);
+      return;
+    }
+    entries.forEach(function (item) {
+      var row = document.createElement('div');
+      row.className = 'qz-market-row';
+      var title = document.createElement('div');
+      title.className = 'qz-plugin-title';
+      var name = document.createElement('span');
+      name.textContent = item.entry.name + ' v' + item.entry.version;
+      title.appendChild(name);
+      title.appendChild(marketTag(item.trusted ? '发布者已信任' : '发布者未信任'));
+      if (!item.signatureOk) title.appendChild(marketTag('签名无效'));
+
+      var meta = document.createElement('div');
+      meta.className = 'qz-plugin-meta';
+      meta.textContent =
+        (item.entry.description || '（无说明）') +
+        ' · 指纹 ' + item.fingerprint +
+        (item.signatureReason ? ' · ' + item.signatureReason : '');
+
+      var acts = document.createElement('div');
+      acts.className = 'qz-market-acts';
+      if (!item.trusted) {
+        var trust = document.createElement('button');
+        trust.className = 'qz-mini';
+        trust.textContent = '信任此发布者';
+        trust.addEventListener('click', function () { void trustPublisher(item); });
+        acts.appendChild(trust);
+      }
+      var install = document.createElement('button');
+      install.className = 'qz-mini';
+      install.textContent = '安装';
+      install.addEventListener('click', function () { void installFromMarket(item); });
+      acts.appendChild(install);
+
+      row.appendChild(title);
+      row.appendChild(meta);
+      row.appendChild(acts);
+      box.appendChild(row);
+    });
+  }
+
+  async function trustPublisher(item) {
+    try {
+      var result = await api.marketTrust(item.entry.publisherKey, item.entry.name);
+      if (!result || !result.ok) {
+        setStatus('信任失败：' + ((result && result.errors) || []).join('；'));
+        return;
+      }
+      setStatus('已信任发布者：' + result.fingerprint);
+      if (state.marketUrl) await fetchMarket();
+    } catch (err) {
+      setStatus('信任失败：' + errText(err));
+    }
+  }
+
+  async function installFromMarket(item) {
+    if (!state.marketUrl) return;
+    setStatus('安装中：' + item.entry.id);
+    try {
+      var result = await api.marketInstall(state.marketUrl, item.entry.id);
+      if (!result || !result.ok) {
+        setStatus('安装失败：' + ((result && result.errors) || []).join('；'));
+        return;
+      }
+      renderPlugins(await api.pluginsList());
+      // 刷新列表时不要覆盖「已安装」这条状态，否则用户看不到安装结果
+      await fetchMarket(true);
+      setStatus('已安装：' + result.id);
+    } catch (err) {
+      setStatus('安装失败：' + errText(err));
+    }
+  }
+
   function bindEditor() {
     $('qzComplete').addEventListener('click', function () { void requestCompletion(); });
     $('qzStage').addEventListener('click', function () { void stageEditor(); });
@@ -884,6 +999,8 @@
     $('qzReject').addEventListener('click', function () { void rejectSelected(); });
     $('qzSettingsBtn').addEventListener('click', openSettings);
     $('qzVerify').addEventListener('click', function () { void runVerify(); });
+    $('qzMarketFetch').addEventListener('click', function () { void fetchMarket(); });
+    api.onPluginsChanged(function () { void refreshPlugins(); });
     bindEditor();
     bindWorkspaceEvents();
     $('qzSettingsClose').addEventListener('click', closeSettings);

@@ -84,6 +84,8 @@
     "verify:quanzai-p2-shell": "node scripts/verify-quanzai-p2-shell.mjs",
     "verify:quanzai-p3": "tsx scripts/verify-quanzai-p3.mjs",
     "verify:quanzai-p3-shell": "node scripts/verify-quanzai-p3-shell.mjs",
+    "verify:quanzai-p4": "tsx scripts/verify-quanzai-p4.mjs",
+    "verify:quanzai-p4-shell": "node scripts/verify-quanzai-p4-shell.mjs",
     "verify:quanzai-plugins": "tsx scripts/verify-quanzai-plugins.mjs"
   },
   "build": {

@@ -52,6 +52,18 @@ const api = {
   pluginsOpenDir: () => ipcRenderer.invoke('qz:plugins:openDir'),
   pluginsInstall: (dir: string, overwrite?: boolean) => ipcRenderer.invoke('qz:plugins:install', { dir, overwrite }),
   pluginsPickInstall: () => ipcRenderer.invoke('qz:plugins:pickInstall'),
+  onPluginsChanged: (cb: (payload: Record<string, unknown>) => void) => {
+    const listener = (_event: unknown, payload: Record<string, unknown>) => cb(payload);
+    ipcRenderer.on('qz:plugins:changed', listener);
+    return () => ipcRenderer.removeListener('qz:plugins:changed', listener);
+  },
+
+  // P4：市场
+  marketIndex: (url: string) => ipcRenderer.invoke('qz:market:index', { url }),
+  marketTrusted: () => ipcRenderer.invoke('qz:market:trusted'),
+  marketTrust: (publicKey: string, label?: string) => ipcRenderer.invoke('qz:market:trust', { publicKey, label }),
+  marketUntrust: (fingerprint: string) => ipcRenderer.invoke('qz:market:untrust', { fingerprint }),
+  marketInstall: (url: string, id: string) => ipcRenderer.invoke('qz:market:install', { url, id }),
 
   // 团队工作台
   teamOpen: () => ipcRenderer.invoke('qz:team:open'),

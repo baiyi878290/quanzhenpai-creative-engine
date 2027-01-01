@@ -10,6 +10,7 @@ import type { AgentTool } from '../tools/types.js';
 import { PatchQueue, type PatchEntry } from './patchQueue.js';
 import { Completer, type FimState } from './complete.js';
 import { PluginHost, PluginStore, pluginTools } from './plugins/index.js';
+import { MarketStore } from './market/store.js';
 import { QzRuntime, type QzPatchView, type QzRunEvent } from './runtime.js';
 import { QzSessionStore } from './sessions.js';
 import { importLlmFromQuanFrame, publicSettings, readQzSettings, writeQzSettings, type QzLlmConfig } from './settings.js';
@@ -47,6 +48,7 @@ const sessions = new QzSessionStore(SESSION_DIR);
 
 const pluginStore = new PluginStore({ pluginsDir: PLUGINS_DIR, stateFile: PLUGIN_STATE, appVersion: app.getVersion() });
 const pluginHost = new PluginHost({ bootstrapPath: path.join(__dirname, 'plugin-bootstrap.cjs') });
+const marketStore = new MarketStore({ userDataDir: USER_DATA, plugins: pluginStore });
 
 const teamStore = new TeamStore(USER_DATA);
 const teamRuns = new Map<string, AbortController>();
@@ -480,6 +482,45 @@ function registerIpc(): void {
     const result = pluginStore.installFrom(picked.filePaths[0]);
     if (result.ok) rebuildRuntime();
     return { canceled: false, ...result };
+  });
+
+  // ── 市场（P4）：拉索引 → 看签名与信任状态 → 安装 ──
+  register('qz:market:index', async (_event: unknown, payload: unknown) => {
+    const { url } = requireFields(payload, ['url']) as { url: string };
+    return marketStore.fetchIndex(String(url));
+  });
+
+  register('qz:market:trusted', () => ({ keys: marketStore.readTrusted() }));
+
+  register('qz:market:trust', (_event: unknown, payload: unknown) => {
+    const input = requireFields(payload, ['publicKey']) as { publicKey: string; label?: string };
+    return marketStore.trust(String(input.publicKey), String(input.label ?? ''));
+  });
+
+  register('qz:market:untrust', (_event: unknown, payload: unknown) => {
+    const { fingerprint } = requireFields(payload, ['fingerprint']) as { fingerprint: string };
+    return marketStore.untrust(String(fingerprint));
+  });
+
+  /**
+   * 安装：条目一律从刚拉取的索引里取，不接受渲染层自己拼的 entry——
+   * 否则界面传什么就装什么，等于绕过了签名校验。
+   */
+  register('qz:market:install', async (_event: unknown, payload: unknown) => {
+    const { url, id } = requireFields(payload, ['url', 'id']) as { url: string; id: string };
+    const fetched = await marketStore.fetchIndex(String(url));
+    if (!fetched.ok) return { ok: false, errors: fetched.errors };
+    const entry = fetched.index.entries.find((item) => item.id === String(id));
+    if (!entry) return { ok: false, errors: [`索引里没有插件：${id}`] };
+    const result = await marketStore.install(entry, fetched.index.baseUrl);
+    if (result.ok) {
+      rebuildRuntime();
+      // 装完通知界面刷新插件列表，别让用户以为没装上
+      for (const target of BrowserWindow.getAllWindows()) {
+        if (!target.isDestroyed()) target.webContents.send('qz:plugins:changed', { id: result.id });
+      }
+    }
+    return result;
   });
 
   // ── 团队工作台 ──

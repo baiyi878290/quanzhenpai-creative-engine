@@ -682,3 +682,35 @@ body {
   gap: 4px;
   margin-top: 4px;
 }
+
+/* ── P4：市场 ── */
+.qz-market-head {
+  flex-wrap: wrap;
+}
+
+.qz-market-url {
+  flex: 1;
+  min-width: 180px;
+}
+
+.qz-market-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--qz-line);
+}
+
+.qz-market-acts {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.qz-market-tag {
+  padding: 0 6px;
+  border: 1px solid var(--qz-line);
+  border-radius: 999px;
+  color: var(--qz-dim);
+  font-size: 11px;
+}

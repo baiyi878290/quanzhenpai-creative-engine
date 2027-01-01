@@ -225,6 +225,45 @@ if (out) {
    ③ 反向不误触 ≥ 85%（泛词误触是路由架构的固有成本，详见报告）
    「同入口就近 / 跨入口被抢」只报警不改判——一个词本来就归两个岗（服装/景别/档期），
    强行刷到 100% 只能靠删别人的词，会把另一个岗打空。 */
+/* ───────────────── [6] 基线固化 ─────────────────
+   2027-01-01 补：第一轮只跑出一次性数字，下轮加库若退化没人知道。
+   现在把关键指标落成基线，每次压测自动比对；退化即红。 */
+const baselineFile = process.env.STRESS_BASELINE
+  || path.resolve(repoRoot, '..', 'quanzhenpai-studio', 'samples', 'kd-h-stress-baseline.json');
+const snapshot = {
+  version: pack.version,
+  roles: pack.roles.length,
+  roleTotal, roleOk,
+  fallbackMiss: roleRows.filter((r) => r.miss === '兜底').length,
+  sameEntryMiss: roleRows.filter((r) => r.miss === '同入口').length,
+  crossEntryMiss: roleRows.filter((r) => r.miss === '跨入口').length,
+  entryTotal: entryRows.length, entryOk,
+  preTotal: prefetchRows.length, preOk,
+  backTotal: backRows.length, backOk,
+};
+let baselineNote = '';
+if (!fs.existsSync(baselineFile)) {
+  fs.mkdirSync(path.dirname(baselineFile), { recursive: true });
+  fs.writeFileSync(baselineFile, JSON.stringify(snapshot, null, 2));
+  baselineNote = `基线已建立（${path.basename(baselineFile)}）`;
+} else {
+  const base = JSON.parse(fs.readFileSync(baselineFile, 'utf8'));
+  const regress = [];
+  if (snapshot.fallbackMiss > 0) regress.push(`落兜底 ${snapshot.fallbackMiss} > 0`);
+  if (snapshot.preOk < base.preOk) regress.push(`预读命中 ${snapshot.preOk} < 基线 ${base.preOk}`);
+  if (snapshot.roleOk < base.roleOk) regress.push(`岗位自命中 ${snapshot.roleOk} < 基线 ${base.roleOk}`);
+  if (snapshot.backOk < base.backOk - 1) regress.push(`反向不误触 ${snapshot.backOk} < 基线 ${base.backOk} - 1`);
+  if (regress.length) {
+    console.log(`
+[6] 基线回归 FAIL：${regress.join('；')}`);
+    process.exit(1);
+  }
+  baselineNote = `基线对比通过（岗位 ${snapshot.roleOk}/${base.roleOk} · 预读 ${snapshot.preOk}/${base.preOk} · 反向 ${snapshot.backOk}/${base.backOk}）`;
+}
+console.log(`
+[D] 基线（v${snapshot.version} · ${snapshot.roles} 岗）`);
+console.log(`  ${baselineNote}`);
+
 const realFallback = roleRows.filter((r) => r.miss === '兜底').length;
 const failed = realFallback > 0
   || preOk / prefetchRows.length < 0.95

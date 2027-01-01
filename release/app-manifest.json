@@ -1,7 +1,7 @@
 {
-  "version": "0.51.1",
-  "notes": "视觉能力：助手可直接看懂图片与视频画面（原生 analyze_image / analyze_video，视频自动抽帧逐帧理解）；新增视觉理解 MCP（describe_image / describe_video，未打包环境亦可用）；新增「视觉模型」独立配置槽位；修复「看一下这段成片画面」被误判成导出、纯问答场景看不到视觉工具两处路由问题",
-  "file": "QuanFrame 0.51.1.exe",
-  "sha256": "73d269217a2c81a682bc2e48e6de03ae156e48c9a8fdc40a0b44b37f53228a51",
-  "size": 171864501
+  "version": "0.52.0",
+  "notes": "全崽能力体系：进程内音视频处理（抽帧/拼接/烧字幕/SRT/响度归一到 -24LKFS/4K ProRes 422 HQ 导出）、分镜与画布字段级结构化写入（快照可回滚）、项目级长期记忆（五分区分区、跨会话注入）、剪辑工程状态文件级解析（EDL/FCPXML/达芬奇 JSON/SRT）、交付口回写（母版/SRT/封面/时间线 JSON + sha256 台账）、联网检索出处化（url/fetchedAt/quote）、异步唤起通知；统一能力注册表提供 tier 优先级与 fallbacks 兜底链",
+  "file": "QuanFrame 0.52.0.exe",
+  "sha256": "f9ab40395dcf0b8d54232b32b7efc9a32b58879c85e6be5c132189e781abe6af",
+  "size": 171893844
 }

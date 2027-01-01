@@ -11,6 +11,7 @@ import { PatchQueue, type PatchEntry } from './patchQueue.js';
 import { Completer, type FimState } from './complete.js';
 import { PluginHost, PluginStore, pluginTools } from './plugins/index.js';
 import { MarketStore } from './market/store.js';
+import { McpStore } from './mcp/index.js';
 import { QzRuntime, type QzPatchView, type QzRunEvent } from './runtime.js';
 import { QzSessionStore } from './sessions.js';
 import { importLlmFromQuanFrame, publicSettings, readQzSettings, writeQzSettings, type QzLlmConfig } from './settings.js';
@@ -49,6 +50,7 @@ const sessions = new QzSessionStore(SESSION_DIR);
 const pluginStore = new PluginStore({ pluginsDir: PLUGINS_DIR, stateFile: PLUGIN_STATE, appVersion: app.getVersion() });
 const pluginHost = new PluginHost({ bootstrapPath: path.join(__dirname, 'plugin-bootstrap.cjs') });
 const marketStore = new MarketStore({ userDataDir: USER_DATA, plugins: pluginStore });
+const mcpStore = new McpStore({ configFile: path.join(USER_DATA, 'mcp.json'), clientVersion: app.getVersion() });
 
 const teamStore = new TeamStore(USER_DATA);
 const teamRuns = new Map<string, AbortController>();
@@ -118,14 +120,25 @@ function patchViews(): QzPatchView[] {
   return queue ? queue.list().map(patchView) : [];
 }
 
+/** 内置工具 + 已装插件的工具名：MCP 工具不许和它们撞名 */
+function mcpReservedNames(): Set<string> {
+  const names = new Set(toolsFor(null).map((tool) => tool.schema.function.name));
+  names.add('apply_patch');
+  for (const entry of pluginStore.active()) {
+    for (const tool of entry.manifest?.capabilities?.tools ?? []) names.add(tool.name);
+  }
+  return names;
+}
+
 /** 插件工具排在内置工具之后；同名的一律让内置优先，避免第三方遮蔽核心能力 */
 function buildExtraTools(root: string | null): AgentTool[] {
-  const reserved = new Set(toolsFor(null).map((tool) => tool.schema.function.name));
+  const reserved = mcpReservedNames();
   const { tools } = pluginTools(pluginStore.active(), pluginHost, {
     root: root ?? undefined,
     reservedNames: reserved,
   });
-  return tools;
+  // MCP 工具已经带 mcp_<server>_ 前缀，reload 时也校验过重名，这里直接追加
+  return [...tools, ...mcpStore.tools()];
 }
 
 function makeRuntime(llm: QzLlmConfig, root: string, patchQueue: PatchQueue): QzRuntime {
@@ -457,6 +470,28 @@ function registerIpc(): void {
     enabled: readQzSettings(USER_DATA).notify === true,
   }));
 
+  // ── MCP（P3 收尾）：服务器状态与重新加载 ──
+  const mcpView = () => ({
+    configFile: mcpStore.configFile,
+    servers: mcpStore.states(),
+    toolCount: mcpStore.tools().length,
+  });
+
+  register('qz:mcp:servers', () => mcpView());
+
+  register('qz:mcp:reload', async () => {
+    mcpStore.ensureConfig();
+    const result = await mcpStore.reload(mcpReservedNames());
+    if (workspaceRoot) rebuildRuntime();
+    return { ...mcpView(), errors: result.errors, skipped: result.skipped };
+  });
+
+  register('qz:mcp:openConfig', async () => {
+    mcpStore.ensureConfig();
+    const error = await shell.openPath(mcpStore.configFile);
+    return { configFile: mcpStore.configFile, error: error || null };
+  });
+
   register('qz:plugins:openDir', async () => {
     pluginStore.ensureDir();
     const error = await shell.openPath(pluginStore.dir);
@@ -645,10 +680,17 @@ if (!gotLock) {
     }
   });
 
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
     // 首次启动自动从全帧引擎拷一次模型连接信息；失败不阻塞启动，UI 里自己填即可
     if (!ENV_USER_DATA) importLlmFromQuanFrame(app.getPath('appData'), USER_DATA);
     registerIpc();
+    // MCP 服务器是异步起的：先尝试一次，起不来的在设置里如实标 error，不阻塞窗口
+    try {
+      mcpStore.ensureConfig();
+      await mcpStore.reload(mcpReservedNames());
+    } catch {
+      // 配置坏了也不能让窗口起不来，错误会通过 qz:mcp:servers 暴露
+    }
     createWindow();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -659,6 +701,7 @@ if (!gotLock) {
   app.on('window-all-closed', () => {
     runtime?.cancelAll();
     watcher?.close();
+    mcpStore.dispose();
     pluginHost.dispose();
     app.quit();
   });

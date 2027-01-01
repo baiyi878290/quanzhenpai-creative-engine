@@ -565,6 +565,7 @@
   function openSettings() {
     $('qzSettings').classList.remove('qz-hidden');
     void refreshPlugins();
+    void refreshMcp();
     void (async function () {
       var settings = await api.settingsGet();
       $('qzBaseUrl').value = settings.llm.baseUrl || '';
@@ -912,6 +913,60 @@
     }
   }
 
+  // ── MCP：服务器状态 ──
+
+  function renderMcp(view) {
+    var box = $('qzMcpList');
+    while (box.firstChild) box.removeChild(box.firstChild);
+    var servers = (view && view.servers) || [];
+    if (!servers.length) {
+      var empty = document.createElement('div');
+      empty.className = 'qz-plugin-empty';
+      empty.textContent = '还没有可用的 MCP 服务器：点「打开 mcp.json」，按 docs/mcp.md 的格式加一台，再点「重新加载」。';
+      box.appendChild(empty);
+      return;
+    }
+    servers.forEach(function (server) {
+      var row = document.createElement('div');
+      row.className = 'qz-plugin-row';
+      var main = document.createElement('div');
+      main.className = 'qz-plugin-main';
+
+      var title = document.createElement('div');
+      title.className = 'qz-plugin-title';
+      var name = document.createElement('span');
+      name.textContent = server.id;
+      var status = document.createElement('span');
+      status.className = server.status === 'ready' ? '' : server.status === 'error' ? 'qz-plugin-bad' : 'qz-plugin-warn';
+      status.textContent = '· ' + (server.disabled ? '已停用' : server.status === 'ready' ? '就绪（' + server.tools.length + ' 个工具）' : '启动失败');
+      title.appendChild(name);
+      title.appendChild(status);
+
+      var meta = document.createElement('div');
+      meta.className = 'qz-plugin-meta';
+      var bits = [server.command];
+      if (server.serverInfo && server.serverInfo.name) bits.push('服务：' + server.serverInfo.name + ' v' + server.serverInfo.version);
+      if (server.error) bits.push(server.error);
+      meta.textContent = bits.join(' · ');
+
+      main.appendChild(title);
+      main.appendChild(meta);
+      row.appendChild(main);
+      box.appendChild(row);
+    });
+  }
+
+  async function refreshMcp() {
+    try {
+      renderMcp(await api.mcpServers());
+    } catch (err) {
+      var fail = document.createElement('div');
+      fail.className = 'qz-plugin-empty';
+      fail.textContent = '读取 MCP 状态失败：' + errText(err);
+      $('qzMcpList').appendChild(fail);
+    }
+  }
+
   function bindEditor() {
     $('qzComplete').addEventListener('click', function () { void requestCompletion(); });
     $('qzStage').addEventListener('click', function () { void stageEditor(); });
@@ -1000,6 +1055,30 @@
     $('qzSettingsBtn').addEventListener('click', openSettings);
     $('qzVerify').addEventListener('click', function () { void runVerify(); });
     $('qzMarketFetch').addEventListener('click', function () { void fetchMarket(); });
+    $('qzMcpOpen').addEventListener('click', function () {
+      void (async function () {
+        try {
+          var result = await api.mcpOpenConfig();
+          setStatus(result.error ? '打开 mcp.json 失败：' + result.error : '已打开：' + result.configFile);
+        } catch (err) {
+          setStatus('打开 mcp.json 失败：' + errText(err));
+        }
+      })();
+    });
+    $('qzMcpReload').addEventListener('click', function () {
+      void (async function () {
+        setStatus('重新加载 MCP…');
+        try {
+          var result = await api.mcpReload();
+          renderMcp(result);
+          var ready = (result.servers || []).filter(function (item) { return item.status === 'ready'; }).length;
+          var errors = (result.errors || []).concat(result.skipped || []);
+          setStatus('MCP：' + ready + ' 台就绪，工具 ' + result.toolCount + ' 个' + (errors.length ? '；' + errors.join('；') : ''));
+        } catch (err) {
+          setStatus('重新加载 MCP 失败：' + errText(err));
+        }
+      })();
+    });
     api.onPluginsChanged(function () { void refreshPlugins(); });
     bindEditor();
     bindWorkspaceEvents();

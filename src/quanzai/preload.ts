@@ -65,6 +65,11 @@ const api = {
   marketUntrust: (fingerprint: string) => ipcRenderer.invoke('qz:market:untrust', { fingerprint }),
   marketInstall: (url: string, id: string) => ipcRenderer.invoke('qz:market:install', { url, id }),
 
+  // MCP
+  mcpServers: () => ipcRenderer.invoke('qz:mcp:servers'),
+  mcpReload: () => ipcRenderer.invoke('qz:mcp:reload'),
+  mcpOpenConfig: () => ipcRenderer.invoke('qz:mcp:openConfig'),
+
   // 团队工作台
   teamOpen: () => ipcRenderer.invoke('qz:team:open'),
   teamState: () => ipcRenderer.invoke('qz:team:state'),

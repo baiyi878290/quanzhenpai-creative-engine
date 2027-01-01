@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:;"
+    />
+    <title>全崽</title>
+    <link rel="stylesheet" href="quanzai.css" />
+  </head>
+  <body>
+    <header class="qz-top">
+      <div class="qz-brand">全崽</div>
+      <div class="qz-workspace" id="qzWorkspace">未打开工作区</div>
+      <div class="qz-top-actions">
+        <button id="qzOpen" class="qz-btn">打开文件夹</button>
+        <button id="qzSettingsBtn" class="qz-btn qz-btn-ghost">设置</button>
+      </div>
+    </header>
+
+    <main class="qz-main">
+      <aside class="qz-col qz-left">
+        <div class="qz-col-head">
+          <span>文件</span>
+          <button id="qzRefreshTree" class="qz-mini" title="刷新">刷新</button>
+        </div>
+        <div id="qzTree" class="qz-tree"></div>
+        <div class="qz-col-head qz-col-head-gap">
+          <span>会话</span>
+          <button id="qzNewSession" class="qz-mini" title="新建会话">新建</button>
+        </div>
+        <div id="qzSessionList" class="qz-sessions"></div>
+      </aside>
+
+      <section class="qz-col qz-chat">
+        <div id="qzMessages" class="qz-messages"></div>
+        <div class="qz-composer">
+          <textarea id="qzInput" class="qz-input" placeholder="描述你要做的事，例如：把 utils.ts 里的时间格式化改成支持时区"></textarea>
+          <div class="qz-composer-actions">
+            <span id="qzStatus" class="qz-status"></span>
+            <button id="qzStop" class="qz-btn qz-btn-ghost" disabled>停止</button>
+            <button id="qzSend" class="qz-btn">发送</button>
+          </div>
+        </div>
+      </section>
+
+      <aside class="qz-col qz-right">
+        <div class="qz-col-head">
+          <span>待确认补丁</span>
+          <span id="qzPatchCount" class="qz-badge">0</span>
+        </div>
+        <div id="qzPatches" class="qz-patches"></div>
+        <div class="qz-patch-actions">
+          <button id="qzAccept" class="qz-btn">接受选中</button>
+          <button id="qzReject" class="qz-btn qz-btn-ghost">拒绝</button>
+          <button id="qzAcceptAll" class="qz-btn qz-btn-ghost">全部接受</button>
+        </div>
+      </aside>
+    </main>
+
+    <div id="qzSettings" class="qz-drawer qz-hidden">
+      <div class="qz-drawer-card">
+        <div class="qz-drawer-head">
+          <span>模型设置</span>
+          <button id="qzSettingsClose" class="qz-mini">关闭</button>
+        </div>
+        <label class="qz-field">
+          <span>Base URL</span>
+          <input id="qzBaseUrl" class="qz-input-line" placeholder="https://api.openai.com/v1" />
+        </label>
+        <label class="qz-field">
+          <span>API Key</span>
+          <input id="qzApiKey" class="qz-input-line" placeholder="留空表示不修改" />
+        </label>
+        <label class="qz-field">
+          <span>模型</span>
+          <input id="qzModel" class="qz-input-line" placeholder="gpt-4.1" />
+        </label>
+        <label class="qz-field">
+          <span>温度</span>
+          <input id="qzTemperature" class="qz-input-line" placeholder="0.2" />
+        </label>
+        <div class="qz-drawer-foot">
+          <span id="qzSettingsHint" class="qz-status"></span>
+          <button id="qzSettingsTest" class="qz-btn qz-btn-ghost">测试连接</button>
+          <button id="qzSettingsSave" class="qz-btn">保存</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="quanzai-renderer.js"></script>
+  </body>
+</html>

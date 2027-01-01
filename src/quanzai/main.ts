@@ -1,0 +1,237 @@
+import { app, BrowserWindow, dialog } from 'electron';
+import path from 'node:path';
+import { register, requireFields } from '../desktop/bridge/router.js';
+import { PatchQueue, type PatchEntry } from './patchQueue.js';
+import { QzRuntime, type QzPatchView, type QzRunEvent } from './runtime.js';
+import { QzSessionStore } from './sessions.js';
+import { importLlmFromQuanFrame, publicSettings, readQzSettings, writeQzSettings } from './settings.js';
+import { detectProject, readFileSafe, readTree } from './workspace.js';
+
+// 必须在 ready 之前定好数据目录：全崽与全帧引擎各用各的，避免设置/缓存互相踩
+// QZ_USER_DATA 仅供门禁隔离用，正常启动不设置
+const ENV_USER_DATA = process.env.QZ_USER_DATA;
+const USER_DATA = ENV_USER_DATA ? path.resolve(ENV_USER_DATA) : path.join(app.getPath('appData'), 'QuanZai');
+app.setPath('userData', USER_DATA);
+app.setName('全崽');
+
+const SESSION_DIR = path.join(USER_DATA, 'quanzai-sessions');
+const PRELOAD = path.join(__dirname, 'preload.cjs');
+const PAGE = path.join(__dirname, 'quanzai.html');
+
+let win: BrowserWindow | null = null;
+let workspaceRoot: string | null = null;
+let queue: PatchQueue | null = null;
+let runtime: QzRuntime | null = null;
+
+const sessions = new QzSessionStore(SESSION_DIR);
+
+function emit(event: QzRunEvent): void {
+  if (win && !win.isDestroyed()) win.webContents.send('qz:run:event', event);
+}
+
+function patchView(entry: PatchEntry): QzPatchView {
+  let added = 0;
+  let removed = 0;
+  for (const line of entry.diff.split('\n')) {
+    if (line.startsWith('+') && !line.startsWith('+++')) added++;
+    else if (line.startsWith('-') && !line.startsWith('---')) removed++;
+  }
+  return { id: entry.id, relPath: entry.relPath, kind: entry.kind, added, removed, diff: entry.diff };
+}
+
+function patchViews(): QzPatchView[] {
+  return queue ? queue.list().map(patchView) : [];
+}
+
+/** 工作区变化时重建队列与运行时：旧队列里的补丁属于旧工作区，不能带过去 */
+function bindWorkspace(root: string): void {
+  runtime?.cancelAll();
+  queue = new PatchQueue(root);
+  workspaceRoot = root;
+  runtime = new QzRuntime({
+    llm: readQzSettings(USER_DATA).llm,
+    root,
+    queue,
+    sessions,
+    emit,
+  });
+}
+
+function createWindow(): void {
+  win = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 980,
+    minHeight: 640,
+    title: '全崽',
+    backgroundColor: '#14161a',
+    webPreferences: {
+      preload: PRELOAD,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  win.setMenuBarVisibility(false);
+  void win.loadFile(PAGE);
+  win.on('closed', () => {
+    win = null;
+  });
+}
+
+function registerIpc(): void {
+  register('qz:app:info', () => {
+    const settings = readQzSettings(USER_DATA);
+    return {
+      version: app.getVersion(),
+      userData: USER_DATA,
+      workspace: workspaceRoot,
+      importedFrom: settings.importedFrom ?? null,
+      hasKey: settings.llm.apiKey.length > 0,
+    };
+  });
+
+  register('qz:settings:get', () => publicSettings(readQzSettings(USER_DATA)));
+
+  register('qz:settings:save', (_event: unknown, payload: unknown) => {
+    const patch = requireFields(payload, ['llm']) as { llm: Record<string, unknown> };
+    const current = readQzSettings(USER_DATA);
+    // apiKey 传空串表示「这次没改」，保留原值，避免每次保存都要重填
+    const apiKey = String(patch.llm.apiKey ?? '').trim();
+    const next = writeQzSettings(USER_DATA, {
+      llm: {
+        baseUrl: String(patch.llm.baseUrl ?? current.llm.baseUrl),
+        model: String(patch.llm.model ?? current.llm.model),
+        temperature: Number(patch.llm.temperature ?? current.llm.temperature),
+        apiKey: apiKey || current.llm.apiKey,
+      },
+    });
+    if (runtime && workspaceRoot) {
+      runtime = new QzRuntime({ llm: next.llm, root: workspaceRoot, queue: queue!, sessions, emit });
+    }
+    return publicSettings(next);
+  });
+
+  register('qz:settings:test', async () => {
+    const { llm } = readQzSettings(USER_DATA);
+    if (!llm.apiKey) return { ok: false, error: '还没有填写 API Key' };
+    try {
+      const res = await fetch(`${llm.baseUrl}/models`, {
+        headers: { Authorization: `Bearer ${llm.apiKey}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) return { ok: false, status: res.status, error: `HTTP ${res.status} ${res.statusText}` };
+      return { ok: true, status: res.status };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+  });
+
+  register('qz:workspace:choose', async () => {
+    const picked = await dialog.showOpenDialog({
+      title: '选择代码工作区',
+      properties: ['openDirectory'],
+    });
+    if (picked.canceled || !picked.filePaths.length) return { canceled: true };
+    const root = picked.filePaths[0];
+    bindWorkspace(root);
+    const project = detectProject(root);
+    return {
+      canceled: false,
+      root,
+      name: path.basename(root),
+      kinds: project.kinds,
+      testCommand: project.testCommand,
+      tree: readTree(root, '.', 1),
+    };
+  });
+
+  register('qz:workspace:tree', (_event: unknown, payload: unknown) => {
+    if (!workspaceRoot) throw new Error('还没有打开工作区');
+    const { rel } = requireFields(payload, ['rel']) as { rel: string };
+    return readTree(workspaceRoot, rel, 1);
+  });
+
+  register('qz:workspace:file:read', (_event: unknown, payload: unknown) => {
+    if (!workspaceRoot) throw new Error('还没有打开工作区');
+    const { rel } = requireFields(payload, ['rel']) as { rel: string };
+    return readFileSafe(workspaceRoot, rel);
+  });
+
+  register('qz:session:list', () => sessions.list());
+
+  register('qz:session:create', (_event: unknown, payload: unknown) => {
+    const input = (payload ?? {}) as { title?: string };
+    return sessions.create({ title: input.title, workspace: workspaceRoot });
+  });
+
+  register('qz:session:get', (_event: unknown, payload: unknown) => {
+    const { id } = requireFields(payload, ['id']) as { id: string };
+    return sessions.get(id);
+  });
+
+  register('qz:session:rename', (_event: unknown, payload: unknown) => {
+    const { id, title } = requireFields(payload, ['id', 'title']) as { id: string; title: string };
+    return sessions.rename(id, title);
+  });
+
+  register('qz:session:remove', (_event: unknown, payload: unknown) => {
+    const { id } = requireFields(payload, ['id']) as { id: string };
+    return { removed: sessions.remove(id) };
+  });
+
+  register('qz:chat:send', (_event: unknown, payload: unknown) => {
+    const { sessionId, text } = requireFields(payload, ['sessionId', 'text']) as { sessionId: string; text: string };
+    if (!runtime || !workspaceRoot) throw new Error('还没有打开工作区');
+    return runtime.send(sessionId, text);
+  });
+
+  register('qz:chat:cancel', (_event: unknown, payload: unknown) => {
+    const { runId } = requireFields(payload, ['runId']) as { runId: string };
+    return { canceled: runtime?.cancel(runId) ?? false };
+  });
+
+  register('qz:patch:list', () => patchViews());
+
+  register('qz:patch:accept', (_event: unknown, payload: unknown) => {
+    const { ids } = requireFields(payload, ['ids']) as { ids: string[] };
+    if (!queue) throw new Error('还没有打开工作区');
+    const result = queue.accept(ids);
+    return { ...result, patches: patchViews() };
+  });
+
+  register('qz:patch:reject', (_event: unknown, payload: unknown) => {
+    const { ids } = requireFields(payload, ['ids']) as { ids: string[] };
+    if (!queue) throw new Error('还没有打开工作区');
+    const rejected = queue.reject(ids);
+    return { rejected, patches: patchViews() };
+  });
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.focus();
+    }
+  });
+
+  void app.whenReady().then(() => {
+    // 首次启动自动从全帧引擎拷一次模型连接信息；失败不阻塞启动，UI 里自己填即可
+    if (!ENV_USER_DATA) importLlmFromQuanFrame(app.getPath('appData'), USER_DATA);
+    registerIpc();
+    createWindow();
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+  });
+
+  // 显式退出：避免只关窗口却留下进程（全帧引擎上踩过的坑）
+  app.on('window-all-closed', () => {
+    runtime?.cancelAll();
+    app.quit();
+  });
+}

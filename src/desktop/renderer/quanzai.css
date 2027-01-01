@@ -1,0 +1,461 @@
+:root {
+  --qz-bg: #14161a;
+  --qz-panel: #1b1e24;
+  --qz-panel-2: #21252c;
+  --qz-line: #2c313a;
+  --qz-text: #d7dce4;
+  --qz-dim: #8b93a1;
+  --qz-accent: #4c9aff;
+  --qz-add: #4fbf7b;
+  --qz-del: #e5646d;
+  --qz-warn: #e2b93b;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  display: grid;
+  grid-template-rows: 48px 1fr;
+  background: var(--qz-bg);
+  color: var(--qz-text);
+  font: 13px/1.5 "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+  overflow: hidden;
+}
+
+.qz-hidden {
+  display: none !important;
+}
+
+/* ── 顶栏 ── */
+.qz-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--qz-line);
+  background: var(--qz-panel);
+}
+
+.qz-brand {
+  font-weight: 700;
+  letter-spacing: 2px;
+}
+
+.qz-workspace {
+  flex: 1;
+  color: var(--qz-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qz-top-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* ── 按钮 ── */
+.qz-btn {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--qz-accent);
+  border-radius: 6px;
+  background: var(--qz-accent);
+  color: #fff;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.qz-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.qz-btn-ghost {
+  border-color: var(--qz-line);
+  background: transparent;
+  color: var(--qz-text);
+}
+
+.qz-mini {
+  padding: 0 6px;
+  border: 1px solid var(--qz-line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--qz-dim);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+/* ── 三栏 ── */
+.qz-main {
+  display: grid;
+  grid-template-columns: 240px 1fr 340px;
+  min-height: 0;
+}
+
+.qz-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--qz-line);
+}
+
+.qz-right {
+  border-right: none;
+  border-left: 1px solid var(--qz-line);
+}
+
+.qz-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--qz-line);
+  color: var(--qz-dim);
+  font-size: 12px;
+}
+
+.qz-col-head-gap {
+  border-top: 1px solid var(--qz-line);
+}
+
+.qz-badge {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--qz-panel-2);
+  color: var(--qz-text);
+  text-align: center;
+}
+
+/* ── 文件树 ── */
+.qz-tree {
+  flex: 1;
+  overflow: auto;
+  padding: 6px 4px;
+}
+
+.qz-node {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.qz-node:hover {
+  background: var(--qz-panel-2);
+}
+
+.qz-node-dir {
+  color: var(--qz-text);
+  font-weight: 600;
+}
+
+.qz-node-file {
+  color: var(--qz-dim);
+}
+
+.qz-node-indent {
+  padding-left: 16px;
+}
+
+/* ── 会话列表 ── */
+.qz-sessions {
+  max-height: 40%;
+  overflow: auto;
+  padding: 6px 4px;
+}
+
+.qz-session {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  color: var(--qz-dim);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.qz-session:hover {
+  background: var(--qz-panel-2);
+}
+
+.qz-session-active {
+  background: var(--qz-panel-2);
+  color: var(--qz-text);
+}
+
+/* ── 消息区 ── */
+.qz-messages {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.qz-msg {
+  max-width: 92%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.qz-msg-user {
+  align-self: flex-end;
+  background: #23324a;
+}
+
+.qz-msg-assistant {
+  align-self: flex-start;
+  background: var(--qz-panel);
+}
+
+.qz-msg-notice {
+  align-self: stretch;
+  background: transparent;
+  border: 1px dashed var(--qz-line);
+  color: var(--qz-dim);
+  font-size: 12px;
+}
+
+.qz-msg-error {
+  border-color: var(--qz-del);
+  color: var(--qz-del);
+}
+
+.qz-msg-system {
+  align-self: center;
+  color: var(--qz-dim);
+  font-size: 12px;
+}
+
+.qz-tool {
+  align-self: stretch;
+  border: 1px solid var(--qz-line);
+  border-radius: 6px;
+  background: var(--qz-panel);
+  font-size: 12px;
+}
+
+.qz-tool-head {
+  display: flex;
+  gap: 8px;
+  padding: 5px 8px;
+  color: var(--qz-dim);
+  cursor: pointer;
+}
+
+.qz-tool-body {
+  margin: 0;
+  padding: 6px 8px;
+  border-top: 1px solid var(--qz-line);
+  max-height: 220px;
+  overflow: auto;
+  color: var(--qz-text);
+  font-family: Consolas, "Courier New", monospace;
+  white-space: pre-wrap;
+}
+
+.qz-tool-ok {
+  color: var(--qz-add);
+}
+
+.qz-tool-fail {
+  color: var(--qz-del);
+}
+
+/* ── 输入区 ── */
+.qz-composer {
+  border-top: 1px solid var(--qz-line);
+  background: var(--qz-panel);
+  padding: 8px 10px;
+}
+
+.qz-input {
+  width: 100%;
+  height: 84px;
+  resize: none;
+  padding: 8px;
+  border: 1px solid var(--qz-line);
+  border-radius: 6px;
+  background: var(--qz-bg);
+  color: var(--qz-text);
+  font: inherit;
+  outline: none;
+}
+
+.qz-input:focus {
+  border-color: var(--qz-accent);
+}
+
+.qz-composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.qz-status {
+  flex: 1;
+  color: var(--qz-dim);
+  font-size: 12px;
+}
+
+/* ── 补丁面板 ── */
+.qz-patches {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px;
+}
+
+.qz-patch {
+  margin-bottom: 10px;
+  border: 1px solid var(--qz-line);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--qz-panel);
+}
+
+.qz-patch-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--qz-line);
+  font-size: 12px;
+}
+
+.qz-patch-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qz-patch-stat {
+  color: var(--qz-dim);
+  font-size: 11px;
+}
+
+.qz-diff {
+  margin: 0;
+  padding: 4px 0;
+  max-height: 260px;
+  overflow: auto;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.qz-dline {
+  padding: 0 8px;
+  white-space: pre;
+}
+
+.qz-d-add {
+  background: #1d3326;
+  color: var(--qz-add);
+}
+
+.qz-d-del {
+  background: #3a2126;
+  color: var(--qz-del);
+}
+
+.qz-d-hunk {
+  color: var(--qz-accent);
+}
+
+.qz-d-meta {
+  color: var(--qz-dim);
+}
+
+.qz-patch-actions {
+  display: flex;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--qz-line);
+}
+
+/* ── 设置抽屉 ── */
+.qz-drawer {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.qz-drawer-card {
+  width: 460px;
+  padding: 16px;
+  border: 1px solid var(--qz-line);
+  border-radius: 10px;
+  background: var(--qz-panel);
+}
+
+.qz-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  font-weight: 600;
+}
+
+.qz-field {
+  display: block;
+  margin-bottom: 10px;
+}
+
+.qz-field span {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--qz-dim);
+  font-size: 12px;
+}
+
+.qz-input-line {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--qz-line);
+  border-radius: 6px;
+  background: var(--qz-bg);
+  color: var(--qz-text);
+  font: inherit;
+  outline: none;
+}
+
+.qz-input-line:focus {
+  border-color: var(--qz-accent);
+}
+
+.qz-drawer-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}

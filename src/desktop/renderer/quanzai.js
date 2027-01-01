@@ -1,0 +1,500 @@
+(function () {
+  'use strict';
+
+  var api = window.quanzai;
+  if (!api) {
+    document.body.textContent = 'preload 未加载，无法启动全崽';
+    return;
+  }
+
+  var $ = function (id) {
+    return document.getElementById(id);
+  };
+
+  var state = {
+    sessionId: null,
+    runId: null,
+    streaming: null,
+    toolEls: new Map(),
+    patches: [],
+    selected: new Set(),
+    busy: false,
+  };
+
+  function setStatus(text) {
+    $('qzStatus').textContent = text || '';
+  }
+
+  function setBusy(busy) {
+    state.busy = busy;
+    $('qzSend').disabled = busy;
+    $('qzStop').disabled = !busy;
+    setStatus(busy ? '运行中…' : '');
+  }
+
+  function messages() {
+    return $('qzMessages');
+  }
+
+  function scrollBottom() {
+    var box = messages();
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function appendBubble(role, text) {
+    var el = document.createElement('div');
+    el.className = 'qz-msg qz-msg-' + role;
+    el.textContent = text;
+    messages().appendChild(el);
+    scrollBottom();
+    return el;
+  }
+
+  function appendNotice(level, text) {
+    var el = document.createElement('div');
+    el.className = 'qz-msg qz-msg-notice' + (level === 'error' ? ' qz-msg-error' : '');
+    el.textContent = text;
+    messages().appendChild(el);
+    scrollBottom();
+    return el;
+  }
+
+  function appendTool(callId, name, args) {
+    var box = document.createElement('div');
+    box.className = 'qz-tool';
+
+    var head = document.createElement('div');
+    head.className = 'qz-tool-head';
+    var title = document.createElement('span');
+    title.textContent = '工具 · ' + name;
+    var mark = document.createElement('span');
+    mark.textContent = '运行中…';
+    head.appendChild(title);
+    head.appendChild(mark);
+
+    var body = document.createElement('pre');
+    body.className = 'qz-tool-body qz-hidden';
+    body.textContent = JSON.stringify(args || {}, null, 2);
+
+    head.addEventListener('click', function () {
+      body.classList.toggle('qz-hidden');
+    });
+
+    box.appendChild(head);
+    box.appendChild(body);
+    messages().appendChild(box);
+    scrollBottom();
+
+    state.toolEls.set(callId, { mark: mark, body: body });
+  }
+
+  function finishTool(callId, ok, output, durationMs) {
+    var entry = state.toolEls.get(callId);
+    if (!entry) return;
+    entry.mark.textContent = (ok ? '完成' : '失败') + ' · ' + durationMs + 'ms';
+    entry.mark.className = ok ? 'qz-tool-ok' : 'qz-tool-fail';
+    entry.body.textContent = String(output || '');
+    entry.body.classList.remove('qz-hidden');
+    scrollBottom();
+  }
+
+  function diffLines(diff) {
+    var wrap = document.createElement('pre');
+    wrap.className = 'qz-diff';
+    var lines = String(diff || '').split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (line === '') continue;
+      var row = document.createElement('div');
+      var cls = 'qz-dline';
+      if (line.indexOf('@@') === 0) cls += ' qz-d-hunk';
+      else if (line.indexOf('+++') === 0 || line.indexOf('---') === 0) cls += ' qz-d-meta';
+      else if (line.charAt(0) === '+') cls += ' qz-d-add';
+      else if (line.charAt(0) === '-') cls += ' qz-d-del';
+      row.className = cls;
+      row.textContent = line;
+      wrap.appendChild(row);
+    }
+    return wrap;
+  }
+
+  function renderPatches() {
+    var box = $('qzPatches');
+    box.textContent = '';
+    $('qzPatchCount').textContent = String(state.patches.length);
+
+    state.patches.forEach(function (patch) {
+      var card = document.createElement('div');
+      card.className = 'qz-patch';
+
+      var head = document.createElement('div');
+      head.className = 'qz-patch-head';
+
+      var check = document.createElement('input');
+      check.type = 'checkbox';
+      check.checked = state.selected.has(patch.id);
+      check.addEventListener('change', function () {
+        if (check.checked) state.selected.add(patch.id);
+        else state.selected.delete(patch.id);
+      });
+
+      var name = document.createElement('span');
+      name.className = 'qz-patch-name';
+      name.textContent = patch.relPath;
+
+      var stat = document.createElement('span');
+      stat.className = 'qz-patch-stat';
+      stat.textContent = (patch.kind === 'create' ? '新建 ' : '修改 ') + '+' + patch.added + ' -' + patch.removed;
+
+      head.appendChild(check);
+      head.appendChild(name);
+      head.appendChild(stat);
+      card.appendChild(head);
+      card.appendChild(diffLines(patch.diff));
+      box.appendChild(card);
+    });
+  }
+
+  function applyPatchResult(result) {
+    if (result && result.patches) {
+      state.patches = result.patches;
+      var alive = new Set(result.patches.map(function (p) { return p.id; }));
+      state.selected.forEach(function (id) {
+        if (!alive.has(id)) state.selected.delete(id);
+      });
+      renderPatches();
+    }
+  }
+
+  function nodeEl(node, depth) {
+    var el = document.createElement('div');
+    el.className = 'qz-node ' + (node.type === 'dir' ? 'qz-node-dir' : 'qz-node-file');
+    if (depth > 0) el.classList.add('qz-node-indent');
+    el.textContent = (node.type === 'dir' ? '▸ ' : '· ') + node.name;
+    el.dataset.rel = node.rel;
+    el.dataset.type = node.type;
+    el.dataset.depth = String(depth);
+    return el;
+  }
+
+  async function openFile(rel) {
+    try {
+      var file = await api.workspaceRead(rel);
+      var body = file.content + (file.truncated ? '\n…（文件较大，已截断显示）' : '');
+      appendNotice('info', '--- ' + rel + ' ---\n' + body);
+    } catch (err) {
+      appendNotice('error', String(err && err.message ? err.message : err));
+    }
+  }
+
+  async function expandDir(el) {
+    if (el.dataset.loaded === '1') {
+      el.dataset.loaded = '0';
+      var rel = el.dataset.rel;
+      var kids = $('qzTree').querySelectorAll('[data-parent="' + rel + '"]');
+      kids.forEach(function (kid) { kid.remove(); });
+      return;
+    }
+    var depth = Number(el.dataset.depth || 0) + 1;
+    var children = await api.workspaceTree(el.dataset.rel);
+    var anchor = el;
+    children.forEach(function (child) {
+      var kid = nodeEl(child, depth);
+      kid.dataset.parent = el.dataset.rel;
+      anchor.after(kid);
+      anchor = kid;
+      bindNode(kid);
+    });
+    el.dataset.loaded = '1';
+  }
+
+  function bindNode(el) {
+    el.addEventListener('click', function () {
+      if (el.dataset.type === 'dir') void expandDir(el);
+      else void openFile(el.dataset.rel);
+    });
+  }
+
+  function renderTree(nodes) {
+    var box = $('qzTree');
+    box.textContent = '';
+    (nodes || []).forEach(function (node) {
+      var el = nodeEl(node, 0);
+      box.appendChild(el);
+      bindNode(el);
+    });
+  }
+
+  function renderSessions(list) {
+    var box = $('qzSessionList');
+    box.textContent = '';
+    (list || []).forEach(function (item) {
+      var row = document.createElement('div');
+      row.className = 'qz-session' + (item.id === state.sessionId ? ' qz-session-active' : '');
+
+      var title = document.createElement('span');
+      title.textContent = item.title;
+      var count = document.createElement('span');
+      count.textContent = String(item.messageCount);
+
+      row.appendChild(title);
+      row.appendChild(count);
+      row.addEventListener('click', function () {
+        void loadSession(item.id);
+      });
+      box.appendChild(row);
+    });
+  }
+
+  async function refreshSessions() {
+    renderSessions(await api.sessionList());
+  }
+
+  async function loadSession(id) {
+    var session = await api.sessionGet(id);
+    if (!session) return;
+    state.sessionId = session.id;
+    state.streaming = null;
+    state.toolEls.clear();
+    messages().textContent = '';
+    (session.messages || []).forEach(function (message) {
+      if (message.toolCalls && message.toolCalls.length) {
+        message.toolCalls.forEach(function (call) {
+          appendTool(call.id, call.name, call.args);
+          finishTool(call.id, call.ok, call.output, call.durationMs);
+        });
+      }
+      if (message.role === 'notice') appendNotice('info', message.text);
+      else if (message.text) appendBubble(message.role, message.text);
+    });
+    await refreshSessions();
+    var patches = await api.patchList();
+    state.patches = patches;
+    state.selected.clear();
+    renderPatches();
+  }
+
+  async function newSession() {
+    var session = await api.sessionCreate({});
+    state.sessionId = session.id;
+    state.streaming = null;
+    state.toolEls.clear();
+    messages().textContent = '';
+    await refreshSessions();
+  }
+
+  function onRunEvent(event) {
+    if (!event || !event.type) return;
+
+    if (event.type === 'delta') {
+      if (!state.streaming) state.streaming = appendBubble('assistant', '');
+      state.streaming.textContent += event.text;
+      scrollBottom();
+      return;
+    }
+
+    if (event.type === 'tool.started') {
+      appendTool(event.callId, event.name, event.args);
+      return;
+    }
+
+    if (event.type === 'tool.finished') {
+      finishTool(event.callId, event.ok, event.output, event.durationMs);
+      return;
+    }
+
+    if (event.type === 'patch') {
+      state.patches = event.patches || [];
+      renderPatches();
+      setStatus(state.patches.length + ' 个文件待确认');
+      return;
+    }
+
+    if (event.type === 'notice') {
+      appendNotice(event.level === 'error' ? 'error' : 'info', event.text);
+      return;
+    }
+
+    if (event.type === 'done') {
+      if (!state.streaming && event.text) appendBubble('assistant', event.text);
+      state.streaming = null;
+      state.runId = null;
+      setBusy(false);
+      if (!event.ok) appendNotice('error', event.error || '本轮失败（无错误详情）');
+      else if (event.usage) setStatus('token ' + event.usage.total + (event.usage.estimated ? '（估算）' : ''));
+      else setStatus('已完成');
+      void refreshSessions();
+    }
+  }
+
+  async function send() {
+    var input = $('qzInput');
+    var text = input.value.trim();
+    if (!text || state.busy) return;
+    if (!state.sessionId) await newSession();
+
+    appendBubble('user', text);
+    input.value = '';
+    state.streaming = null;
+    setBusy(true);
+    try {
+      var run = await api.chatSend(state.sessionId, text);
+      state.runId = run.runId;
+    } catch (err) {
+      setBusy(false);
+      appendNotice('error', String(err && err.message ? err.message : err));
+    }
+  }
+
+  async function stop() {
+    if (!state.runId) return;
+    try {
+      await api.chatCancel(state.runId);
+      setStatus('已请求停止');
+    } catch (err) {
+      appendNotice('error', String(err && err.message ? err.message : err));
+    }
+  }
+
+  async function acceptSelected(all) {
+    var ids = all
+      ? state.patches.map(function (p) { return p.id; })
+      : Array.from(state.selected);
+    if (!ids.length) {
+      setStatus('先勾选要接受的补丁');
+      return;
+    }
+    var result = await api.patchAccept(ids);
+    applyPatchResult(result);
+    state.selected.clear();
+    renderPatches();
+    var written = (result.written || []).length;
+    var failed = result.failed || [];
+    if (failed.length) {
+      setStatus('写入 ' + written + ' 个，失败 ' + failed.length + ' 个：' + failed[0].path + ' ' + failed[0].error);
+      failed.forEach(function (item) { appendNotice('error', '写入失败 ' + item.path + '：' + item.error); });
+    } else {
+      setStatus('已写入 ' + written + ' 个文件');
+    }
+  }
+
+  async function rejectSelected() {
+    var ids = Array.from(state.selected);
+    if (!ids.length) {
+      setStatus('先勾选要拒绝的补丁');
+      return;
+    }
+    var result = await api.patchReject(ids);
+    applyPatchResult(result);
+    state.selected.clear();
+    renderPatches();
+    setStatus('已拒绝 ' + result.rejected + ' 个补丁');
+  }
+
+  function openSettings() {
+    $('qzSettings').classList.remove('qz-hidden');
+    void (async function () {
+      var settings = await api.settingsGet();
+      $('qzBaseUrl').value = settings.llm.baseUrl || '';
+      $('qzModel').value = settings.llm.model || '';
+      $('qzTemperature').value = String(settings.llm.temperature);
+      $('qzApiKey').value = '';
+      $('qzApiKey').placeholder = settings.hasKey ? '已保存 ' + settings.apiKeyMasked + '（留空表示不修改）' : '粘贴 API Key';
+      $('qzSettingsHint').textContent = settings.importedFrom ? '已从 ' + settings.importedFrom + ' 导入' : '';
+    })();
+  }
+
+  function closeSettings() {
+    $('qzSettings').classList.add('qz-hidden');
+  }
+
+  async function saveSettings() {
+    var patch = {
+      llm: {
+        baseUrl: $('qzBaseUrl').value.trim(),
+        apiKey: $('qzApiKey').value.trim(),
+        model: $('qzModel').value.trim(),
+        temperature: Number($('qzTemperature').value || 0.2),
+      },
+    };
+    try {
+      var next = await api.settingsSave(patch);
+      $('qzApiKey').value = '';
+      $('qzApiKey').placeholder = next.hasKey ? '已保存 ' + next.apiKeyMasked + '（留空表示不修改）' : '粘贴 API Key';
+      $('qzSettingsHint').textContent = '已保存';
+    } catch (err) {
+      $('qzSettingsHint').textContent = '保存失败：' + String(err && err.message ? err.message : err);
+    }
+  }
+
+  async function testSettings() {
+    $('qzSettingsHint').textContent = '测试中…';
+    var result = await api.settingsTest();
+    $('qzSettingsHint').textContent = result.ok ? '连接正常（HTTP ' + result.status + '）' : '连接失败：' + (result.error || '未知错误');
+  }
+
+  async function chooseWorkspace() {
+    try {
+      var picked = await api.workspaceChoose();
+      if (picked.canceled) return;
+      $('qzWorkspace').textContent = picked.root;
+      renderTree(picked.tree);
+      state.patches = [];
+      state.selected.clear();
+      renderPatches();
+      await newSession();
+      setStatus('已打开工作区：' + picked.name + (picked.kinds.length ? '（' + picked.kinds.join('/') + '）' : ''));
+    } catch (err) {
+      appendNotice('error', String(err && err.message ? err.message : err));
+    }
+  }
+
+  function bind() {
+    $('qzOpen').addEventListener('click', function () { void chooseWorkspace(); });
+    $('qzRefreshTree').addEventListener('click', function () {
+      var active = $('qzWorkspace').textContent;
+      if (!active || active === '未打开工作区') return;
+      void (async function () {
+        try {
+          renderTree(await api.workspaceTree('.'));
+        } catch (err) {
+          appendNotice('error', String(err && err.message ? err.message : err));
+        }
+      })();
+    });
+    $('qzNewSession').addEventListener('click', function () { void newSession(); });
+    $('qzSend').addEventListener('click', function () { void send(); });
+    $('qzStop').addEventListener('click', function () { void stop(); });
+    $('qzAccept').addEventListener('click', function () { void acceptSelected(false); });
+    $('qzAcceptAll').addEventListener('click', function () { void acceptSelected(true); });
+    $('qzReject').addEventListener('click', function () { void rejectSelected(); });
+    $('qzSettingsBtn').addEventListener('click', openSettings);
+    $('qzSettingsClose').addEventListener('click', closeSettings);
+    $('qzSettingsSave').addEventListener('click', function () { void saveSettings(); });
+    $('qzSettingsTest').addEventListener('click', function () { void testSettings(); });
+    $('qzInput').addEventListener('keydown', function (event) {
+      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        void send();
+      }
+    });
+    api.onRunEvent(onRunEvent);
+  }
+
+  async function boot() {
+    bind();
+    try {
+      var info = await api.appInfo();
+      if (!info.hasKey) appendNotice('info', '还没有配置模型：点右上角「设置」填 Base URL 与 API Key，或先在模型设置里「测试连接」。');
+      if (info.workspace) $('qzWorkspace').textContent = info.workspace;
+      await refreshSessions();
+      var patches = await api.patchList();
+      state.patches = patches;
+      renderPatches();
+    } catch (err) {
+      appendNotice('error', String(err && err.message ? err.message : err));
+    }
+  }
+
+  void boot();
+})();

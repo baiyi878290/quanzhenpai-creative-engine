@@ -1,0 +1,17 @@
+# 全崽（QuanZai）：独立 AI 编码助手的打包配置。
+# 与 package.json 的 build（QuanFrame）共用同一份 package.json，
+# 靠 extraMetadata.main 指到自己的入口，避免两个目标抢同一个 main。
+appId: com.mcodex.quanzai
+productName: 全崽
+directories:
+  output: release-quanzai
+extraMetadata:
+  main: dist-quanzai/main.cjs
+  description: 全崽：本地部署的 AI 编码助手
+files:
+  - dist-quanzai/**/*
+  - package.json
+win:
+  target:
+    - portable
+  icon: build/icon.ico

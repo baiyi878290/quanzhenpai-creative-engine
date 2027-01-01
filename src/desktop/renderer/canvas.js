@@ -10,6 +10,92 @@
   // 缩略图懒加载（lazy-thumbs.js 提供），滚到附近才加载图片
   const thumbLazy = window.qfThumbs;
 
+  /* ── 帧统计探针（B5）──
+     在 rAF 里只累加时间戳，热路径不打印任何东西（console 本身就会拖慢帧）；
+     对外只暴露一个只读取样函数 window.__qfFrameStats()，供
+     scripts/verify-perf-budget.mjs 与人工排查判断「到底掉没掉帧」。
+     最近 120 帧的环形缓冲：fps / frameP50 / frameP95 / dropped 都基于这一窗口，
+     所以它反映的是「刚才」而不是「从启动到现在」——后者会把首屏卡顿算成常态。 */
+  (() => {
+    const CAP = 120;
+    const LONG_FRAME_MS = 16.7 * 1.5;
+    const intervals = new Float32Array(CAP);
+    let cursor = 0;
+    let count = 0;
+    let lastAt = 0;
+    let longTasks = 0;
+    let reportedAt = 0;
+
+    if (typeof PerformanceObserver === 'function') {
+      try {
+        new PerformanceObserver((list) => { longTasks += list.getEntries().length; })
+          .observe({ entryTypes: ['longtask'] });
+      } catch (err) {
+        // 宿主不支持 longtask：该字段恒为 0，其余字段不受影响
+      }
+    }
+
+    function rssHint() {
+      const memory = performance.memory;
+      return memory && Number.isFinite(memory.usedJSHeapSize)
+        ? Math.round((memory.usedJSHeapSize / 1048576) * 10) / 10
+        : null;
+    }
+
+    function stats() {
+      if (!count) return { fps: 0, frameP50: 0, frameP95: 0, dropped: 0, longTasks, rssHint: rssHint() };
+      const values = Array.from(intervals.subarray(0, count)).sort((a, b) => a - b);
+      const pick = (q) => Math.round(values[Math.min(count - 1, Math.round((count - 1) * q))] * 10) / 10;
+      let sum = 0;
+      let dropped = 0;
+      values.forEach((value) => {
+        sum += value;
+        if (value > LONG_FRAME_MS) dropped += 1;
+      });
+      return {
+        fps: Math.round((1000 / (sum / count)) * 10) / 10,
+        frameP50: pick(0.5),
+        frameP95: pick(0.95),
+        dropped,
+        longTasks,
+        rssHint: rssHint(),
+      };
+    }
+
+    /** 每 5 秒把 fps/帧 P95 挂到既有 __qfPerf.mark 上（签名只有一个名字参数，值编码进名字） */
+    function report() {
+      const perf = window.__qfPerf;
+      if (!perf || typeof perf.mark !== 'function') return;
+      // perf-renderer.js 只在 load 时 flush 一次 marks，这里自己守条数：
+      // 否则一圈一圈跑下去 marks 会无界增长，正是要修的那类长稳内存问题
+      if (Array.isArray(perf.marks) && perf.marks.length > 200) return;
+      const s = stats();
+      if (!s.fps) return;
+      perf.mark(`canvas:fps=${s.fps} p95=${s.frameP95}ms dropped=${s.dropped}`);
+    }
+
+    function tick(now) {
+      if (lastAt) {
+        const delta = now - lastAt;
+        // 页面切走/挂起的巨大间隔不是「掉帧」，混进来只会污染 P95
+        if (delta > 0 && delta < 1000) {
+          intervals[cursor] = delta;
+          cursor = (cursor + 1) % CAP;
+          if (count < CAP) count += 1;
+        }
+      }
+      lastAt = now;
+      if (now - reportedAt >= 5000) {
+        reportedAt = now;
+        report();
+      }
+      requestAnimationFrame(tick);
+    }
+
+    window.__qfFrameStats = stats;
+    requestAnimationFrame(tick);
+  })();
+
   /* 快捷键面板唯一数据源：仅收录 onKey 中真实生效的键位 */
   const CANVAS_SHORTCUTS = [
     { keys: 'V / H', desc: '选择工具 / 抓手工具' },
@@ -525,8 +611,11 @@
   }
 
   function paintViewOverlays() {
-    drawMini();
+    paintMiniThrottled();
+    // 选框条每帧都要跟手，不节流
     updateSelbar();
+    // 视口裁剪跟着视图走：这一帧才需要重算谁在屏幕里
+    applyCull();
   }
 
   function applyView() {
@@ -633,6 +722,112 @@
     });
   }
 
+  /* ── 小地图节流（B5）──
+     drawMini 每帧整层重画（1000 个节点就是 1000 次 fillRect + 一次全量扫描），
+     是平移期间的帧尾重活。连续平移/缩放时每 100ms 最多画一次，
+     停手 150ms 后补一帧完整的小地图，避免画面停在半路上。 */
+  const MINI_MIN_INTERVAL = 100;
+  const MINI_SETTLE_MS = 150;
+  let miniPaintedAt = 0;
+  let miniSettleTimer = 0;
+
+  function paintMiniThrottled() {
+    const now = performance.now();
+    if (now - miniPaintedAt >= MINI_MIN_INTERVAL) {
+      miniPaintedAt = now;
+      drawMini();
+    }
+    clearTimeout(miniSettleTimer);
+    miniSettleTimer = setTimeout(() => {
+      miniPaintedAt = performance.now();
+      drawMini();
+    }, MINI_SETTLE_MS);
+  }
+
+  /* ── 视口裁剪（B5）──
+     1000 节点的画布上，真正落在视口里的往往不到 10%，其余每个节点都在按帧付
+     style/layout/paint 的钱（每个节点是带 button 的真实 DOM）。
+     做法：视图变化的那一帧（frameBatch 合并后）算一次世界坐标可见矩形，
+     逐个节点判定 display；只在状态翻转时写 style——每帧无脑写 1000 次
+     display/left 反而更慢，那正是这里要避免的事。
+     三种节点永不裁：选中（含正在编辑参数卡的当前节点）、正在拖拽/缩放、正在框选；
+     缩放小于 CULL_MIN_K 时整轮不裁（缩得很小时用户要看全局）。
+     连线层不参与裁剪：整张 SVG 是一层，按端点可见性隐藏会让连线在平移时突然消失，
+     属于改变可见语义；而且 drawEdges 只在拖拽/增删时调用，不在平移热路径上。 */
+  const CULL_PAD_PX = 240;   // 四边余量（屏幕像素）：标题行悬浮在框上方 22px，留够余量不闪
+  const CULL_MIN_K = 0.35;
+  const culled = new Set();  // 当前被裁掉（display:none）的节点 id，只用于判断状态翻转
+  const nodeEls = new Map(); // id → .cv-node 元素，renderAll 时建立，省掉每帧属性选择器查询
+  const dragIds = new Set(); // 正在拖拽/缩放的节点，永不被裁
+  let holdCull = 0;          // >0 表示正在框选：整轮跳过，保持现状
+
+  /** 图片资源：裁出视口时把 src 挪到 dataset，回到视口再挂回去（长稳内存的一个来源） */
+  function parkNodeImages(el) {
+    el.querySelectorAll('img[src]').forEach((img) => {
+      img.dataset.cvParkedSrc = img.getAttribute('src') || '';
+      img.removeAttribute('src');
+    });
+  }
+
+  function resumeNodeImages(el) {
+    el.querySelectorAll('img[data-cv-parked-src]').forEach((img) => {
+      const src = img.dataset.cvParkedSrc;
+      delete img.dataset.cvParkedSrc;
+      if (src) img.setAttribute('src', src);
+    });
+  }
+
+  function applyCull() {
+    if (!cv.nodes.length) return;
+    if (holdCull > 0) return;              // 正在框选：不裁，也不恢复
+    const box = vp().getBoundingClientRect();
+    if (box.width < 2 || box.height < 2) return; // 画布页隐藏时视口是 0，别把节点全裁了
+    if (cv.view.k < CULL_MIN_K) {
+      // 缩得很小：用户在看全局，把之前裁掉的还回来
+      culled.forEach((id) => {
+        const el = nodeEls.get(id);
+        if (!el) return;
+        el.style.display = '';
+        resumeNodeImages(el);
+      });
+      culled.clear();
+      return;
+    }
+    const k = cv.view.k;
+    const pad = CULL_PAD_PX / k;
+    const left = -cv.view.x / k - pad;
+    const top = -cv.view.y / k - pad;
+    const right = left + box.width / k + pad * 2;
+    const bottom = top + box.height / k + pad * 2;
+    cv.nodes.forEach((node) => {
+      const id = node.id;
+      // 隐藏节点由自身 visible 字段负责显示，这里一律不碰（碰了会和图层面板抢 display）
+      if (!isNodeVisible(node)) return;
+      const el = nodeEls.get(id);
+      if (!el) return;
+      const size = nodeSize(node);
+      const inside = node.x + size.w >= left && node.x <= right
+        && node.y + size.h >= top && node.y <= bottom;
+      // 选中节点 / 正在拖拽的节点 / 参数浮层开着的节点：永远留在 DOM 上
+      const pinned = cv.sel.has(id) || dragIds.has(id) || el.classList.contains('cv-pop-open');
+      if (inside || pinned) {
+        if (!culled.delete(id)) return;    // 状态没翻转：一个 style 都不写
+        el.style.display = '';
+        resumeNodeImages(el);
+        return;
+      }
+      if (culled.has(id)) return;          // 状态没翻转：一个 style 都不写
+      culled.add(id);
+      el.style.display = 'none';
+      parkNodeImages(el);
+    });
+  }
+
+  /** 框选期间冻结裁剪判定（开始/结束各调一次），保证框选中的节点不会被裁掉 */
+  function holdCulling(on) {
+    holdCull = Math.max(0, holdCull + (on ? 1 : -1));
+  }
+
   function zoomAt(px, py, factor) {
     const k = Math.min(2.5, Math.max(0.15, cv.view.k * factor));
     cv.view.x = px - ((px - cv.view.x) * k) / cv.view.k;
@@ -648,6 +843,8 @@
 
   function pushHistory() {
     // 条数与体积双上限，内容没变不占条目（拖拽结束常见"位置没动"）
+    // 上限本身在 history-stack.js：40 条 + 8MB 双线，超了从最旧的一端丢，
+    // 所以这里不需要再加计数——真要大画布长跑，改那里的 DEFAULTS 即可。
     if (!historyStack.push(cv.history, snapshot())) return;
     markDirty();
   }
@@ -2188,6 +2385,8 @@
       const img = document.createElement('img');
       if (node.type === 'image') img.className = 'cv-img-preview';
       img.src = node.src;
+      // 大画布上几十张图同时解码就是首帧卡顿的来源；懒加载后只解码视口附近的
+      img.loading = 'lazy';
       img.draggable = false;
       img.onload = () => {
         cv.sizes[node.id] = { w: el.offsetWidth, h: el.offsetHeight };
@@ -6837,6 +7036,8 @@
     pruneGroups();
     const el = document.querySelector(`.cv-node[data-id="${node.id}"]`);
     if (el) el.remove();
+    nodeEls.delete(node.id);
+    culled.delete(node.id);
     cv.sel.delete(node.id);
     applySelection();
     drawEdges();
@@ -6858,6 +7059,8 @@
         const el = nodes.get(node.id);
         // 隐藏节点量不到尺寸，沿用节点自身宽高，避免连线与分组框错位
         if (!el || !isNodeVisible(node)) return;
+        // 被视口裁掉的节点 offsetHeight 是 0，量了会把上一轮实测值冲掉
+        if (culled.has(node.id)) return;
         cv.sizes[node.id] = { w: el.offsetWidth, h: el.offsetHeight };
       });
       drawEdges();
@@ -6869,9 +7072,14 @@
     pruneGroups();
     [...wd().querySelectorAll('.cv-node')].forEach((el) => el.remove());
     cv.sizes = {};
+    // 元素全部重建：裁剪记录与元素索引整体作废，否则会对着已销毁的元素写 style
+    culled.clear();
+    nodeEls.clear();
     cv.nodes.forEach((node, index) => {
       if (!node.z) node.z = index + 1;
-      wd().appendChild(renderNode(node));
+      const el = renderNode(node);
+      wd().appendChild(el);
+      nodeEls.set(node.id, el);
     });
     scheduleMeasure();
     applySelection();
@@ -8233,6 +8441,8 @@
     const startY = event.clientY;
     const picked = cv.nodes.filter((n) => cv.sel.has(n.id) && !n.locked);
     const origin = new Map(picked.map((n) => [n.id, { x: n.x, y: n.y }]));
+    // 拖拽中的节点钉住不裁：拖到视口外（或帧尾重排时）也不能被 display:none 掉
+    picked.forEach((n) => dragIds.add(n.id));
     // 节点元素按 id 只查一次：拖拽期间每个 pointermove 都做属性选择器，
     // 120 个节点 × 每秒上百个事件就是每秒上万次查询
     const elements = new Map();
@@ -8272,6 +8482,7 @@
     const up = () => {
       document.removeEventListener('mousemove', move);
       document.removeEventListener('mouseup', up);
+      picked.forEach((n) => dragIds.delete(n.id));
       // 先把最后一帧的重活落地，再清参考线：否则待执行任务会把参考线又画回来
       frameBatch.flush();
       drawGuides([]);
@@ -8288,6 +8499,8 @@
     event.stopPropagation();
     event.preventDefault();
     if (node.locked) return toast('节点已锁定，右键可解锁');
+    // 缩放中的节点钉住不裁（同拖拽）
+    dragIds.add(node.id);
     const startX = event.clientX;
     const startW = node.w || (node.type === 'video' ? 520 : (node.type === 'image' ? 280 : 260));
     const isImage = node.type === 'image';
@@ -8310,6 +8523,7 @@
     const up = () => {
       document.removeEventListener('mousemove', move);
       document.removeEventListener('mouseup', up);
+      dragIds.delete(node.id);
       frameBatch.flush();
       cv.sizes[node.id] = { w: el.offsetWidth, h: el.offsetHeight };
       drawEdges();
@@ -8429,6 +8643,8 @@
     el.style.width = '0px';
     el.style.height = '0px';
     view.appendChild(el);
+    // 框选期间冻结视口裁剪：选框内的节点必须始终是可见的
+    holdCulling(true);
 
     const move = (e) => {
       const curX = e.clientX - box.left;
@@ -8441,6 +8657,7 @@
     const up = (e) => {
       document.removeEventListener('mousemove', move);
       document.removeEventListener('mouseup', up);
+      holdCulling(false);
       const rect = {
         x1: Math.min(startX, e.clientX - box.left),
         y1: Math.min(startY, e.clientY - box.top),

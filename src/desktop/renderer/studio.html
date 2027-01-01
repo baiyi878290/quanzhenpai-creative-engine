@@ -849,6 +849,16 @@
   /* ── 节点统一外观（标准 = 视频节点）：深底卡片 + 浮动标题行 + 常显圆形端口 ── */
   .cv-node{position:absolute;background:var(--gray-950);border:1px solid var(--gray-550);border-radius:10px;box-shadow:0 12px 30px rgba(0,0,0,.5);overflow:visible;transition:border-color var(--dur-fast) var(--ease),box-shadow var(--dur-fast) var(--ease)}
   .cv-node.sel{border-color:var(--cv-accent);box-shadow:0 12px 30px rgba(0,0,0,.5),0 0 0 1px var(--accent-line)}
+  /* 大画布静态样式提升（B5）：只上 layout/style 隔离，刻意不上 paint。
+     paint containment 会把 overflow 裁到边框盒，而节点上的两处溢出是设计的一部分：
+     标题行 .hd 在 top:-22px（见上一条规则）、节点内的 .cv-img-pop 参数浮层（top:29px 起）。
+     裁了就不是「更快」，而是标题和浮层直接消失、命中测试一起变——属于改交互语义。
+     content-visibility:auto 同样不用：它隐含 layout/style/paint + size containment，
+     既裁掉上面两处，又会让节点高度改用 contain-intrinsic-size 而不是真实内容高度，
+     与 cv.sizes 的 offsetHeight 实测、连线端点、框选几何全部错位。
+     所以这里只用 contain:layout style：隔离布局与样式计算，
+     且不影响节点自身按内容自适应高度（节点 width 由内联 style 给，height 一直按内容算）。 */
+  .cv-node{contain:layout style}
   .cv-node .hd{position:absolute;left:0;right:0;top:-22px;height:22px;display:flex;align-items:center;gap:4px;padding:0 2px;font-size:var(--cv-font-xs);color:#a1a2a7;background:linear-gradient(180deg,rgba(255,255,255,.05),transparent);border:0;border-radius:0;cursor:move;user-select:none}
   .cv-node .hd .dot{width:6px;height:6px;border-radius:50%;background:var(--gray-500)}
   /* 类型角标保留 DOM（门禁按文本断言），视觉上与视频节点一致不显示 */

@@ -14,6 +14,7 @@ import type { AgentTool, ToolContext, WebSearchConfig } from '../../tools/types.
 import type { CommandPolicy } from '../commandPolicy.js';
 import { prefetchKnowledge } from './prefetch.js';
 import { decideScene, routeRole } from './route.js';
+import { InjectCache, packCacheKey } from './injectCache.js';
 import { missingGates, requiredGates } from './gates.js';
 import type { ActionBus, ActionHost } from '../actions.js';
 import type { HermesRuntime } from '../hermes.js';
@@ -127,6 +128,8 @@ export class AssistantRuntime {
   private readonly repoMapSeen = new Map<string, string>();
   /** 上下文承压标记：真实 prompt 逼近预算时，历史窗口与降级策略随之收紧（D8） */
   private readonly pressure = new Map<string, boolean>();
+  /** 专家团注入缓存（C4）：路由判定、知识库预读、岗位块按会话/包/岗位复用 */
+  private readonly injectCache = new InjectCache();
 
   constructor(private deps: AssistantRuntimeDeps) {}
 
@@ -872,8 +875,11 @@ export class AssistantRuntime {
         const pack = this.deps.pack();
         // 五级触发：先判本轮该带多少专家内容；第 5 级（与创作无关）直接摘掉专家团工具，
         // 避免每次闲聊都背着一整套剧组工具与提示词。
-        const prefetch = prefetchKnowledge(pack, req.text);
-        const route = routeRole(pack, req.text, Boolean(prefetch));
+        // C4：包没变、话没变的时候，预读与岗位判定直接复用上一轮的结果
+        // （编排拆解 → 每步执行 → 补校验会把同一段话反复送进来）
+        const cacheKey = packCacheKey(pack);
+        const prefetch = this.injectCache.prefetch(req.sessionId, cacheKey, req.text, () => prefetchKnowledge(pack, req.text));
+        const route = this.injectCache.route(req.sessionId, cacheKey, req.text, () => routeRole(pack, req.text, Boolean(prefetch)));
         const scene = decideScene(req.text);
         const effectivePack = route.level === 5 ? null : pack;
         const selectedPlugins = req.attachments.map((item) => item.pluginId).filter((id): id is string => Boolean(id));
@@ -889,7 +895,8 @@ export class AssistantRuntime {
           extra: scene.scene === 'chat' ? [] : extra,
           skills: this.deps.skills(),
         });
-        console.log(`[assistant] 场景=${scene.scene}（${scene.reason}）路由=L${route.level}（${route.reason}）工具=${tools.length}`);
+        const cacheStats = this.injectCache.stats();
+        console.log(`[assistant] 场景=${scene.scene}（${scene.reason}）路由=L${route.level}（${route.reason}）工具=${tools.length} 注入缓存=${cacheStats.hits}命中/${cacheStats.misses}未命中`);
         const io = {
           isTTY: false,
           print: (text: string) => {

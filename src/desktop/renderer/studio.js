@@ -117,6 +117,22 @@ function toast(text) {
   el._t = setTimeout(() => el.classList.remove('show'), 1800);
 }
 
+/**
+ * 打开数据目录 / 专家包 / 具体文件。
+ * 主进程约定：返回空串表示成功，返回字符串表示失败原因。
+ * 之前各处直接调 api.open 丢弃返回值，目录被删或路径失效时用户只会看到「点了没反应」。
+ */
+async function openPath(which, target) {
+  try {
+    const reason = await api.open(which, target);
+    if (reason) toast(`打开失败：${reason}`);
+    return !reason;
+  } catch (err) {
+    toast(`打开失败：${(err && err.message) || err}`);
+    return false;
+  }
+}
+
 window.mcodexAssistantHost = {
   getCurrentProject: () => state.current,
   getLibrary: async () => {
@@ -183,6 +199,7 @@ function go(page) {
   if (page === 'grants') renderGrants();
   if (page === 'downloads') renderDownloads();
   if (page === 'audio') loadAudioPage();
+  if (page === 'usage') refreshUsage();
 }
 
 document.querySelectorAll('.nav-item[data-page]').forEach((el) => {
@@ -190,6 +207,10 @@ document.querySelectorAll('.nav-item[data-page]').forEach((el) => {
     const page = el.dataset.page;
     if (page === 'settings') return openSettings();
     go(page);
+    // 记住该项目停留的视图，供下次从项目卡片进入时恢复
+    if (state.current && PROJECT_VIEW_PAGES.includes(page)) {
+      window.qfPrefs.set(`mcodex.project.view.${state.current.id}`, page);
+    }
   });
 });
 
@@ -325,7 +346,7 @@ function projectCard(meta) {
   btn.querySelector('.name').textContent = meta.name;
   btn.querySelector('.sub').textContent =
     `${meta.group ? meta.group + ' · ' : ''}${meta.mode || '未定模式'} · ${fmtDate(meta.updatedAt)}`;
-  btn.onclick = () => openProject(meta.id);
+  btn.onclick = () => openProjectToView(meta.id);
   btn.oncontextmenu = (e) => {
     e.preventDefault();
     openProjMenu(e.clientX, e.clientY, meta.id);
@@ -373,7 +394,7 @@ function renderHome() {
   add.textContent = '＋ 新建项目';
   add.onclick = async () => {
     const created = await createProject();
-    if (created) await openProject(created.id);
+    if (created) await openProjectToView(created.id);
   };
   car.appendChild(add);
 
@@ -383,7 +404,7 @@ function renderHome() {
     btn.innerHTML = '<div class="thumb">▤</div><div class="nm"></div><div class="st"></div>';
     btn.querySelector('.nm').textContent = meta.name;
     btn.querySelector('.st').textContent = `${meta.mode || '未定模式'} · ${fmtDate(meta.updatedAt)}`;
-    btn.onclick = () => openProject(meta.id);
+    btn.onclick = () => openProjectToView(meta.id);
     car.appendChild(btn);
 
     // 用项目里第一张图当封面
@@ -510,6 +531,29 @@ async function openProject(id) {
   renderEditorAssets();
   if (typeof updateAgentCtx === 'function') updateAgentCtx();
   go('editor');
+}
+
+/**
+ * 项目内可记忆的视图页：卡片进入时回到上次停留的那一页。
+ * 此前固定落「创作编辑器」，要看节点还得再点一次「画布」，日常路径多一跳。
+ */
+const PROJECT_VIEW_PAGES = ['canvas', 'editor', 'script', 'board', 'timeline', 'audio'];
+
+function projectEntryPage(id) {
+  if (!id) return 'canvas';
+  const saved = window.qfPrefs.get(`mcodex.project.view.${id}`);
+  return PROJECT_VIEW_PAGES.includes(saved) ? saved : 'canvas';
+}
+
+/** 从项目卡片进入：先打开项目，再落到该项目上次停留的视图（默认画布） */
+async function openProjectToView(id) {
+  await openProject(id);
+  if (!state.current || state.current.id !== id) return;
+  const page = projectEntryPage(id);
+  if (page === 'editor') return; // openProject 已经落在编辑器，不必重复切
+  go(page);
+  // 画布需要显式 enter 才会初始化视图与节点
+  if (page === 'canvas') setTimeout(() => window.mcodexCanvas && window.mcodexCanvas.enter(), 40);
 }
 
 function renderEditorAssets() {
@@ -3113,6 +3157,34 @@ function refreshUsage() {
   $('uDir').textContent = info.projectRoot || '-';
 }
 
+/* ── 用量计数：AI 助手与创作编辑器共用 ──
+   此前只有创作编辑器那条旧链路会自增，助手聊完回看「用量统计」仍是 0；
+   这里订阅助手运行事件，按 run.started 计任务、tool.started 计工具调用，
+   计数时若正停在该页就即时刷新，不用等重新进入页面。 */
+(function trackAssistantUsage() {
+  if (!api.assistant || typeof api.assistant.onRun !== 'function') return;
+  const countedRuns = new Set();
+  const bump = (runs, tools) => {
+    state.runs += runs;
+    state.tools += tools;
+    const page = $('page-usage');
+    if (page && page.classList.contains('active')) refreshUsage();
+  };
+  api.assistant.onRun((payload) => {
+    const event = payload && (payload.event || payload);
+    if (!event || !event.type) return;
+    if (event.type === 'run.started') {
+      // 同一 runId 可能因重连重复下发，用集合去重；缺 runId 时按事件时间戳兜底
+      const key = String(payload.runId || event.at || '');
+      if (key && countedRuns.has(key)) return;
+      if (key) countedRuns.add(key);
+      bump(1, 0);
+      return;
+    }
+    if (event.type === 'tool.started') bump(0, 1);
+  });
+})();
+
 /* ── 事件绑定 ── */
 window.__qfPerf && window.__qfPerf.mark('seg:事件绑定');
 async function startFromHome() {
@@ -3250,7 +3322,7 @@ $('projMenu').addEventListener('click', async (e) => {
     toast('已复制项目');
   } else if (act === 'folder') {
     const data = await api.getProject(id);
-    if (data.dir) api.open('path', data.dir);
+    if (data.dir) openPath('path', data.dir);
   } else if (act === 'del') {
     const meta = state.projects.find((p) => p.id === id);
     if (!window.confirm(`删除项目「${meta ? meta.name : id}」？本地文件夹会一并删除，不可恢复。`)) return;
@@ -3403,8 +3475,8 @@ $('projNew').onclick = async () => {
   const created = await createProject();
   if (created) await openProject(created.id);
 };
-$('projOpenDir').onclick = () => api.open('data');
-$('assetOpenDir').onclick = () => api.open('data');
+$('projOpenDir').onclick = () => openPath('data');
+$('assetOpenDir').onclick = () => openPath('data');
 $('assetSort').addEventListener('change', (e) => {
   assetState.sort = e.target.value;
   drawAssets();
@@ -3557,8 +3629,8 @@ api.onAgentLog((text) => agentLog(text));
 api.onAgentAsk((payload) => {
   if (window.mcodexAssistant) window.mcodexAssistant.showLegacyAsk(payload);
 });
-$('btnOpenData').onclick = () => api.open('data');
-$('academyOpen').onclick = () => api.open('pack');
+$('btnOpenData').onclick = () => openPath('data');
+$('academyOpen').onclick = () => openPath('pack');
 $('edImport').onclick = async () => {
   if (!state.current) return toast('先打开一个项目');
   const res = await api.importAssets(state.current.id);
@@ -3717,7 +3789,7 @@ $('sAccountSave').onclick = async () => {
     toast('本机资料已保存');
   } catch (err) { $('sAccountMsg').textContent = '✗ ' + (err.message || String(err)); }
 };
-$('sAccountOpen').onclick = () => api.open('data');
+$('sAccountOpen').onclick = () => openPath('data');
 $('sClearProxies').onclick = async () => {
   if (!window.confirm('确定清理所有项目的代理预览缓存吗？只会删除 proxies 目录中的文件，素材、导出、剧本和画布均会保留。')) return;
   $('sClearProxies').disabled = true;
@@ -3732,7 +3804,7 @@ $('sClearProxies').onclick = async () => {
 };
 $('sAssetOpenManager').onclick = () => { closeSettings(); go('assets'); };
 $('sAssetRunDupes').onclick = () => { closeSettings(); go('assets'); runDupes(); };
-$('sAssetOpenDir').onclick = () => api.open('data');
+$('sAssetOpenDir').onclick = () => openPath('data');
 $('sMemoryEnabled').addEventListener('change', async () => {
   const control = $('sMemoryEnabled');
   const previous = state.info.memoryEnabled;
@@ -3779,7 +3851,7 @@ $('sComfySave').onclick = async () => {
   catch (err) { $('sComfyState').textContent = '✗ ' + (err.message || String(err)); }
 };
 $('sCheckUpdates').onclick = refreshUpdates;
-$('sOpenRelease').onclick = () => api.open('release');
+$('sOpenRelease').onclick = () => openPath('release');
 document.querySelectorAll('[data-guide]').forEach((el) => {
   el.onclick = async () => {
     const action = el.dataset.guide;
@@ -3810,9 +3882,9 @@ $('modal').addEventListener('keydown', (e) => {
   }
   if (e.target.closest('.settings-content')) e.stopPropagation();
 });
-$('sOpenCfg').onclick = () => api.open('config');
-$('sOpenData').onclick = () => api.open('data');
-$('sOpenPack').onclick = () => api.open('pack');
+$('sOpenCfg').onclick = () => openPath('config');
+$('sOpenData').onclick = () => openPath('data');
+$('sOpenPack').onclick = () => openPath('pack');
 
 /* ── 专家包目录：选择 / 合规校验 / 空目录复制迁移 ── */
 $('sPackPick').onclick = async () => {
@@ -5690,6 +5762,22 @@ if ($('muBindGo')) {
   };
 }
 
+/* ── 列表页共用工具（常驻 MCP / 目录授权 / 下载与诊断） ──
+   页面模板一律走 cmdEsc 转义，避免服务名、路径、错误信息里的尖括号破坏结构 */
+
+function cmdEsc(text) {
+  return String(text ?? '').replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[ch]));
+}
+
+function cmdTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 /* ── 常驻 MCP ── */
 
 const MCP_STATUS_TEXT = { stopped: '已停止', starting: '启动中', ready: '就绪', error: '错误' };
@@ -6283,16 +6371,30 @@ async function pdEnsureProject() {
   return created ? created.id : null;
 }
 
+/* 按钮下方常驻提示：toast 只有 1.8 秒，前置条件不满足时必须留下可见记录 */
+function setProduceHint(text, busy) {
+  const el = $('pdHint');
+  if (!el) return;
+  el.textContent = text || '';
+  el.hidden = !text;
+  el.classList.toggle('is-busy', Boolean(busy));
+}
+
 if ($('pdStart')) {
   $('pdStart').onclick = async () => {
     const projectId = await pdEnsureProject();
-    if (!projectId) return;
+    if (!projectId) return setProduceHint('已取消：一键成片需要先有一个项目，请先在「项目」里新建或打开', false);
     const res = await api.produce.start({
       projectId,
       script: $('pdScript').value.trim(),
       instruction: $('pdInstruction').value.trim(),
     });
-    if (!res || res.ok === false) return toast((res && res.error) || '无法开始制片');
+    if (!res || res.ok === false) {
+      const reason = (res && res.error) || '无法开始制片';
+      setProduceHint(reason, false);
+      return toast(reason);
+    }
+    setProduceHint('');
     $('pdLog').innerHTML = '';
     pdLogCount = 0;
     pdMarkStage('script');
@@ -6302,30 +6404,49 @@ if ($('pdStart')) {
 if ($('pdCancel')) $('pdCancel').onclick = () => api.produce.cancel();
 if ($('pdCheck')) {
   $('pdCheck').onclick = async () => {
+    if ($('pdCheck').disabled) return;
     const projectId = await pdEnsureProject();
-    if (!projectId) return;
-    const res = await api.produce.check(projectId);
-    if (!res || res.ok === false) return toast((res && res.error) || '质检失败');
-    const report = res.report;
-    $('pdOpenReport').hidden = false;
-    const box = $('pdShots');
-    box.innerHTML = '';
-    $('pdShotCount').textContent = String(report.total);
-    const issuesByNo = {};
-    for (const issue of report.issues) (issuesByNo[issue.no] = issuesByNo[issue.no] || []).push(issue.detail);
-    for (let no = 1; no <= report.total; no += 1) {
-      const item = document.createElement('div');
-      item.className = 'pd-item';
-      item.textContent = `镜 ${no} · ${issuesByNo[no] ? issuesByNo[no].join('；') : '通过'}`;
-      box.appendChild(item);
+    if (!projectId) return setProduceHint('已取消：质检需要先有一个项目，请先在「项目」里新建或打开', false);
+    const origin = $('pdCheck').textContent;
+    $('pdCheck').disabled = true;
+    $('pdCheck').textContent = '质检中…';
+    setProduceHint('正在读取分镜并逐镜质检，请稍候', true);
+    try {
+      const res = await api.produce.check(projectId);
+      if (!res || res.ok === false) {
+        const reason = (res && res.error) || '质检失败';
+        setProduceHint(reason, false);
+        return toast(reason);
+      }
+      const report = res.report;
+      $('pdOpenReport').hidden = false;
+      const box = $('pdShots');
+      box.innerHTML = '';
+      $('pdShotCount').textContent = String(report.total);
+      const issuesByNo = {};
+      for (const issue of report.issues) (issuesByNo[issue.no] = issuesByNo[issue.no] || []).push(issue.detail);
+      for (let no = 1; no <= report.total; no += 1) {
+        const item = document.createElement('div');
+        item.className = 'pd-item';
+        item.textContent = `镜 ${no} · ${issuesByNo[no] ? issuesByNo[no].join('；') : '通过'}`;
+        box.appendChild(item);
+      }
+      setProduceHint('');
+      toast(`质检完成：${report.total} 镜，${report.issues.length} 项问题`);
+    } catch (err) {
+      const reason = `质检失败：${(err && err.message) || err}`;
+      setProduceHint(reason, false);
+      toast(reason);
+    } finally {
+      $('pdCheck').disabled = false;
+      $('pdCheck').textContent = origin;
     }
-    toast(`质检完成：${report.total} 镜，${report.issues.length} 项问题`);
   };
 }
-if ($('pdOpenVideo')) $('pdOpenVideo').onclick = () => { if (pdVideoPath) api.open('path', pdVideoPath); };
+if ($('pdOpenVideo')) $('pdOpenVideo').onclick = () => { if (pdVideoPath) openPath('path', pdVideoPath); };
 if ($('pdOpenReport')) {
   $('pdOpenReport').onclick = () => {
-    if (state.current) api.open('path', `${state.info.projectRoot}/${state.current.id}/quality.md`);
+    if (state.current) openPath('path', `${state.info.projectRoot}/${state.current.id}/quality.md`);
   };
 }
 if ($('sComfyDirPick')) {

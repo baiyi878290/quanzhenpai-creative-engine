@@ -1738,8 +1738,28 @@
       }
     };
 
+    /* 加载提示带秒数：首次拉模型与参数可能持续数秒，
+       只写「正在读取…」容易被当成卡死，计时器每秒刷新一次给出进展感 */
+    let noteTimer = null;
+    let noteStart = 0;
+    const stopNoteTimer = () => {
+      if (!noteTimer) return;
+      clearInterval(noteTimer);
+      noteTimer = null;
+    };
     const paintNote = () => {
-      note.textContent = state.error || (state.loading ? '正在读取模型与参数…' : '');
+      const loading = !state.error && state.loading;
+      if (!loading) {
+        stopNoteTimer();
+        note.textContent = state.error || '';
+      } else {
+        if (!noteTimer) {
+          noteStart = Date.now();
+          noteTimer = setInterval(paintNote, 400);
+        }
+        const seconds = Math.floor((Date.now() - noteStart) / 1000);
+        note.textContent = seconds >= 1 ? `正在读取模型与参数…（已 ${seconds} 秒）` : '正在读取模型与参数…';
+      }
       note.classList.toggle('is-error', Boolean(state.error));
       note.style.display = note.textContent ? '' : 'none';
     };

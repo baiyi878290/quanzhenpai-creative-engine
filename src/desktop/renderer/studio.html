@@ -555,6 +555,10 @@
 
   /* 列表页共用布局（MCP / 目录授权 / 学院 复用） */
   .cmd-head-ops{margin-left:auto;display:flex;align-items:center;gap:var(--space-6)}
+  /* 一键成片的操作提示：常驻在按钮行下方，忙碌时转为中性色 */
+  .pd-hint{margin-top:var(--space-4);font-size:var(--fs-sm);line-height:1.5;color:var(--warning-ink)}
+  .pd-hint[hidden]{display:none}
+  .pd-hint.is-busy{color:var(--sub)}
   .cmd-wrap{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-8);align-items:start}
   .cmd-col{display:flex;flex-direction:column;gap:var(--space-4);min-width:0}
   .cmd-col-title{display:flex;align-items:center;gap:var(--space-3);margin-top:var(--space-4);font-size:var(--fs-sm);letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
@@ -2989,6 +2993,8 @@
           <button class="btn" id="pdCancel">取消</button>
           <button class="btn primary" id="pdStart">开始制片</button>
         </div>
+        <!-- 操作结果留在按钮下方：toast 只活 1.8 秒，前置条件不满足时必须留痕 -->
+        <div class="pd-hint" id="pdHint" hidden></div>
       </div>
       <div class="cmd-wrap">
         <div class="cmd-col">

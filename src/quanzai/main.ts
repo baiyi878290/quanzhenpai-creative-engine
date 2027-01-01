@@ -1,6 +1,9 @@
 import { app, BrowserWindow, dialog, shell } from 'electron';
 import path from 'node:path';
+import type { Config } from '../config.js';
 import { register, requireFields } from '../desktop/bridge/router.js';
+import { errorText } from '../desktop/errors.js';
+import { chat, type ChatMessage } from '../llm.js';
 import { toolsFor } from '../tools/index.js';
 import type { AgentTool } from '../tools/types.js';
 import { PatchQueue, type PatchEntry } from './patchQueue.js';
@@ -8,6 +11,8 @@ import { PluginHost, PluginStore, pluginTools } from './plugins/index.js';
 import { QzRuntime, type QzPatchView, type QzRunEvent } from './runtime.js';
 import { QzSessionStore } from './sessions.js';
 import { importLlmFromQuanFrame, publicSettings, readQzSettings, writeQzSettings, type QzLlmConfig } from './settings.js';
+import { TeamStore, type QzTeamState } from './team.js';
+import { createTeamWindow } from './teamWindow.js';
 import { detectProject, readFileSafe, readTree } from './workspace.js';
 
 // 必须在 ready 之前定好数据目录：全崽与全帧引擎各用各的，避免设置/缓存互相踩
@@ -32,6 +37,38 @@ const sessions = new QzSessionStore(SESSION_DIR);
 
 const pluginStore = new PluginStore({ pluginsDir: PLUGINS_DIR, stateFile: PLUGIN_STATE, appVersion: app.getVersion() });
 const pluginHost = new PluginHost({ bootstrapPath: path.join(__dirname, 'plugin-bootstrap.cjs') });
+
+const teamStore = new TeamStore(USER_DATA);
+const teamRuns = new Map<string, AbortController>();
+
+function broadcastTeam(payload: Record<string, unknown>): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send('qz:team:event', payload);
+  }
+}
+
+function llmCfgOf(llm: QzLlmConfig, workspace: string): Config {
+  return {
+    apiKey: llm.apiKey,
+    baseUrl: llm.baseUrl,
+    model: llm.model,
+    workspace,
+    maxTurns: 1,
+    concurrency: 1,
+    approval: 'auto',
+    maxOutput: 12000,
+    temperature: llm.temperature,
+    verifyCommand: null,
+    repairRounds: 0,
+  };
+}
+
+/** 团队对话历史：只取文本消息，最多 20 条，避免把开场白之外的噪声带进去 */
+function teamMessages(state: QzTeamState): ChatMessage[] {
+  return state.messages
+    .slice(-20)
+    .map((msg) => ({ role: msg.role === 'user' ? 'user' : 'assistant', content: msg.text }) as ChatMessage);
+}
 
 function emit(event: QzRunEvent): void {
   if (win && !win.isDestroyed()) win.webContents.send('qz:run:event', event);
@@ -264,6 +301,116 @@ function registerIpc(): void {
     pluginStore.ensureDir();
     const error = await shell.openPath(pluginStore.dir);
     return { dir: pluginStore.dir, error: error || null };
+  });
+
+  // ── 团队工作台 ──
+  register('qz:team:open', () => {
+    createTeamWindow();
+    return { opened: true };
+  });
+
+  register('qz:team:state', () => teamStore.read());
+
+  register('qz:team:save', (_event: unknown, payload: unknown) => teamStore.save((payload ?? {}) as Partial<QzTeamState>));
+
+  register('qz:team:addMember', (_event: unknown, payload: unknown) => {
+    const { name } = requireFields(payload, ['name']) as { name: string };
+    return teamStore.addMember(name);
+  });
+
+  register('qz:team:removeMember', (_event: unknown, payload: unknown) => {
+    const { id } = requireFields(payload, ['id']) as { id: string };
+    return teamStore.removeMember(id);
+  });
+
+  register('qz:team:addTask', (_event: unknown, payload: unknown) => {
+    const { title } = requireFields(payload, ['title']) as { title: string };
+    return teamStore.addTask(title);
+  });
+
+  register('qz:team:addArtifact', (_event: unknown, payload: unknown) => {
+    const { name } = requireFields(payload, ['name']) as { name: string };
+    const kind = (payload as { kind?: 'doc' | 'code' | 'file' }).kind ?? 'doc';
+    return teamStore.addArtifact(name, kind);
+  });
+
+  register('qz:team:pickRepo', async () => {
+    const picked = await dialog.showOpenDialog({
+      title: '关联代码仓库',
+      properties: ['openDirectory'],
+    });
+    if (picked.canceled || !picked.filePaths.length) {
+      return { canceled: true, state: teamStore.read() };
+    }
+    const repoPath = picked.filePaths[0];
+    const state = teamStore.save({ repo: { path: repoPath, name: path.basename(repoPath) } });
+    return { canceled: false, state };
+  });
+
+  register('qz:team:chat', (_event: unknown, payload: unknown) => {
+    const { text } = requireFields(payload, ['text']) as { text: string };
+    const prompt = text.trim();
+    if (!prompt) throw new Error('消息不能为空');
+    const { llm } = readQzSettings(USER_DATA);
+    if (!llm.apiKey) throw new Error('还没有配置模型：点「设置」填好 Base URL 与 API Key 再试');
+
+    const before = teamStore.read();
+    // 先把用户消息与任务落盘，再发起模型请求：中途失败也不会丢用户输入
+    teamStore.appendMessage({ role: 'user', text: prompt });
+    const withTask = teamStore.addTask(prompt.length > 60 ? `${prompt.slice(0, 60)}…` : prompt);
+
+    const runId = `tr${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+    const controller = new AbortController();
+    teamRuns.set(runId, controller);
+
+    void (async () => {
+      try {
+        const result = await chat(llmCfgOf(llm, before.repo?.path ?? process.cwd()), teamMessages(withTask), [], llm.model, {
+          onDelta: (chunk: string) => broadcastTeam({ runId, type: 'delta', text: chunk }),
+          signal: controller.signal,
+        });
+        const answer = result.text || '(无输出)';
+        teamStore.appendMessage({ role: 'assistant', text: answer });
+        broadcastTeam({ runId, type: 'done', ok: true, text: answer, usage: result.usage });
+      } catch (err) {
+        const message = errorText(err);
+        teamStore.appendMessage({ role: 'assistant', text: `本轮失败：${message}` });
+        broadcastTeam({ runId, type: 'done', ok: false, error: message });
+      } finally {
+        teamRuns.delete(runId);
+      }
+    })();
+
+    return { runId };
+  });
+
+  register('qz:team:cancel', (_event: unknown, payload: unknown) => {
+    const { runId } = requireFields(payload, ['runId']) as { runId: string };
+    const controller = teamRuns.get(runId);
+    if (!controller) return { canceled: false };
+    controller.abort();
+    return { canceled: true };
+  });
+
+  // ── 窗口控制（团队窗是 frame:false，需要自绘按钮） ──
+  register('qz:win:minimize', (event: Electron.IpcMainInvokeEvent) => {
+    const target = BrowserWindow.fromWebContents(event.sender);
+    target?.minimize();
+    return { ok: Boolean(target) };
+  });
+
+  register('qz:win:maximize', (event: Electron.IpcMainInvokeEvent) => {
+    const target = BrowserWindow.fromWebContents(event.sender);
+    if (!target) return { ok: false, maximized: false };
+    if (target.isMaximized()) target.unmaximize();
+    else target.maximize();
+    return { ok: true, maximized: target.isMaximized() };
+  });
+
+  register('qz:win:close', (event: Electron.IpcMainInvokeEvent) => {
+    const target = BrowserWindow.fromWebContents(event.sender);
+    target?.close();
+    return { ok: Boolean(target) };
   });
 }
 

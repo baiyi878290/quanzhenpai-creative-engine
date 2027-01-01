@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:;"
+    />
+    <title>AgentTeam</title>
+    <link rel="stylesheet" href="team.tokens.css" />
+    <link rel="stylesheet" href="team.css" />
+  </head>
+  <body>
+    <div class="t-titlebar">
+      <div class="t-menus">
+        <button class="t-menu" id="tMenuFile">文件</button>
+        <button class="t-menu" id="tMenuEdit">编辑</button>
+        <button class="t-menu" id="tMenuView">查看</button>
+        <button class="t-menu" id="tMenuHelp">帮助</button>
+      </div>
+      <div class="t-win">
+        <button class="t-winbtn" id="tWinMin" title="最小化">−</button>
+        <button class="t-winbtn" id="tWinMax" title="最大化">□</button>
+        <button class="t-winbtn t-winclose" id="tWinClose" title="关闭">×</button>
+      </div>
+    </div>
+    <div class="t-menu-pop is-hidden" id="tMenuPop"></div>
+
+    <div class="t-body">
+      <aside class="t-left">
+        <div class="t-brand">
+          <button class="t-brand-name" id="tBrand"><span id="tBrandName">AgentTeam</span> <span class="t-caret">∨</span></button>
+          <div class="t-brand-right">
+            <span class="t-avatar"></span>
+            <button class="t-icon-btn" id="tPanelBtn" title="侧栏">▤</button>
+          </div>
+        </div>
+
+        <nav class="t-nav" id="tNav">
+          <button class="t-nav-item" data-view="tasks"><span class="t-nav-ico">▦</span>任务总览</button>
+          <button class="t-nav-item" data-view="artifacts"><span class="t-nav-ico">▥</span>产物空间</button>
+          <button class="t-nav-item" data-view="flow"><span class="t-nav-ico">⇄</span>Agent Flow</button>
+        </nav>
+
+        <section class="t-group">
+          <button class="t-group-head" id="tPinHead" aria-expanded="true">
+            <span>置顶</span><span class="t-caret">∨</span>
+          </button>
+          <div class="t-group-body" id="tPinBody">
+            <button class="t-team-item is-active" id="tPinnedAssistant">
+              <span class="t-team-avatar"></span>
+              <span class="t-team-text">
+                <span class="t-team-name">团队助理 <em>Super Agent</em></span>
+                <span class="t-team-sub">我可以帮你搭建一支 AI 团队，让不同角…</span>
+              </span>
+            </button>
+          </div>
+        </section>
+
+        <section class="t-group">
+          <div class="t-group-head t-group-head-static">
+            <button class="t-group-toggle" id="tTeamHead" aria-expanded="true">
+              <span>Agent 团队</span><span class="t-caret">∨</span>
+            </button>
+            <button class="t-icon-btn" id="tAddAgent" title="新建 Agent">＋</button>
+          </div>
+          <div class="t-group-body" id="tTeamBody"></div>
+        </section>
+
+        <div class="t-empty-team" id="tTeamEmpty">
+          <div class="t-empty-ico">▭</div>
+          <p class="t-empty-title">等待第一位 Agent 加入</p>
+          <p class="t-empty-sub">管理员可通过「团队助理」创建 Agent</p>
+        </div>
+
+        <div class="t-user">
+          <span class="t-avatar t-avatar-sm"></span>
+          <span class="t-user-name" id="tOwner">白一</span>
+          <span class="t-user-plan" id="tPlan">Pro+</span>
+          <button class="t-icon-btn" id="tSettings" title="设置">⚙</button>
+        </div>
+      </aside>
+
+      <main class="t-center">
+        <div class="t-chat-head">
+          <span class="t-chat-avatar"></span>
+          <span class="t-chat-title" id="tChatTitle">团队助理</span>
+          <span class="t-chat-sub" id="tChatSub">跟进你的所有任务</span>
+        </div>
+        <div class="t-msgs" id="tMessages"></div>
+        <div class="t-view is-hidden" id="tView"></div>
+
+        <div class="t-repo-card" id="tRepoCard">
+          <p class="t-repo-text">有现成的项目吗？把代码仓库关联进来，我照着它来组队，Agent 上手会更快。</p>
+          <button class="t-repo-empty" id="tPickRepo">
+            <span class="t-repo-ico">⌂</span>
+            <span class="t-repo-label" id="tRepoLabel">关联代码仓库</span>
+          </button>
+          <div class="t-repo-foot">
+            <span class="t-repo-hint">有其他想法？直接在输入框告诉我</span>
+            <button class="t-skip" id="tSkipRepo">跳过</button>
+          </div>
+        </div>
+
+        <div class="t-composer" id="tComposer">
+          <button class="t-icon-btn" id="tPlus" title="附件">＋</button>
+          <textarea id="tInput" class="t-input" placeholder="想做什么事，直接告诉我"></textarea>
+          <button class="t-icon-btn" id="tMic" title="语音">◉</button>
+          <button class="t-send" id="tSend" title="发送">↑</button>
+        </div>
+      </main>
+
+      <aside class="t-right">
+        <div class="t-ws-head">
+          <span class="t-ws-title">☰ 团队助理的工作台</span>
+          <div class="t-ws-actions">
+            <button class="t-icon-btn" id="tExpand" title="展开">⤢</button>
+            <button class="t-icon-btn" id="tMore" title="更多">⋯</button>
+          </div>
+        </div>
+
+        <div class="t-team-card">
+          <div class="t-tc-avatar">▣</div>
+          <div class="t-tc-main">
+            <span class="t-tc-tag">TRACE</span>
+            <div class="t-tc-name">团队助理 <span class="t-dot" id="tOnlineDot"></span></div>
+            <div class="t-tc-owner" id="tTeamOwner">白的团队</div>
+            <button class="t-tc-im" id="tIm"><span id="tImLabel">⇄ IM 连接</span></button>
+          </div>
+        </div>
+
+        <div class="t-tabs" id="tTabs">
+          <button class="t-tab is-active" data-tab="work">工作详情</button>
+          <button class="t-tab" data-tab="capability">能力配置</button>
+          <button class="t-tab" data-tab="spec">团队规范</button>
+          <button class="t-tab" data-tab="computer">电脑</button>
+        </div>
+
+        <div class="t-filter">
+          <button class="t-filter-btn" id="tFilterSource">
+            <span id="tFilterSourceLabel">由我发起</span> <span class="t-caret">∨</span>
+          </button>
+          <button class="t-filter-btn" id="tFilterMode">
+            <span id="tFilterModeLabel">Auto</span> <span class="t-caret">∨</span>
+          </button>
+        </div>
+
+        <div class="t-panel" id="tPanel"></div>
+      </aside>
+    </div>
+
+    <div class="t-dialog is-hidden" id="tDialog">
+      <div class="t-dialog-card">
+        <div class="t-dialog-title" id="tDialogTitle">新建 Agent</div>
+        <input class="t-dialog-input" id="tDialogInput" placeholder="给 Agent 起个名字" />
+        <div class="t-dialog-foot">
+          <button class="t-btn-ghost" id="tDialogCancel">取消</button>
+          <button class="t-btn" id="tDialogOk">确定</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="team-renderer.js"></script>
+  </body>
+</html>

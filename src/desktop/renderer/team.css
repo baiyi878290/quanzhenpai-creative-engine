@@ -1,0 +1,1133 @@
+/* 团队工作台样式：颜色/圆角/间距/阴影/动效全部来自 team.tokens.css，不写裸值 */
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-page);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.is-hidden {
+  display: none !important;
+}
+
+/* ── 顶栏 ── */
+.t-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 44px;
+  padding: 0 var(--sp-2) 0 var(--sp-3);
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--bg-page);
+  -webkit-app-region: drag;
+}
+
+.t-menus {
+  display: flex;
+  gap: var(--sp-1);
+  -webkit-app-region: no-drag;
+}
+
+.t-menu {
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-xs);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  transition: background-color var(--dur-fast) var(--ease);
+}
+
+.t-menu:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.t-win {
+  display: flex;
+  gap: var(--sp-1);
+  -webkit-app-region: no-drag;
+}
+
+.t-winbtn {
+  width: 30px;
+  height: 26px;
+  border-radius: var(--r-xs);
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  transition: background-color var(--dur-fast) var(--ease);
+}
+
+.t-winbtn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.t-winclose:hover {
+  background: var(--danger);
+  color: var(--bg-page);
+}
+
+.t-menu-pop {
+  position: fixed;
+  top: 42px;
+  left: var(--sp-3);
+  min-width: 180px;
+  padding: var(--sp-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg-page);
+  box-shadow: var(--shadow-2);
+  z-index: 40;
+}
+
+.t-menu-item {
+  display: block;
+  width: 100%;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-xs);
+  text-align: left;
+  font-size: var(--fs-12);
+  transition: background-color var(--dur-fast) var(--ease);
+}
+
+.t-menu-item:hover {
+  background: var(--bg-hover);
+}
+
+/* ── 三栏 ── */
+.t-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 240px 1fr 320px;
+  min-height: 0;
+}
+
+.t-left {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--line-soft);
+  background: var(--bg-side);
+}
+
+.t-center {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-page);
+}
+
+.t-right {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--line-soft);
+  background: var(--bg-page);
+}
+
+/* ── 左栏 ── */
+.t-brand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--sp-3) var(--sp-3) var(--sp-2);
+}
+
+.t-brand-name {
+  font-size: var(--fs-16);
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+
+.t-brand-right {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.t-caret {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.t-avatar {
+  display: inline-block;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-sm);
+  background: var(--bg-active);
+}
+
+.t-avatar-sm {
+  width: 20px;
+  height: 20px;
+}
+
+.t-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-xs);
+  color: var(--text-2);
+  transition: background-color var(--dur-fast) var(--ease);
+}
+
+.t-icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.t-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--sp-2) var(--sp-2);
+}
+
+.t-nav-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 28px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font-size: var(--fs-12);
+  text-align: left;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+
+.t-nav-item:hover {
+  background: var(--bg-hover);
+}
+
+.t-nav-item.is-active {
+  background: var(--bg-active);
+  font-weight: 500;
+}
+
+.t-nav-ico {
+  width: 16px;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  text-align: center;
+}
+
+.t-group {
+  margin-top: var(--sp-2);
+}
+
+.t-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 26px;
+  padding: 0 var(--sp-3);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.t-group-head-static {
+  cursor: default;
+}
+
+.t-group-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.t-group-body {
+  overflow: hidden;
+  transition: height var(--dur) var(--ease), opacity var(--dur) var(--ease);
+}
+
+.t-team-item {
+  display: flex;
+  gap: var(--sp-2);
+  width: 100%;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  text-align: left;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+
+.t-team-item:hover {
+  background: var(--bg-hover);
+}
+
+.t-team-item.is-active {
+  background: var(--bg-active);
+}
+
+.t-team-avatar {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-sm);
+  background: var(--ink);
+}
+
+.t-team-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.t-team-name {
+  font-size: var(--fs-12);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.t-team-name em {
+  margin-left: var(--sp-1);
+  padding: 0 var(--sp-1);
+  border-radius: var(--r-xs);
+  background: var(--green-soft);
+  color: var(--green-ink);
+  font-size: var(--fs-11);
+  font-style: normal;
+}
+
+.t-team-sub {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.t-empty-team {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  padding: var(--sp-6) var(--sp-4);
+  text-align: center;
+}
+
+.t-empty-ico {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: var(--sp-2);
+  border-radius: var(--r-md);
+  background: var(--bg-soft);
+  color: var(--text-3);
+}
+
+.t-empty-title {
+  margin: 0;
+  font-size: var(--fs-14);
+  font-weight: 500;
+}
+
+.t-empty-sub {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.t-user {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-top: 1px solid var(--line-soft);
+}
+
+.t-user-name {
+  font-size: var(--fs-12);
+}
+
+.t-user-plan {
+  padding: 0 var(--sp-1);
+  border-radius: var(--r-xs);
+  background: var(--green-soft);
+  color: var(--green-ink);
+  font-size: var(--fs-11);
+}
+
+.t-user .t-icon-btn {
+  margin-left: auto;
+}
+
+/* ── 中栏 ── */
+.t-chat-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: var(--sp-4) var(--sp-4) var(--sp-3);
+}
+
+.t-chat-avatar {
+  width: 26px;
+  height: 26px;
+  margin-bottom: var(--sp-1);
+  border-radius: var(--r-sm);
+  background: var(--ink);
+}
+
+.t-chat-title {
+  font-size: var(--fs-13);
+  font-weight: 500;
+}
+
+.t-chat-sub {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.t-msgs {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 var(--sp-6) var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.t-msg-time {
+  align-self: center;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.t-msg {
+  max-width: 78%;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  font-size: var(--fs-13);
+  white-space: pre-wrap;
+  word-break: break-word;
+  animation: t-fade var(--dur) var(--ease);
+}
+
+.t-msg-assistant {
+  align-self: flex-start;
+  background: var(--bg-soft);
+}
+
+.t-msg-user {
+  align-self: flex-end;
+  background: var(--ink);
+  color: var(--bg-page);
+}
+
+.t-msg-error {
+  align-self: flex-start;
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  background: var(--bg-page);
+}
+
+@keyframes t-fade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.t-repo-card {
+  margin: 0 var(--sp-6) var(--sp-3);
+  padding: var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-page);
+  box-shadow: var(--shadow-1);
+}
+
+.t-repo-text {
+  margin: 0 0 var(--sp-3);
+  color: var(--text);
+  font-size: var(--fs-13);
+}
+
+.t-repo-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  padding: var(--sp-5);
+  border: 1px dashed var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg-side);
+  color: var(--text-2);
+  transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+
+.t-repo-empty:hover {
+  background: var(--bg-hover);
+  border-color: var(--text-3);
+}
+
+.t-repo-ico {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r-sm);
+  background: var(--bg-page);
+  color: var(--text-3);
+}
+
+.t-repo-label {
+  font-size: var(--fs-12);
+}
+
+.t-repo-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: var(--sp-3);
+}
+
+.t-repo-hint {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.t-skip {
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--r-pill);
+  background: var(--ink);
+  color: var(--bg-page);
+  font-size: var(--fs-11);
+  transition: transform var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease);
+}
+
+.t-skip:active {
+  transform: scale(0.96);
+}
+
+.t-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--sp-2);
+  margin: 0 var(--sp-6) var(--sp-5);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-page);
+  box-shadow: var(--shadow-1);
+}
+
+.t-input {
+  flex: 1;
+  min-height: 34px;
+  max-height: 120px;
+  padding: var(--sp-1) 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--fs-13);
+  line-height: 1.6;
+  resize: none;
+}
+
+.t-input::placeholder {
+  color: var(--text-3);
+}
+
+.t-send {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r-sm);
+  background: var(--green-soft);
+  color: var(--green-ink);
+  font-size: var(--fs-13);
+  transition: background-color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
+}
+
+.t-send:hover {
+  background: var(--green-hover);
+}
+
+.t-send:active {
+  transform: scale(0.96);
+}
+
+.t-send:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ── 右栏 ── */
+.t-ws-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--sp-3) var(--sp-3) var(--sp-2);
+}
+
+.t-ws-title {
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.t-ws-actions {
+  display: flex;
+  gap: var(--sp-1);
+}
+
+.t-team-card {
+  display: flex;
+  gap: var(--sp-3);
+  margin: 0 var(--sp-3) var(--sp-3);
+  padding: var(--sp-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-lg);
+  background: var(--bg-side);
+}
+
+.t-tc-avatar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--r-md);
+  background: var(--bg-active);
+  color: var(--text-2);
+}
+
+.t-tc-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.t-tc-tag {
+  align-self: flex-start;
+  padding: 0 var(--sp-1);
+  border-radius: var(--r-xs);
+  background: var(--bg-page);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  letter-spacing: 0.5px;
+}
+
+.t-tc-name {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-13);
+  font-weight: 500;
+}
+
+.t-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--green);
+}
+
+.t-dot.is-off {
+  background: var(--text-3);
+}
+
+.t-tc-owner {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.t-tc-im {
+  align-self: flex-start;
+  margin-top: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg-page);
+  color: var(--text-2);
+  font-size: var(--fs-11);
+  transition: background-color var(--dur-fast) var(--ease);
+}
+
+.t-tc-im:hover {
+  background: var(--bg-hover);
+}
+
+.t-tabs {
+  display: flex;
+  gap: var(--sp-3);
+  padding: 0 var(--sp-3);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.t-tab {
+  position: relative;
+  padding: var(--sp-2) 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  transition: color var(--dur-fast) var(--ease);
+}
+
+.t-tab:hover {
+  color: var(--text);
+}
+
+.t-tab.is-active {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.t-tab.is-active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: var(--r-xs);
+  background: var(--ink);
+}
+
+.t-filter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--sp-2) var(--sp-3);
+}
+
+.t-filter-btn {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  transition: background-color var(--dur-fast) var(--ease);
+}
+
+.t-filter-btn:hover {
+  background: var(--bg-hover);
+}
+
+.t-panel {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 var(--sp-3) var(--sp-4);
+  animation: t-fade var(--dur) var(--ease);
+}
+
+.t-panel-sec {
+  margin-top: var(--sp-4);
+}
+
+.t-panel-title {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-12);
+  font-weight: 500;
+}
+
+.t-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-6) var(--sp-3);
+  text-align: center;
+}
+
+.t-empty .t-empty-ico {
+  margin-bottom: var(--sp-1);
+}
+
+.t-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border-radius: var(--r-sm);
+  transition: background-color var(--dur-fast) var(--ease);
+}
+
+.t-row:hover {
+  background: var(--bg-hover);
+}
+
+.t-row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.t-row-title {
+  font-size: var(--fs-12);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.t-row-sub {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.t-status {
+  padding: 0 var(--sp-1);
+  border-radius: var(--r-xs);
+  background: var(--bg-soft);
+  color: var(--text-2);
+  font-size: var(--fs-11);
+}
+
+.t-status-doing {
+  background: var(--green-soft);
+  color: var(--green-ink);
+}
+
+.t-field {
+  display: block;
+  margin-bottom: var(--sp-3);
+}
+
+.t-field-label {
+  display: block;
+  margin-bottom: var(--sp-1);
+  color: var(--text-2);
+  font-size: var(--fs-11);
+}
+
+.t-textarea {
+  width: 100%;
+  height: 140px;
+  padding: var(--sp-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg-page);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--fs-12);
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+  transition: border-color var(--dur-fast) var(--ease);
+}
+
+.t-textarea:focus {
+  border-color: var(--text-3);
+}
+
+.t-btn {
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--r-sm);
+  background: var(--ink);
+  color: var(--bg-page);
+  font-size: var(--fs-12);
+  transition: transform var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease);
+}
+
+.t-btn:active {
+  transform: scale(0.96);
+}
+
+.t-btn-ghost {
+  padding: var(--sp-1) var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font-size: var(--fs-12);
+  transition: background-color var(--dur-fast) var(--ease);
+}
+
+.t-btn-ghost:hover {
+  background: var(--bg-hover);
+}
+
+.t-hint {
+  margin: var(--sp-2) 0 0;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.t-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: var(--fs-12);
+}
+
+.t-switch {
+  position: relative;
+  width: 34px;
+  height: 18px;
+  border-radius: var(--r-pill);
+  background: var(--line);
+  transition: background-color var(--dur) var(--ease);
+}
+
+.t-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--r-pill);
+  background: var(--bg-page);
+  box-shadow: var(--shadow-1);
+  transition: transform var(--dur) var(--ease);
+}
+
+.t-switch.is-on {
+  background: var(--green);
+}
+
+.t-switch.is-on::after {
+  transform: translateX(16px);
+}
+
+.t-path {
+  word-break: break-all;
+  color: var(--text-2);
+  font-size: var(--fs-11);
+}
+
+/* ── 浮层 ── */
+.t-dialog {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--scrim);
+  z-index: 60;
+}
+
+.t-dialog-card {
+  width: 340px;
+  padding: var(--sp-4);
+  border-radius: var(--r-lg);
+  background: var(--bg-page);
+  box-shadow: var(--shadow-2);
+  animation: t-fade var(--dur) var(--ease);
+}
+
+.t-dialog-title {
+  margin-bottom: var(--sp-3);
+  font-size: var(--fs-14);
+  font-weight: 500;
+}
+
+.t-dialog-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg-page);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--fs-12);
+  outline: none;
+}
+
+.t-dialog-input:focus {
+  border-color: var(--text-3);
+}
+
+.t-dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  margin-top: var(--sp-4);
+}
+
+/* ── 中栏列表视图（任务 / 产物 / Flow） ── */
+.t-view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--sp-2) var(--sp-6) var(--sp-5);
+  animation: t-fade var(--dur) var(--ease);
+}
+
+.t-view-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--sp-1);
+}
+
+.t-view-title {
+  font-size: var(--fs-14);
+  font-weight: 500;
+}
+
+.t-view-sub {
+  margin: 0 0 var(--sp-3);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.t-row-btn {
+  display: flex;
+  width: 100%;
+  text-align: left;
+}
+
+.t-flow-arrow {
+  padding-left: var(--sp-2);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+/* ── 左栏 Agent 行上的删除键：默认不占视觉，悬停才出现 ── */
+.t-team-item {
+  position: relative;
+}
+
+.t-team-del {
+  position: absolute;
+  top: 50%;
+  right: var(--sp-2);
+  translate: 0 -50%;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-xs);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+
+.t-team-item:hover .t-team-del,
+.t-team-item:focus-within .t-team-del {
+  opacity: 1;
+}
+
+.t-team-del:hover {
+  background: var(--bg-page);
+  color: var(--danger);
+}
+
+/* ── 右栏可收起 ── */
+.t-body.is-nopanel {
+  grid-template-columns: 240px 1fr 0;
+}
+
+.t-body.is-nopanel .t-right {
+  display: none;
+}
+
+/* ── 菜单锚点：不写内联定位，按来源给左偏移 ── */
+.t-menu-pop[data-anchor="file"] {
+  left: var(--sp-3);
+}
+
+.t-menu-pop[data-anchor="edit"] {
+  left: 60px;
+}
+
+.t-menu-pop[data-anchor="view"] {
+  left: 108px;
+}
+
+.t-menu-pop[data-anchor="help"] {
+  left: 156px;
+}
+
+.t-menu-pop[data-anchor="more"] {
+  right: var(--sp-3);
+  left: auto;
+}
+
+/* ── 轻提示 ── */
+.t-toast {
+  position: fixed;
+  bottom: 96px;
+  left: 50%;
+  translate: -50% 0;
+  max-width: 62%;
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--r-pill);
+  background: var(--ink);
+  color: var(--bg-page);
+  font-size: var(--fs-12);
+  box-shadow: var(--shadow-2);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur) var(--ease);
+  z-index: 70;
+}
+
+.t-toast.is-on {
+  opacity: 1;
+}
+
+/* ── 滚动条：默认隐，悬停现（见视觉规范 §7） ── */
+.t-msgs::-webkit-scrollbar,
+.t-panel::-webkit-scrollbar,
+.t-view::-webkit-scrollbar {
+  width: 8px;
+}
+
+.t-msgs::-webkit-scrollbar-thumb,
+.t-panel::-webkit-scrollbar-thumb,
+.t-view::-webkit-scrollbar-thumb {
+  border-radius: var(--r-pill);
+  background: transparent;
+}
+
+.t-msgs:hover::-webkit-scrollbar-thumb,
+.t-panel:hover::-webkit-scrollbar-thumb,
+.t-view:hover::-webkit-scrollbar-thumb {
+  background: var(--line);
+}
+
+

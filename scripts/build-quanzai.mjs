@@ -30,9 +30,22 @@ await build({
   format: 'iife',
   logLevel: 'info',
 });
+// 团队工作台：独立窗口 + 独立脚本，样式令牌单独成文件，避免和编码界面互相覆盖
+await build({
+  entryPoints: ['src/desktop/renderer/team.js'],
+  outfile: `${OUT}/team-renderer.js`,
+  bundle: true,
+  platform: 'browser',
+  target: 'chrome120',
+  format: 'iife',
+  logLevel: 'info',
+});
 
 fs.copyFileSync('src/desktop/renderer/quanzai.html', `${OUT}/quanzai.html`);
 fs.copyFileSync('src/desktop/renderer/quanzai.css', `${OUT}/quanzai.css`);
+fs.copyFileSync('src/desktop/renderer/team.html', `${OUT}/team.html`);
+fs.copyFileSync('src/desktop/renderer/team.css', `${OUT}/team.css`);
+fs.copyFileSync('src/desktop/renderer/team.tokens.css', `${OUT}/team.tokens.css`);
 
 // 供本地 `electron dist-quanzai` 直接跑；打包时由 extraMetadata.main 覆盖入口
 const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
@@ -42,7 +55,7 @@ fs.writeFileSync(
   'utf8',
 );
 
-console.log('\n全崽已构建：dist-quanzai/main.cjs + preload.cjs + quanzai-renderer.js');
+console.log('\n全崽已构建：dist-quanzai/main.cjs + preload.cjs + quanzai-renderer.js + team-renderer.js');
 console.log('启动：npx electron dist-quanzai/main.cjs');
 
 if (!wantPackage) process.exit(0);

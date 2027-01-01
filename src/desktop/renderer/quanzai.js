@@ -542,6 +542,12 @@
       })();
     });
     $('qzNewSession').addEventListener('click', function () { void newSession(); });
+    // 团队工作台：第二个视图，独立窗口打开，不影响当前编码会话
+    $('qzTeam').addEventListener('click', function () {
+      void api.teamOpen().catch(function (err) {
+        setStatus('打开团队工作台失败：' + String(err && err.message ? err.message : err));
+      });
+    });
     $('qzSend').addEventListener('click', function () { void send(); });
     $('qzStop').addEventListener('click', function () { void stop(); });
     $('qzAccept').addEventListener('click', function () { void acceptSelected(false); });

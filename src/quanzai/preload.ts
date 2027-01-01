@@ -29,6 +29,28 @@ const api = {
   pluginsToggle: (id: string, enabled: boolean) => ipcRenderer.invoke('qz:plugins:toggle', { id, enabled }),
   pluginsOpenDir: () => ipcRenderer.invoke('qz:plugins:openDir'),
 
+  // 团队工作台
+  teamOpen: () => ipcRenderer.invoke('qz:team:open'),
+  teamState: () => ipcRenderer.invoke('qz:team:state'),
+  teamSave: (patch: Record<string, unknown>) => ipcRenderer.invoke('qz:team:save', patch),
+  teamChat: (text: string) => ipcRenderer.invoke('qz:team:chat', { text }),
+  teamCancel: (runId: string) => ipcRenderer.invoke('qz:team:cancel', { runId }),
+  teamPickRepo: () => ipcRenderer.invoke('qz:team:pickRepo'),
+  teamAddMember: (name: string) => ipcRenderer.invoke('qz:team:addMember', { name }),
+  teamRemoveMember: (id: string) => ipcRenderer.invoke('qz:team:removeMember', { id }),
+  teamAddTask: (title: string) => ipcRenderer.invoke('qz:team:addTask', { title }),
+  teamAddArtifact: (name: string, kind?: string) => ipcRenderer.invoke('qz:team:addArtifact', { name, kind }),
+  onTeamEvent: (handler: (event: unknown) => void) => {
+    const listener = (_e: unknown, payload: unknown) => handler(payload);
+    ipcRenderer.on('qz:team:event', listener);
+    return () => ipcRenderer.removeListener('qz:team:event', listener);
+  },
+
+  // 自绘窗口控制
+  winMinimize: () => ipcRenderer.invoke('qz:win:minimize'),
+  winMaximize: () => ipcRenderer.invoke('qz:win:maximize'),
+  winClose: () => ipcRenderer.invoke('qz:win:close'),
+
   /** 订阅本轮事件，返回取消订阅函数 */
   onRunEvent: (handler: (event: unknown) => void) => {
     const listener = (_e: unknown, payload: unknown) => handler(payload);

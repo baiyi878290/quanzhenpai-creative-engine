@@ -61,6 +61,7 @@ import {
   validateShareManifest,
 } from './share.js';
 import { ExportQueue } from './exportJobs.js';
+import { TaskProgress, type TaskSnapshot } from './taskProgress.js';
 import { uploadHappywanVideo, uploadTosVideo } from './mediaUpload.js';
 import { ActionBus, type ActionHost, type Shot, type VideoExportRequest } from './actions.js';
 import { HermesRuntime } from './hermes.js';
@@ -778,6 +779,11 @@ ipcMain.handle(CH_IPC.shareExport, async (_event, payload: { id?: string } = {})
   });
   const meta = store().get(id);
   const projectName = String((meta && meta.name) || id);
+  const task = taskProgress.start(`share:${id}`, `导出分享包 · ${projectName}`, {
+    phase: '收集素材',
+    percent: null,
+    detail: `${planned.files.length} 个素材${planned.missing.length ? `，缺 ${planned.missing.length} 个` : ''}`,
+  });
   const manifest = buildShareManifest({
     projectId: id,
     projectName,
@@ -802,7 +808,10 @@ ipcMain.handle(CH_IPC.shareExport, async (_event, payload: { id?: string } = {})
     defaultPath: path.join(app.getPath('documents'), `${sanitizeShareName(projectName)}-分享包.zip`),
     filters: [{ name: '分享包', extensions: ['zip'] }],
   });
-  if (target.canceled || !target.filePath) return { ok: false, error: '已取消导出' };
+  if (target.canceled || !target.filePath) {
+    task.fail('已取消导出');
+    return { ok: false, error: '已取消导出' };
+  }
   // canvas.json 与 manifest.json 先落临时文件，再和素材一起进 zip（buildZip 只吃磁盘路径）
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qf-share-'));
   try {
@@ -817,6 +826,7 @@ ipcMain.handle(CH_IPC.shareExport, async (_event, payload: { id?: string } = {})
     ];
     const buf = buildZip(entries);
     fs.writeFileSync(target.filePath, buf);
+    task.done(`${planned.files.length} 个素材，${(buf.length / 1024).toFixed(0)}KB`);
     return {
       ok: true,
       path: target.filePath,
@@ -825,6 +835,7 @@ ipcMain.handle(CH_IPC.shareExport, async (_event, payload: { id?: string } = {})
       missing: planned.missing,
     };
   } catch (error) {
+    task.fail(`打包失败：${errorText(error)}`);
     return { ok: false, error: `打包失败：${errorText(error)}` };
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -844,21 +855,52 @@ function modelPackRegistryFile(): string {
 
 ipcMain.handle(CH_IPC.packsList, () => packStates(dataDir(), loadPackRegistry(modelPackRegistryFile())));
 
+/* ── 长任务进度（C5）：所有耗时操作登记到同一个 hub，统一广播给窗口 ──
+   percent 允许为 null（例如下载总长未知）——显示"进行中"而不是编一个假百分数。 */
+const taskProgress = new TaskProgress({
+  keepFinished: 5,
+  onChange: (tasks) => broadcastProgress(tasks),
+});
+
+function broadcastProgress(tasks: TaskSnapshot[]): void {
+  BrowserWindow.getAllWindows().forEach((win) => {
+    try {
+      if (!win.isDestroyed()) win.webContents.send(CH_IPC.progressUpdate, tasks);
+    } catch {
+      /* 窗口正在关闭，丢弃这次推送 */
+    }
+  });
+}
+
+ipcMain.handle(CH_IPC.progressList, () => taskProgress.list());
+
 ipcMain.handle(CH_IPC.packsInstall, async (_event, payload: { id?: string } = {}) => {
   const packs = loadPackRegistry(modelPackRegistryFile());
   const pack = packs.find((item) => item.id === String(payload?.id || ''));
   if (!pack) return { ok: false, error: '未找到该能力包登记（assets/model-packs.json）' };
   const zip = path.join(app.getPath('temp'), `qf-${pack.id}-${pack.version}.zip`);
-  const download = await downloadPackZip(pack, zip);
-  if (!download.ok) return { ok: false, error: download.error || '下载失败' };
+  const task = taskProgress.start(`pack:${pack.id}`, `安装能力包 ${pack.title || pack.id}`, {
+    phase: '下载中',
+    percent: null,
+    detail: pack.file || '',
+  });
   try {
+    const download = await downloadPackZip(pack, zip);
+    if (!download.ok) {
+      task.fail(download.error || '下载失败');
+      return { ok: false, error: download.error || '下载失败' };
+    }
+    task.update({ phase: '解压中', percent: null, detail: `已下载 ${(download.bytes / 1024 / 1024).toFixed(1)}MB` });
     const target = packDir(dataDir(), pack.id);
     fs.mkdirSync(target, { recursive: true });
     // 解压用系统自带 tar（Win10+ 的 bsdtar 支持 zip），不为一个解压引第三方依赖
     execFileSync('tar', ['-xf', zip, '-C', target], { stdio: 'ignore' });
+    task.done(`已解压到 ${target}`);
     return { ok: true, bytes: download.bytes, dir: target, states: packStates(dataDir(), packs) };
   } catch (err) {
-    return { ok: false, error: `解压失败：${err instanceof Error ? err.message : String(err)}` };
+    const message = `解压失败：${err instanceof Error ? err.message : String(err)}`;
+    task.fail(message);
+    return { ok: false, error: message };
   }
 });
 

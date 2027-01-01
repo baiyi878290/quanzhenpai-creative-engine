@@ -2747,6 +2747,56 @@ document.addEventListener('click', (event) => {
   setTimeout(() => { void paintExportQueue(); }, 500);
 });
 
+/* ── 长任务进度（C5）：主进程统一推送（能力包下载/解压、分享包打包…），界面只画这一处 ──
+   percent 为 null 时画不确定态（整条半透明），不给假进度条。 */
+const TASK_STATE_LABELS = { running: '进行中', done: '完成', error: '失败' };
+
+function paintTaskProgress(tasks) {
+  const box = $('taskProgress');
+  if (!box) return;
+  const list = Array.isArray(tasks) ? tasks.filter((item) => item && item.state) : [];
+  const running = list.filter((item) => item.state === 'running');
+  const finished = list.filter((item) => item.state !== 'running').slice(0, 2);
+  const rows = [...running, ...finished].slice(0, 3);
+  if (!rows.length) {
+    box.hidden = true;
+    box.textContent = '';
+    return;
+  }
+  box.hidden = false;
+  box.textContent = '';
+  rows.forEach((task) => {
+    const line = document.createElement('div');
+    if (rows.length > 1) line.style.marginBottom = '6px';
+    const head = document.createElement('div');
+    head.textContent = `${task.title || task.key} · ${task.phase || TASK_STATE_LABELS[task.state] || task.state}`;
+    line.appendChild(head);
+    if (task.state === 'running') {
+      const bar = document.createElement('div');
+      bar.style.cssText = 'height:4px;border-radius:2px;background:rgba(255,255,255,.18);margin:4px 0;overflow:hidden';
+      const fill = document.createElement('div');
+      const percent = typeof task.percent === 'number' ? task.percent : null;
+      fill.style.cssText = `height:100%;width:${percent === null ? '100%' : `${percent}%`};background:${percent === null ? 'rgba(255,255,255,.3)' : 'var(--accent, #5b8cff)'}`;
+      bar.appendChild(fill);
+      line.appendChild(bar);
+    }
+    if (task.detail) {
+      const detail = document.createElement('div');
+      detail.style.cssText = 'opacity:.75';
+      detail.textContent = task.detail;
+      line.appendChild(detail);
+    }
+    box.appendChild(line);
+  });
+}
+
+if (api && typeof api.onProgress === 'function') {
+  api.onProgress(paintTaskProgress);
+  if (typeof api.progressList === 'function') {
+    api.progressList().then(paintTaskProgress).catch(() => undefined);
+  }
+}
+
 async function openSettings() {
   try {
     state.info = await api.info();

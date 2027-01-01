@@ -248,6 +248,10 @@ contextBridge.exposeInMainWorld('studio', {
   onExportLog: (cb: (line: string) => void) => {
     ipcRenderer.on(CH_IPC.exportLog, (_event, line: string) => cb(line));
   },
+  progressList: () => ipcRenderer.invoke(CH_IPC.progressList),
+  onProgress: (cb: (tasks: unknown) => void) => {
+    ipcRenderer.on(CH_IPC.progressUpdate, (_event, tasks: unknown) => cb(tasks));
+  },
   assetsList: () => ipcRenderer.invoke(CH_IPC.assetsList),
   assetsDupes: () => ipcRenderer.invoke(CH_IPC.assetsDupes),
   assetsDelete: (paths: string[]) => ipcRenderer.invoke(CH_IPC.assetsDelete, { paths }),

@@ -54,6 +54,7 @@
     "verify:export-queue": "tsx scripts/verify-export-queue.mjs",
     "verify:history-stack": "node scripts/verify-history-stack.mjs",
     "verify:inject-cache": "tsx scripts/verify-inject-cache.mjs",
+    "verify:lazy-thumbs": "node scripts/verify-lazy-thumbs.mjs",
     "verify:pack": "tsx scripts/verify-pack-instinct.mjs",
     "verify:route": "tsx scripts/verify-pack-route.mjs",
     "verify:memory": "tsx scripts/verify-memory.mjs",

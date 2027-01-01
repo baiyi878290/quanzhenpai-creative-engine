@@ -7,6 +7,8 @@
   const frameBatch = window.qfFrame;
   // 撤销栈（history-stack.js 提供），条数与体积双上限
   const historyStack = window.qfHistory;
+  // 缩略图懒加载（lazy-thumbs.js 提供），滚到附近才加载图片
+  const thumbLazy = window.qfThumbs;
 
   /* 快捷键面板唯一数据源：仅收录 onKey 中真实生效的键位 */
   const CANVAS_SHORTCUTS = [
@@ -2750,7 +2752,8 @@
       if (img.dataset.bundled !== '1') presetThumbnailState.unavailable.add(item.id);
       load();
     };
-    load();
+    // 懒加载：预设卡片可能上百张，滚到附近再开始跑候选链（首帧解码不再抢首屏）
+    thumbLazy.observe(thumb, load);
     thumb.appendChild(img);
   }
 
@@ -5013,7 +5016,8 @@
     if (thumbSrc) {
       const thumb = document.createElement('img');
       thumb.className = 'cv-vid-first-thumb';
-      thumb.src = thumbSrc;
+      // 懒加载：节点可能一屏里几十个，首帧图滚到附近再加载
+      thumbLazy.setSrc(thumb, thumbSrc);
       thumb.draggable = false;
       thumb.title = '首帧：' + (videoFrameLabel(node, 0) || '已选择');
       box.appendChild(thumb);

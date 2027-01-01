@@ -73,7 +73,9 @@ const RULES: Rule[] = [
     action: 'timeline.addSubtitle',
     desc: '在播放头位置加一条字幕，可带文字与时长',
     example: '在 3 秒处加字幕：夜色渐深',
-    match: /字幕/,
+    // 只认「加/插入字幕」。裸「字幕」太泛：「把母版和字幕交到 exports」会被这条规则
+    // 抢在模型之前短路成「加一条字幕」，实测返回执行失败，用户看到的就是「功能没实现」。
+    match: /(加字幕|加一条字幕|插入字幕|字幕[：:])/,
     build: (text) => {
       const content = (text.match(/字幕[：: ]\s*([^\n]+)/) || [])[1] || '新字幕';
       return { text: content.trim(), start: secondsOf(text) || 0, duration: 2 };
@@ -116,7 +118,9 @@ const RULES: Rule[] = [
     action: 'timeline.build',
     desc: '按分镜表生成/重排时间线',
     example: '按分镜重排时间线',
-    match: /(时间线|重排|铺轨)/,
+    // 同上：裸「时间线」会把「读一下这个剪辑工程的时间线」这类**读取**请求
+    // 抢成「重排时间线」（写动作），实测直接执行失败。这里只认明确的重排/铺轨动作词。
+    match: /(重排时间线|铺轨|铺时间线|生成时间线|按分镜[^。！？]{0,8}时间线|时间线[^。！？]{0,6}(重排|铺|生成))/,
     build: () => ({}),
   },
   {

@@ -176,6 +176,11 @@ const CREATE_WORDS = [
   // 音视频处理与项目记忆：这些词的请求只有挂上 mediaKit / projectMemory 工具才做得了，
   // 漏在这里就会被判成纯问答，模型只能回「我没有这个能力」
   '抽帧', '拼接', '烧字幕', '响度', '母版', '转码', 'prores', 'ProRes', '记忆',
+  // 「帮我记住这个项目的主角锚点是短发」实测被判成纯问答：用户说的是记忆/锚点，
+  // 不含任何题材词。这两个词补进来以后，写记忆的请求才会挂上 memory_* 工具。
+  '记住', '记一下', '锚点', '备注', '存档',
+  // 工程与交付：剪辑工程/镜号/交付包同样可能一句纯操作里出现，不该掉回纯问答
+  '工程', '镜号', '时间码', '帧率', '交付', '交付包', '定剪',
 ];
 
 function hitWord(input: string, words: string[]): string {
@@ -191,6 +196,80 @@ export function decideScene(text: string): ScenePick {
   const create = hitWord(input, [...CREATIVE_WORDS, ...CREATE_WORDS]);
   if (create) return { scene: 'create', reason: `命中创作语汇「${create}」` };
   return { scene: 'chat', reason: '无控制/创作语汇，按纯问答处理' };
+}
+
+/* ── 能力意图通道（2027-01-02 · 真实反馈「刚才那些功能都没有实现」） ──
+   实测证据（dev 构建 + CDP，主进程日志）：
+     「帮我记住这个项目的主角锚点是短发」 → 场景=chat（无控制/创作语汇）工具=10，里面没有 memory_append；
+     「你能做什么」                      → 场景=chat 路由=L5 工具=10，模型只能照着 10 个文件工具回答。
+   工具其实一直装着，是 decideScene 只认题材/控制语汇，把这类「纯能力请求」判成闲聊，
+   runtime 再把 APP_TOOLS 整批摘掉，模型手里没工具就只能自我否定。
+   这里补一条**窄**通道：只按原话判「这轮要哪个能力」，不参与场景判定（场景仍由 decideScene 说了算），
+   命中几个能力就只挂那几个能力组的工具，避免把 40 多个工具全塞进闲聊。
+   ⚠️ 总览性问题（「你能做什么」）必须挂全量能力工具：这类问题的答案就是工具清单本身，
+   少挂一个模型就会漏答一项。 */
+export type CapabilityGroup = 'media' | 'memory' | 'board' | 'edit' | 'notify';
+
+export interface CapabilityPick {
+  groups: CapabilityGroup[];
+  /** 总览性问题：要求列举能力，需要全量能力工具，否则模型必然答漏/答错 */
+  overview: boolean;
+}
+
+/** 能力语汇表：只收「说出来必然对应某个工具」的词，不收泛化的「帮我/处理」 */
+const CAPABILITY_WORDS: ReadonlyArray<{ group: CapabilityGroup; words: readonly string[] }> = [
+  {
+    group: 'memory',
+    words: ['记住', '记一下', '记忆', '锚点', '备注', '存档', '别忘', '偏好', '设定', '一致性'],
+  },
+  {
+    group: 'media',
+    words: ['抽帧', '抽几帧', '截帧', '转码', '响度', '音轨', '配音轨', '烧字幕', '字幕', '拼接',
+      '合并素材', 'prores', 'ProRes', '码率', '分辨率', '采样率', '波形'],
+  },
+  {
+    group: 'board',
+    words: ['分镜', '镜号', '第几个镜', 'board', '画布', '节点', '回滚', '字段级'],
+  },
+  {
+    group: 'edit',
+    words: ['时间线', '时间码', '工程', '剪辑工程', '帧率', 'fps', 'edl', 'EDL', 'fcpxml', 'FCPXML',
+      '交付', '交付包', '母版', 'exports', '定剪', '达芬奇'],
+  },
+  {
+    group: 'notify',
+    words: ['通知我', '提醒我', '跑完告诉我', '做完告诉我', '发通知', '完成后通知'],
+  },
+];
+
+/** 总览性问法：这些句子的「答案」就是能力清单，必须全量挂载 */
+const OVERVIEW_WORDS = [
+  '你能做什么', '你会做什么', '能做什么', '能干什么', '会干什么', '有什么能力', '有哪些能力',
+  '有哪些功能', '支持什么', '能力清单', '都能干', '可以做什么', '能帮我做什么', '你都能',
+];
+
+/** 工具名前缀 → 能力组：用前缀而不是逐个工具名，新增工具自动纳入，不会漏挂 */
+export function capabilityGroupOf(toolName: string): CapabilityGroup | null {
+  if (/^media_/.test(toolName)) return 'media';
+  if (/^memory_/.test(toolName)) return 'memory';
+  if (/^(board_|canvas_|project_)/.test(toolName)) return 'board';
+  if (/^edit_/.test(toolName)) return 'edit';
+  if (/^notify_/.test(toolName)) return 'notify';
+  return null;
+}
+
+/** 本轮该挂哪些能力：总览问法挂全量（含看图），否则按语汇命中收窄 */
+export function capabilityIntent(text: string): CapabilityPick {
+  const input = (text || '').trim();
+  if (!input) return { groups: [], overview: false };
+  if (OVERVIEW_WORDS.some((word) => input.includes(word))) {
+    return { groups: ['media', 'memory', 'board', 'edit', 'notify'], overview: true };
+  }
+  const groups: CapabilityGroup[] = [];
+  for (const item of CAPABILITY_WORDS) {
+    if (item.words.some((word) => word && input.includes(word))) groups.push(item.group);
+  }
+  return { groups, overview: false };
 }
 
 /** 触发词里这些片段太泛，匹配上纯属噪声 */

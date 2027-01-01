@@ -9,7 +9,7 @@ import type { Config } from '../../config.js';
 import type { ChatMessage, TokenUsage } from '../../llm.js';
 import type { Pack } from '../../pack/loader.js';
 import { Approval } from '../../safety.js';
-import { toolsFor } from '../../tools/index.js';
+import { APP_TOOLS, toolsFor } from '../../tools/index.js';
 // 项目级记忆摘要注入：<项目>/.trae/memory.md 每分区最近 3 条，跨会话自动带进上下文
 import { projectMemorySummary } from '../../tools/projectMemory.js';
 // 原生视觉工具显式引入：纯问答场景不挂 APP_TOOLS，但"看图/看画面"必须能用原生能力兜底，
@@ -17,7 +17,7 @@ import { projectMemorySummary } from '../../tools/projectMemory.js';
 import { VISION_TOOLS } from '../../tools/vision.js';
 import type { AgentTool, ToolContext, WebSearchConfig } from '../../tools/types.js';
 import { prefetchKnowledge } from './prefetch.js';
-import { decideScene, routeRole } from './route.js';
+import { capabilityGroupOf, capabilityIntent, decideScene, routeRole, type CapabilityPick } from './route.js';
 import { InjectCache, packCacheKey } from './injectCache.js';
 import { missingGates, requiredGates } from './gates.js';
 import type { ActionBus, ActionHost } from '../actions.js';
@@ -920,6 +920,9 @@ export class AssistantRuntime {
         // 视觉意图单独判一次：场景判定只看创作/控制语汇，而「看一下这段画面」既不含创作词
         // 也不含控制词，会被判成纯问答并把视觉工具整批摘掉，模型只能回「我没有看图能力」。
         const visualLook = wantsVisualLook(req.text);
+        // 能力意图同理（2027-01-02 真实反馈）：场景判定认不出「记住这个锚点」「读一下时间线」，
+        // 判成纯问答后模型手里没有对应工具，只能回「这些功能没实现」——工具其实一直在装。
+        const capability = capabilityIntent(req.text);
         const effectivePack = route.level === 5 ? null : pack;
         const selectedPlugins = req.attachments.map((item) => item.pluginId).filter((id): id is string => Boolean(id));
         const extra = [
@@ -931,13 +934,11 @@ export class AssistantRuntime {
           // 只有明确在说「操作电脑」时才挂原生能力（截屏/鼠标/键盘/窗口）
           app: scene.scene !== 'chat',
           native: scene.scene === 'control' ? this.deps.nativeTools() : [],
-          extra: scene.scene === 'chat'
-            ? (visualLook ? [...VISION_TOOLS, ...extra.filter(isVisionTool)] : [])
-            : extra,
+          extra: scene.scene === 'chat' ? chatExtras(extra, visualLook, capability) : extra,
           skills: this.deps.skills(),
         }));
         const cacheStats = this.injectCache.stats();
-        console.log(`[assistant] 场景=${scene.scene}（${scene.reason}）路由=L${route.level}（${route.reason}）工具=${tools.length} 注入缓存=${cacheStats.hits}命中/${cacheStats.misses}未命中`);
+        console.log(`[assistant] 场景=${scene.scene}（${scene.reason}）路由=L${route.level}（${route.reason}）工具=${tools.length} 能力=${capability.overview ? '总览' : (capability.groups.join('+') || '无')} 注入缓存=${cacheStats.hits}命中/${cacheStats.misses}未命中`);
         const io = {
           isTTY: false,
           print: (text: string) => {
@@ -1351,4 +1352,33 @@ function wantsVisualLook(text: string): boolean {
 /** 视觉类工具：原生 analyze_* 与 vision MCP 暴露的两个工具（工具名在 schema.function.name 上） */
 function isVisionTool(tool: { schema: { function: { name: string } } }): boolean {
   return /vision|analyze_(image|video)|describe_(image|video)/i.test(tool.schema?.function?.name ?? '');
+}
+
+/**
+ * 纯问答场景的额外工具（2027-01-02 真实反馈）
+ *
+ * 闲聊不该背一整套工作台工具，但「记住这个锚点」「读一下时间线」「你能做什么」这类请求
+ * 不挂对应工具模型就只能回「没这个能力/没实现」。折中做法：
+ *   - 视觉意图 → 视觉工具（原有行为）
+ *   - 能力意图 → 只挂命中能力组的工具（按工具名前缀收窄，见 route.capabilityGroupOf）
+ *   - 总览问法 → 全量能力工具（含看图），因为答案就是这份清单
+ * 兜底一律按工具名去重：APP_TOOLS 与 VISION_TOOLS 有重叠，重名会让模型看到两份同名 schema。
+ */
+function chatExtras(extra: AgentTool[], visualLook: boolean, capability: CapabilityPick): AgentTool[] {
+  const picked: AgentTool[] = [];
+  if (visualLook) picked.push(...VISION_TOOLS, ...extra.filter(isVisionTool));
+  for (const tool of APP_TOOLS) {
+    const name = tool.schema?.function?.name ?? '';
+    const group = capabilityGroupOf(name);
+    // 总览问法把看图/看视频也算一项能力，但只在总览时挂，免得每次闲聊都带视觉 schema
+    if (group && capability.groups.includes(group)) picked.push(tool);
+    else if (capability.overview && /^analyze_/.test(name)) picked.push(tool);
+  }
+  const seen = new Set<string>();
+  return picked.filter((tool) => {
+    const name = tool.schema?.function?.name ?? '';
+    if (!name || seen.has(name)) return false;
+    seen.add(name);
+    return true;
+  });
 }

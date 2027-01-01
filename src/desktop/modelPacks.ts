@@ -114,10 +114,17 @@ export interface DownloadOutcome {
  * 下载能力包并校验：非 2xx 原文透传，哈希不符则删除文件。
  * 没有 sha256 时直接拒绝——宁可不装，也不装一个无法验证的包。
  */
+/** 下载进度：total 为 null 表示拿不到总长（不编造百分比） */
+export interface DownloadProgress {
+  received: number;
+  total: number | null;
+}
+
 export async function downloadPackZip(
   pack: ModelPack,
   destFile: string,
   fetchImpl: typeof fetch = fetch,
+  onProgress?: (info: DownloadProgress) => void,
 ): Promise<DownloadOutcome> {
   if (!pack.sha256) {
     return { ok: false, bytes: 0, error: `${pack.title} 尚未产出校验值（sha256 为空），拒绝下载未经验证的包` };
@@ -127,7 +134,31 @@ export async function downloadPackZip(
     if (!response.ok) {
       return { ok: false, bytes: 0, error: `下载失败：HTTP ${response.status}` };
     }
-    const buffer = Buffer.from(await response.arrayBuffer());
+    const lengthHeader = response.headers && typeof response.headers.get === 'function'
+      ? Number(response.headers.get('content-length'))
+      : NaN;
+    const total = Number.isFinite(lengthHeader) && lengthHeader > 0 ? lengthHeader : null;
+    // 流式读取：431MB 的包如果不报进度，用户只能盯着"下载中"三个字发呆
+    const chunks: Buffer[] = [];
+    let received = 0;
+    const body = response.body as ReadableStream<Uint8Array> | null;
+    if (body && typeof body.getReader === 'function') {
+      const reader = body.getReader();
+      for (;;) {
+        const step = await reader.read();
+        if (step.done) break;
+        const chunk = Buffer.from(step.value);
+        chunks.push(chunk);
+        received += chunk.byteLength;
+        if (onProgress) onProgress({ received, total });
+      }
+    } else {
+      const buffer = Buffer.from(await response.arrayBuffer());
+      chunks.push(buffer);
+      received = buffer.byteLength;
+      if (onProgress) onProgress({ received, total });
+    }
+    const buffer = Buffer.concat(chunks);
     const actual = createHash('sha256').update(buffer).digest('hex');
     if (actual !== pack.sha256) {
       return { ok: false, bytes: 0, error: `校验不通过：期望 ${pack.sha256.slice(0, 12)}…，实际 ${actual.slice(0, 12)}…` };

@@ -146,6 +146,35 @@ await checkAsync('校验不符时不落盘，并给出期望/实际对比', asyn
   assert.equal(fs.existsSync(dest), false);
 });
 
+await checkAsync('下载过程按块回报进度；拿不到总长时 total 必须是 null（不编造百分比）', async () => {
+  const withLength = [];
+  const ok1 = await downloadPackZip(
+    { ...fakePack, sha256: digest },
+    path.join(root, 'progress-a.zip'),
+    async () => new Response(body, { headers: { 'content-length': String(body.byteLength) } }),
+    (info) => withLength.push(info),
+  );
+  assert.equal(ok1.ok, true);
+  assert.ok(withLength.length >= 1, '应至少回报一次进度');
+  assert.equal(withLength.at(-1).received, body.byteLength);
+  assert.equal(withLength.at(-1).total, body.byteLength, '有 content-length 时应回报总长');
+  let monotonic = true;
+  withLength.forEach((info, index) => {
+    if (index > 0 && info.received < withLength[index - 1].received) monotonic = false;
+  });
+  assert.equal(monotonic, true, '已下载字节数应单调递增');
+
+  const noLength = [];
+  const ok2 = await downloadPackZip(
+    { ...fakePack, sha256: digest },
+    path.join(root, 'progress-b.zip'),
+    async () => new Response(body),
+    (info) => noLength.push(info),
+  );
+  assert.equal(ok2.ok, true);
+  assert.equal(noLength.at(-1).total, null, '没有总长时必须给 null，不能假装 100%');
+});
+
 await checkAsync('校验一致时落盘并回报字节数', async () => {
   const dest = path.join(root, 'good.zip');
   const result = await downloadPackZip({ ...fakePack, sha256: digest }, dest, async () => new Response(body));

@@ -885,7 +885,19 @@ ipcMain.handle(CH_IPC.packsInstall, async (_event, payload: { id?: string } = {}
     detail: pack.file || '',
   });
   try {
-    const download = await downloadPackZip(pack, zip);
+    let lastPush = 0;
+    const download = await downloadPackZip(pack, zip, fetch, (info) => {
+      // 每 250ms 推一次就够：再密只会把 IPC 灌满，进度条也不会更顺
+      const now = Date.now();
+      if (now - lastPush < 250 && info.received < (info.total || Infinity)) return;
+      lastPush = now;
+      const mb = (value: number) => (value / 1024 / 1024).toFixed(1);
+      task.update({
+        phase: '下载中',
+        percent: info.total ? (info.received / info.total) * 100 : null,
+        detail: info.total ? `${mb(info.received)}MB / ${mb(info.total)}MB` : `已下载 ${mb(info.received)}MB（总长未知）`,
+      });
+    });
     if (!download.ok) {
       task.fail(download.error || '下载失败');
       return { ok: false, error: download.error || '下载失败' };

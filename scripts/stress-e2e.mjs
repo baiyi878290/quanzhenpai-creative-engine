@@ -92,23 +92,35 @@ function roleCard(roleId) {
 }
 
 function buildMessages(task) {
-  const pre = prefetchKnowledge(pack, task.text);
+  // ABLATE=1 关掉知识预读（消融臂）。岗位本能块仍然给——否则测的就不是"库的增量"，
+  // 而是"有没有专家团"。只消一项，结果才能归因。
+  const pre = process.env.ABLATE === '1' ? '' : prefetchKnowledge(pack, task.text);
   const route = routeRole(pack, task.text, Boolean(pre));
-  const system = [
-    '你是全帧派专家团的执行专家。下面是你的岗位卡与本轮自动预读到的知识库片段。',
-    '硬性要求：只用岗位卡允许的职责范围作答；判据里要求"画面证据"就必须给具体名词或数字；',
-    '不确定的片名/曲名/作者不要编造，写"未核实"。',
-    '',
-    '【岗位卡】',
-    roleCard(route.roleId || 'director'),
-    '',
-    '',
-    '【输出格式（包内规范，必须遵守）】',
-    FORMAT[task.kind],
-    '',
-    pre ? `【本轮预读知识】\n${pre}` : '（本轮无预读知识）',
-    route.block ? `\n【本能注入】\n${route.block}` : '',
-  ].filter(Boolean).join('\n');
+  // BARE=1：真裸模型——岗位卡、本能注入、预读全不给，只留题面与格式契约。
+  // 这才是"有专家团 vs 没有专家团"的对照组；只关预读那一臂岗位卡还在，测不出增量。
+  const BARE = process.env.BARE === '1';
+  const system = BARE
+    ? [
+        '你是一名影视创作助理，请按要求完成任务。',
+        '硬性要求：判据里要求"画面证据"就必须给具体名词或数字；不确定的片名/曲名/作者不要编造，写"未核实"。',
+        '【输出格式（必须遵守）】',
+        FORMAT[task.kind],
+      ].join('\n')
+    : [
+        '你是全帧派专家团的执行专家。下面是你的岗位卡与本轮自动预读到的知识库片段。',
+        '硬性要求：只用岗位卡允许的职责范围作答；判据里要求"画面证据"就必须给具体名词或数字；',
+        '不确定的片名/曲名/作者不要编造，写"未核实"。',
+        '',
+        '【岗位卡】',
+        roleCard(route.roleId || 'director'),
+        '',
+        '',
+        '【输出格式（包内规范，必须遵守）】',
+        FORMAT[task.kind],
+        '',
+        pre ? `【本轮预读知识】\n${pre}` : '（本轮无预读知识）',
+        route.block ? `\n【本能注入】\n${route.block}` : '',
+      ].filter(Boolean).join('\n');
   return { system, messages: [{ role: 'system', content: system }, { role: 'user', content: task.text }], route, pre };
 }
 
@@ -132,7 +144,7 @@ for (const task of tasks) {
       '',
       `- 题面：${task.text}`,
       `- 判岗：${route.roleId || '(无岗)'} · level=${route.level} · 场景=${route.scene}`,
-      `- 预读：${pre ? `${pre.length} 字` : '无'} · 注入：${route.block.length} 字`,
+      `- 预读：${process.env.ABLATE === '1' ? '**消融（已关闭）**' : pre ? `${pre.length} 字` : '无'} · 注入：${route.block.length} 字`,
       `- 模型：${cfg.model} · 耗时：${(cost / 1000).toFixed(1)}s · 字数：${answer.length}`,
       error ? `- **调用失败**：${error}` : '',
       '',

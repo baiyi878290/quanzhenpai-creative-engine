@@ -5,6 +5,8 @@
   const uuid = () => `n${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   // 交互帧合并器（frame-batch.js 提供），拖拽/平移的重活按帧去重
   const frameBatch = window.qfFrame;
+  // 撤销栈（history-stack.js 提供），条数与体积双上限
+  const historyStack = window.qfHistory;
 
   /* 快捷键面板唯一数据源：仅收录 onKey 中真实生效的键位 */
   const CANVAS_SHORTCUTS = [
@@ -357,8 +359,7 @@
     edgeSel: new Set(),
     loadedFor: null,
     clipboard: null,
-    history: [],
-    hIndex: -1,
+    history: window.qfHistory.create(),
     saveTimer: null,
     textTimer: null,
     running: new Set(),
@@ -644,12 +645,8 @@
   }
 
   function pushHistory() {
-    const snap = snapshot();
-    if (cv.history[cv.hIndex] === snap) return;
-    cv.history = cv.history.slice(0, cv.hIndex + 1);
-    cv.history.push(snap);
-    if (cv.history.length > 60) cv.history.shift();
-    cv.hIndex = cv.history.length - 1;
+    // 条数与体积双上限，内容没变不占条目（拖拽结束常见"位置没动"）
+    if (!historyStack.push(cv.history, snapshot())) return;
     markDirty();
   }
 
@@ -664,15 +661,15 @@
   }
 
   function undo() {
-    if (cv.hIndex <= 0) return;
-    cv.hIndex--;
-    restore(cv.history[cv.hIndex]);
+    const snap = historyStack.undo(cv.history);
+    if (snap === null) return;
+    restore(snap);
   }
 
   function redo() {
-    if (cv.hIndex >= cv.history.length - 1) return;
-    cv.hIndex++;
-    restore(cv.history[cv.hIndex]);
+    const snap = historyStack.redo(cv.history);
+    if (snap === null) return;
+    restore(snap);
   }
 
   /* ── 保存 ── */
@@ -13875,8 +13872,7 @@
     cv.settings = (data && data.settings) || Object.assign({}, DEFAULT_SETTINGS);
     cv.share = Object.assign({ access: 'private' }, (data && data.share) || {});
     cv.sel.clear();
-    cv.history = [snapshot()];
-    cv.hIndex = 0;
+    historyStack.reset(cv.history, snapshot());
     setMode(cv.mode, true);
     renderAll();
     applySettings();

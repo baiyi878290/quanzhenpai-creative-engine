@@ -5523,6 +5523,8 @@
   <script src="./prefs-renderer.js"></script>
   <!-- 交互帧合并：必须在 canvas.js 之前加载（画布用它合并拖拽/平移的重活） -->
   <script src="./frame-batch.js"></script>
+  <!-- 撤销栈：条数与体积双上限，同样要在 canvas.js 之前 -->
+  <script src="./history-stack.js"></script>
   <script src="./studio.js"></script>
 
   <script src="./timeline.js?probe=1"></script>

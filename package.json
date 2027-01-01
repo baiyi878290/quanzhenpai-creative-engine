@@ -52,6 +52,7 @@
     "verify:errors": "tsx scripts/verify-errors.mjs",
     "verify:recipes": "tsx scripts/verify-recipes.mjs",
     "verify:export-queue": "tsx scripts/verify-export-queue.mjs",
+    "verify:history-stack": "node scripts/verify-history-stack.mjs",
     "verify:pack": "tsx scripts/verify-pack-instinct.mjs",
     "verify:route": "tsx scripts/verify-pack-route.mjs",
     "verify:memory": "tsx scripts/verify-memory.mjs",

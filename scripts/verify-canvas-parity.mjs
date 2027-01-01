@@ -2307,19 +2307,26 @@ async function main() {
     const lightSkin = await cdp.evaluate(`(async () => {
       const root = document.documentElement;
       const prev = root.getAttribute('data-theme') || '';
-      root.setAttribute('data-theme', 'light');
-      await new Promise((r) => setTimeout(r, 260));
-      const vp = document.querySelector('.cv-viewport');
       const node = document.querySelector('.cv-node');
-      const ns = getComputedStyle(node);
+      // 主题切换会触发 .cv-node 上的 box-shadow 过渡（--dur-fast 120ms）。
+      // 过渡是否推进取决于渲染帧：主线程繁忙或窗口被节流时会停在起始值，
+      // 这时量到的是深色主题的阴影（background 没有过渡所以看起来"只差阴影"）。
+      // 只在测量期间禁用该节点的过渡，读的仍是浅色规则的真实终值 —— 断言与阈值不变。
+      const prevTransition = node ? node.style.transition : '';
+      if (node) node.style.transition = 'none';
+      root.setAttribute('data-theme', 'light');
+      // 等两个渲染帧，确保样式重算落地
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const vp = document.querySelector('.cv-viewport');
       const out = {
         prev,
         viewportBg: getComputedStyle(vp).backgroundColor,
-        nodeBg: ns.backgroundColor,
-        nodeShadow: ns.boxShadow,
-        nodeBorder: ns.borderBottomColor,
+        nodeBg: node ? getComputedStyle(node).backgroundColor : '',
+        nodeShadow: node ? getComputedStyle(node).boxShadow : '',
+        nodeBorder: node ? getComputedStyle(node).borderBottomColor : '',
       };
       root.setAttribute('data-theme', prev || 'dark');
+      if (node) node.style.transition = prevTransition;
       await new Promise((r) => setTimeout(r, 120));
       return out;
     })()`);

@@ -121,6 +121,8 @@ export const CH_MEDIA = {
   thumb: 'mcodex:media:thumb',
   thumbs: 'mcodex:media:thumbs',
   thumbStats: 'mcodex:media:thumb-stats',
+  /** VAD 引擎自检：为什么切点用了/没用 silero，供诊断与支持排查 */
+  vadStatus: 'mcodex:media:vad-status',
 } as const;
 
 /** 音视频处理套件（mediaKit）：探测 / 抽帧 / 拼接 / 烧字幕 / 生成 SRT / 响度归一 / ProRes 导出

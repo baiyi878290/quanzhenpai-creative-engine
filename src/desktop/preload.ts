@@ -153,6 +153,8 @@ contextBridge.exposeInMainWorld('studio', {
   mediaThumbs: (req: { id: string; files: string[]; maxEdge?: number; quality?: number }) =>
     ipcRenderer.invoke(CH_MEDIA.thumbs, req),
   mediaThumbStats: () => ipcRenderer.invoke(CH_MEDIA.thumbStats),
+  /** 语音检测引擎自检（内置 ONNX / Python / ffmpeg 兜底，哪个在用、为什么没用上） */
+  mediaVadStatus: () => ipcRenderer.invoke(CH_MEDIA.vadStatus),
   /** 音视频处理套件：op 决定算子（probe / extract_frames / concat / subtitle_burn / make_srt / loudnorm / export_prores） */
   mediaKit: (req: {
     op: string;

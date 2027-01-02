@@ -22,8 +22,8 @@ import { runMediaKit } from './mediaKit.js';
 // 语音识别引擎统一走 asrKit：模型定位与执行顺序只保留一份实现
 import { configureAsr, pickModelDir } from './asrKit.js';
 import { configureOtio } from './otio.js';
-import { configureVadOnnx } from './vadOnnx.js';
-import { alignCuts, configureVad, detectSpeech } from './vadKit.js';
+import { configureVadOnnx, onnxStatus } from './vadOnnx.js';
+import { alignCuts, configureVad, detectSpeech, detectVad } from './vadKit.js';
 import { configureThumbs, ensureThumb, ensureThumbs, thumbStats } from './thumbCache.js';
 import { runEditKit } from './editProject.js';
 import { createNotifier } from './notify.js';
@@ -6028,6 +6028,21 @@ ipcMain.handle(
 
 /** 缩略图缓存自检：命中/未命中/合并/淘汰计数，供诊断面板与门禁读取 */
 ipcMain.handle(CH_MEDIA.thumbStats, () => ({ ok: true, stats: thumbStats() }));
+
+/** 语音检测引擎自检：哪个引擎在用、没走内置 silero 的原因（支持排查用，不涉隐私） */
+ipcMain.handle(CH_MEDIA.vadStatus, async () => {
+  const status = await detectVad();
+  const onnx = await onnxStatus();
+  return {
+    ok: true,
+    preferred: status.preferred,
+    engines: {
+      sileroOnnx: { ok: onnx.ok, reason: onnx.reason, modelPath: onnx.modelPath },
+      silero: status.silero,
+      ffmpegSilence: status.ffmpegSilence,
+    },
+  };
+});
 
 /** 片段截图：按时间点取一帧 PNG 落到项目 assets */
 ipcMain.handle(CH_MEDIA.frame, (event, payload: { id: string; file: string; at: number }) =>

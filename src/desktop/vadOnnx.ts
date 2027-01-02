@@ -148,7 +148,11 @@ export async function onnxStatus(): Promise<{ ok: boolean; reason: string; model
     statusCache = { ok: true, reason: 'silero VAD（内置 ONNX）可用' };
   } catch (err) {
     const detail = (err as Error).message || String(err);
-    statusCache = { ok: false, reason: `${VAD_ONNX_RUNTIME_HINT}（原始信息：${detail.slice(0, 120)}）` };
+    // ortRuntime 抛的本来就是「缺能力包」那句，别把同一句话拼两遍
+    statusCache = {
+      ok: false,
+      reason: detail.includes('能力包') ? detail : `${VAD_ONNX_RUNTIME_HINT}（原始信息：${detail.slice(0, 120)}）`,
+    };
   }
   return { ...statusCache, modelPath: model };
 }

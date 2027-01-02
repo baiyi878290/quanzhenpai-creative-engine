@@ -22,6 +22,7 @@ import { runMediaKit } from './mediaKit.js';
 // 语音识别引擎统一走 asrKit：模型定位与执行顺序只保留一份实现
 import { configureAsr, pickModelDir } from './asrKit.js';
 import { configureOtio } from './otio.js';
+import { alignCuts, configureVad, detectSpeech } from './vadKit.js';
 import { runEditKit } from './editProject.js';
 import { createNotifier } from './notify.js';
 import {
@@ -3943,48 +3944,61 @@ ipcMain.handle(
   },
 );
 
-/* ── OpenTimelineIO：Python 子进程桥 ──
-   未装 opentimelineio 时 editProject 会自动回落原生解析，不会因此读不了工程。 */
-configureOtio(
-  (args, timeoutMs) =>
-    new Promise((resolve) => {
-      const head = String(args[0] || '');
-      // 两种调用形态：`python -c "..."`（探测）与 `python <脚本> --input ...`（执行）。
-      // 前者首参是选项，不能当成脚本路径去补 resources/media 前缀，否则探测永远失败、OTIO 永远用不上。
-      const isOption = head.startsWith('-');
-      const scriptArg = isOption
-        ? ''
-        : fs.existsSync(head)
-          ? head
-          : path.join(process.resourcesPath || '', 'media', path.basename(head));
-      const finalArgs = isOption ? args : [scriptArg, ...args.slice(1)];
-      let settled = false;
-      let stdout = '';
-      let stderr = '';
-      const finish = (payload: { ok: boolean; stdout: string; error?: string }): void => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        resolve(payload);
-      };
-      const child = spawn('python', finalArgs, {
-        windowsHide: true,
-        env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
-      });
-      const timer = setTimeout(() => {
-        try { child.kill() } catch { /* 进程可能已退出 */ }
-        finish({ ok: false, stdout, error: `OTIO 执行超时（${timeoutMs}ms）` });
-      }, timeoutMs);
-      child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8') });
-      child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8') });
-      child.on('error', (err) => finish({ ok: false, stdout, error: `无法启动 python：${err.message}` }));
-      child.on('close', (code) => finish({
-        ok: code === 0,
-        stdout,
-        error: code === 0 ? undefined : (stderr || stdout).slice(-400) || `python 退出码 ${code}`,
-      }));
-    }),
-);
+/* ── 子进程能力桥（Python / ffmpeg） ── */
+/**
+ * Python 通道：OTIO 与 Silero VAD 共用同一个执行器。
+ * 两种调用形态都要支持：`python -c "..."`（能力探测）与 `python <脚本> --input ...`（执行）。
+ */
+const runPython = (args: string[], timeoutMs: number): Promise<{ ok: boolean; stdout: string; error?: string }> =>
+  new Promise((resolve) => {
+    const head = String(args[0] || '');
+    // 首参是选项时不能当成脚本路径去补 resources/media 前缀，否则探测永远失败、能力永远用不上
+    const isOption = head.startsWith('-');
+    const scriptArg = isOption
+      ? ''
+      : fs.existsSync(head)
+        ? head
+        : path.join(process.resourcesPath || '', 'media', path.basename(head));
+    const finalArgs = isOption ? args : [scriptArg, ...args.slice(1)];
+    let settled = false;
+    let stdout = '';
+    let stderr = '';
+    const finish = (payload: { ok: boolean; stdout: string; error?: string }): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(payload);
+    };
+    const child = spawn('python', finalArgs, {
+      windowsHide: true,
+      env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+    });
+    const timer = setTimeout(() => {
+      try { child.kill() } catch { /* 进程可能已退出 */ }
+      finish({ ok: false, stdout, error: `调用超时（${timeoutMs}ms）` });
+    }, timeoutMs);
+    child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8') });
+    child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8') });
+    child.on('error', (err) => finish({ ok: false, stdout, error: `无法启动 python：${err.message}` }));
+    child.on('close', (code) => finish({
+      ok: code === 0,
+      stdout,
+      error: code === 0 ? undefined : (stderr || stdout).slice(-400) || `python 退出码 ${code}`,
+    }));
+  });
+
+/* ── OpenTimelineIO：未装 opentimelineio 时 editProject 自动回落原生解析 ── */
+configureOtio(runPython);
+
+/* ── VAD：silero 走 Python，兜底走 ffmpeg silencedetect（复用应用自己的 ffmpeg 解析） ── */
+configureVad({
+  python: runPython,
+  ffmpeg: async (args) => {
+    const lines: string[] = [];
+    const ok = await runFfmpeg(args, (line) => lines.push(line));
+    return { ok, stdout: '', stderr: lines.join('\n') };
+  },
+});
 
 /* ── 统一 ASR：把本地 faster-whisper 通道交给 asrKit，工具层与界面共用同一条链路 ──
    注入而非写死：asrKit 不依赖 Electron，模型定位（能力包/内置/开发态）与 Python 执行留在主进程。 */
@@ -5883,16 +5897,30 @@ ipcMain.handle(CH_MEDIA.speechCuts, async (_event, payload: { id: string; file: 
     const segments = parseSrtSegments(fs.readFileSync(srt, 'utf8'));
     if (!segments.length) return { ok: false, error: '语音识别没有识别到台词（可能整段无人声）' };
     const duration = probeSeconds(source);
-    const cuts: { time: number; text: string }[] = [];
-    segments.slice(1).forEach((seg) => {
-      const time = Number(seg.start.toFixed(3));
-      if (time <= 0.05 || (duration > 0 && time >= duration - 0.05)) return;
-      if (cuts.length && time - cuts[cuts.length - 1].time <= 0.05) return;
-      cuts.push({ time, text: seg.text.slice(0, 24) });
-    });
+    // VAD 对齐：把 ASR 段映射到真实语音区间，丢掉落在静音里的幻觉段，切点夹到语音段内。
+    // VAD 不可用时不阻断，退化为原来的「按句首切」，并在返回里说明。
+    const vad = await detectSpeech(wav, { duration: duration || undefined, engine: 'auto' });
+    let cuts: { time: number; text: string }[] = [];
+    let vadNote = '';
+    if (vad.ok) {
+      const aligned = alignCuts(segments, vad.speech, duration || vad.duration);
+      cuts = aligned.cuts.map((cut) => ({ time: cut.time, text: cut.text.slice(0, 24) }));
+      vadNote = `${vad.engine === 'silero' ? 'Silero VAD' : 'ffmpeg 静音检测'}对齐：语音 ${vad.speech.length} 段，丢弃静音段 ${aligned.dropped} 条，夹取 ${aligned.clamped} 条`;
+    } else {
+      const fallback = alignCuts(segments, [{ start: 0, end: duration || segments[segments.length - 1].end }], duration);
+      cuts = fallback.cuts.map((cut) => ({ time: cut.time, text: cut.text.slice(0, 24) }));
+      vadNote = `VAD 未参与（${vad.error?.code || '未知原因'}）：按句首切`;
+    }
     if (!cuts.length) return { ok: false, error: `只识别到 ${segments.length} 句，没有可用的句间切点` };
     store().touch(payload.id);
-    return { ok: true, duration: duration || segments[segments.length - 1].end, srt, segments, cuts };
+    return {
+      ok: true,
+      duration: duration || segments[segments.length - 1].end,
+      srt,
+      segments,
+      cuts,
+      vad: { engine: vad.engine || '', ok: vad.ok, note: vadNote, speech: vad.ok ? vad.speech : [] },
+    };
   } finally {
     fs.rmSync(wav, { force: true });
   }

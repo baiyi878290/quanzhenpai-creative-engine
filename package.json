@@ -100,7 +100,11 @@
     "verify:quanzai-p4-shell": "node scripts/verify-quanzai-p4-shell.mjs",
     "verify:quanzai-plugins": "tsx scripts/verify-quanzai-plugins.mjs",
     "stress:cards": "tsx scripts/stress-cards.mjs",
-    "verify:stability": "tsx scripts/verify-stability.mjs"
+    "verify:stability": "tsx scripts/verify-stability.mjs",
+    "preflight": "node scripts/preflight.mjs",
+    "preflight:pack": "node scripts/preflight.mjs --pack",
+    "preflight:push": "node scripts/preflight.mjs --push",
+    "predist:app": "node scripts/preflight.mjs --pack"
   },
   "build": {
     "appId": "com.mcodex.desktop",

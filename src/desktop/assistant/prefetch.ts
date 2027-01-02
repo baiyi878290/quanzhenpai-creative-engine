@@ -12,6 +12,11 @@ import { stripNegated, routeRole } from './route.js';
 const ROUTER = 'references/knowledge-router.md';
 /** 结构索引（ST-1）：话里没有任何路由表术语时，按"结构形态"再检索一次。见 KD-R 报告 P0-1 */
 const STRUCTURE_ROUTER = 'references/structure-index.md';
+/** 跨学科结构索引（CD-1）：用户用"别的学科"描述方法时，按学科机制专名检索。见 KD-S 的 P0-1 */
+const CROSS_DOMAIN_ROUTER = 'references/cross-domain-structures.md';
+/** 技法模板索引（CT-1）：命题要的是"具体给多少/砍哪几场/什么物能断代"时，按技法关键词检索。
+ *  见 KD-S 修完 CD-1 后残留的 6 条零注入（长文本压缩/多线收束/时空压缩/无文字断代/零容错/多版剪辑）。 */
+const CRAFT_ROUTER = 'references/craft-templates.md';
 const MAX_ROWS = 2;
 const MAX_LINES = 50;
 const MAX_CHARS = 9000;
@@ -137,6 +142,21 @@ function isLimited(text: string, kw: string): boolean {
   }
 }
 
+/** 高歧义词：几乎每一条影视命题都会出现的词，单独命中不足以定库（KD-S 的命中仲裁）。
+ *
+ * 起因（C4 / D4 两条误命中）：
+ * - C4「所有台词都是**反问句**」→ "台词"让路由取来 `table-read-generability`（台词可读性）；
+ * - D4「三十秒内让观众恨一个**角色**」→ "角色"让路由取来 `asset-board-standard`（资产板形象）。
+ * 用户问的是**句式**与**情绪节奏**，不是"台词顺不顺""角色形象准不准"。
+ *
+ * 与 GENERIC_KEYWORDS 的区别：通用词还能拿 0.5 分（与专业词共现即可），
+ * 本表更严——某行的命中词**全部**是高歧义词时，该行直接判 0 分，
+ * 连 0.5 都不给，必须与至少一个非歧义词共现才计分。
+ *
+ * 为什么只收这两个：它们所在行的其余关键词都是同义变体（围读/可生成性/删句；资产板/形象一致/妆造），
+ * 所以清掉歧义词不会误伤真正的专业需求——"台词太水怎么改"仍可由"改稿""结构"等词命中。 */
+const AMBIGUOUS_WORDS = new Set(['台词', '角色']);
+
 /** 返回可直接拼进 task 的预读片段；无命中返回空串 */
 export function prefetchKnowledge(pack: Pack | null, task: string): string {
   if (!pack || !task) return '';
@@ -161,7 +181,10 @@ export function prefetchKnowledge(pack: Pack | null, task: string): string {
         const hits = row.keywords.filter((kw) => matchable.includes(kw) && !isLimited(matchable, kw));
         const strong = hits.filter((kw) => !GENERIC_KEYWORDS.has(kw)).length;
         const weak = hits.length - strong;
-        return { row, score: strong === 0 ? 0 : strong + weak * 0.5, strong };
+        // 命中仲裁：若该行命中词**全部**是高歧义词，则整行不计分（见 AMBIGUOUS_WORDS）
+        const allAmbiguous = hits.length > 0 && hits.every((kw) => AMBIGUOUS_WORDS.has(kw));
+        const base = strong === 0 ? 0 : strong + weak * 0.5;
+        return { row, score: allAmbiguous ? 0 : base, strong };
       })
       .filter((item) => item.score > 0)
       .sort((a, b) => b.score - a.score || b.strong - a.strong);
@@ -187,7 +210,23 @@ export function prefetchKnowledge(pack: Pack | null, task: string): string {
     if (structText) picked = pick(parseRouter(structText));
   }
 
-  // ③ 岗位兜底（KD-R 的 P0-2）。判到岗却两份索引都没取到库时，注入该岗主库 1 份。
+  // ③ 跨学科索引（KD-S 的 P0-1）。用户用"别的学科"描述方法时，按学科机制专名检索。
+  //    案例（KD-S 全部零注入）：B1 诉讼时效、B2 三次握手、B3 牛鞭效应、B4 喙形分化——
+  //    主路由与 ST-1 都接不住，因为它们既不是影视术语，也不是叙事形态，而是**学科语义**。
+  if (!picked.length) {
+    const crossText = readCached(path.join(pack.root, CROSS_DOMAIN_ROUTER));
+    if (crossText) picked = pick(parseRouter(crossText));
+  }
+
+  // ④ 技法模板索引（KD-S 残留 6 条的补丁）。这类命题要的不是"哪份库"，而是换算表/映射表/清单本身：
+  //    20 万字压 90 分钟（保留率换算）、一场雨演完五年（时长-年份映射）、
+  //    不许文字但交代年代（符码清单）、8 岁一条过（零容错规范）、同素材 15/180 双版（重构模板）。
+  if (!picked.length) {
+    const craftText = readCached(path.join(pack.root, CRAFT_ROUTER));
+    if (craftText) picked = pick(parseRouter(craftText));
+  }
+
+  // ⑤ 岗位兜底（KD-R 的 P0-2）。判到岗却四份索引都没取到库时，注入该岗主库 1 份。
   //    这一步必然发生在 routeRole 之前（引擎调用顺序是 prefetch → routeRole），
   //    所以这里用 knowledgeHit=false 独立判一次岗，只取 roleId，不影响外层判级。
   if (!picked.length) {

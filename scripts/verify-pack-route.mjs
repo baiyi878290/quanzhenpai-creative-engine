@@ -120,11 +120,11 @@ const splitTrigger = (instinct) =>
     .map((t) => t.trim())
     .filter((t) => t.length >= 2 && t.length <= 12);
 
-check('入口分组：6 个入口 / roleIds 合计 46 / 与 roles 一一对应', () => {
+check('入口分组：6 个入口 / roleIds 合计 47 / 与 roles 一一对应', () => {
   const entries = pack.entryPoints ?? [];
   assert(entries.length === 6, `期望 6 个入口，实际 ${entries.length}`);
   const all = entries.flatMap((entry) => entry.roleIds);
-  assert(all.length === 46, `roleIds 合计 ${all.length} 条，期望 46`);
+  assert(all.length === 47, `roleIds 合计 ${all.length} 条，期望 47`);
   const dup = [...new Set(all.filter((id, i) => all.indexOf(id) !== i))];
   assert(!dup.length, `重岗：${dup.join(', ')}`);
   const declared = new Set(all);

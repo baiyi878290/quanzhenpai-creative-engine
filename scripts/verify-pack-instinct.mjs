@@ -94,9 +94,9 @@ check('非法目录返回 null 而不抛错', () => {
 
 // ------------------------------------------------- II-1 岗→判据/门禁映射 / PC-1 前置判定
 
-check('II-1 覆盖 46 岗且与 agents/*.md 一致', () => {
+check('II-1 覆盖 47 岗且与 agents/*.md 一致', () => {
   const rows = pack.instinctIndex ?? [];
-  assert(rows.length === 46, `II-1 解析出 ${rows.length} 行，期望 46（列数不是 7 的行会被跳过）`);
+  assert(rows.length === 47, `II-1 解析出 ${rows.length} 行，期望 47（列数不是 7 的行会被跳过）`);
   const agents = fs
     .readdirSync(path.join(packRoot, 'agents'))
     .filter((file) => file.endsWith('.md'))

@@ -83,7 +83,7 @@ import {
 import { ExportQueue } from './exportJobs.js';
 import { buildZip, collectZipFiles } from './zip.js';
 import { extractZip } from './unzip.js';
-import { configureOrtRuntime, loadOrt, resetOrt } from './ortRuntime.js';
+import { configureOrtRuntime, resetOrt } from './ortRuntime.js';
 import { TaskProgress, type TaskSnapshot } from './taskProgress.js';
 import { uploadHappywanVideo, uploadTosVideo } from './mediaUpload.js';
 import { ActionBus, type ActionHost, type Shot, type VideoExportRequest } from './actions.js';
@@ -4001,9 +4001,9 @@ configureVad({
     return { ok, stdout: '', stderr: lines.join('\n') };
   },
 });
-// ONNX 运行时与抠像/超分共用同一份（内置优先，发行版由「AI 推理运行时」能力包提供）；
-// 拿不到时 detectSpeechOnnx 会如实报 vad_onnx_runtime_missing，不阻断智能切分
-configureVadOnnx({ loadOrt });
+// VAD 用内置 wasm 运行时（随包进 resources/ort-wasm），不依赖「AI 推理运行时」能力包；
+// 加载失败时 detectSpeechOnnx 会如实报错，智能切分自动退回 ffmpeg 兜底
+configureVadOnnx({});
 
 /* ── 缩略图缓存：主进程算一次落盘，渲染层只读小图（并发受控，缓存有体积上限） ── */
 configureThumbs({
@@ -6037,7 +6037,7 @@ ipcMain.handle(CH_MEDIA.vadStatus, async () => {
     ok: true,
     preferred: status.preferred,
     engines: {
-      sileroOnnx: { ok: onnx.ok, reason: onnx.reason, modelPath: onnx.modelPath },
+      sileroOnnx: { ok: onnx.ok, reason: onnx.reason, modelPath: onnx.modelPath, runtime: onnx.runtime },
       silero: status.silero,
       ffmpegSilence: status.ffmpegSilence,
     },

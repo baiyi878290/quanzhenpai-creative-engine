@@ -13,7 +13,10 @@
  * 所有外部进程都通过 vadKit 的 runners 注入假实现，ONNX 也注入假会话，
  * 门禁不依赖本机是否装了 ONNX 运行时，跑法：npm run verify:vad
  */
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import {
   alignCuts,
   configureVad,
@@ -23,7 +26,7 @@ import {
   parseSileroOutput,
   resetVad,
 } from '../src/desktop/vadKit.ts';
-import { configureVadOnnx, detectSpeechOnnx, probsToSpeech, resetVadOnnx } from '../src/desktop/vadOnnx.ts';
+import { configureVadOnnx, detectSpeechOnnx, onnxStatus, probsToSpeech, resetVadOnnx } from '../src/desktop/vadOnnx.ts';
 
 const checks = [];
 const results = [];
@@ -58,6 +61,20 @@ const ffmpegOk = async () => ({ ok: true, stdout: '', stderr: FFMPEG_LOG });
 
 /* ── 内置 ONNX 引擎的假件（门禁不依赖本机是否装了 ONNX 运行时） ── */
 const MODEL = path.resolve('assets/silero-vad/silero_vad.onnx');
+
+/** 合成一段真语音（Windows System.Speech）；不可用时返回空串，由调用方如实跳过 */
+function makeSpeechWav() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qf-vad-live-'));
+  const wav = path.join(dir, 'speech.wav');
+  const ps = `Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.SetOutputToWaveFile('${wav}'); $s.Speak('这是一段用来验证语音活动检测的测试录音'); $s.Dispose()`;
+  try {
+    execFileSync('powershell', ['-NoProfile', '-Command', ps], { stdio: 'ignore', timeout: 60000 });
+    if (!fs.existsSync(wav) || fs.statSync(wav).size <= 0) return '';
+    return wav;
+  } catch {
+    return '';
+  }
+}
 /** 关掉 ONNX：让「Python / silencedetect」那几条断言回到可控状态 */
 const offOnnx = () => configureVadOnnx({ modelPath: MODEL, loadOrt: () => { throw new Error('gate：本用例不测 ONNX'); } });
 
@@ -308,6 +325,60 @@ check('⑯ 每步输入必须是「64 样本上文 + 512 样本」= 576（少拼
   // 首个窗口的上文是全零（还没有历史），且第 65 个样本开始才是真实音频
   assert(stats.firstFeeds[0].every((value) => value === 0), `首窗上文非零：${JSON.stringify(stats.firstFeeds[0])}`);
   return `窗口 ${stats.inputLens.length} 个，长度全部 576`;
+});
+
+check('⑰ 默认运行时是内置 wasm：真模型跑通，且不把纯正弦当人声', async () => {
+  resetVad();
+  resetVadOnnx();
+  // 不注入 loadOrt → 走默认的 onnxruntime-web（wasm）
+  configureVadOnnx({ readPcm: fakePcm([{ start: 0.5, end: 2.5 }, { start: 5, end: 7 }], 10) });
+  const status = await onnxStatus();
+  assert(status.ok, `wasm 运行时没起来：${status.reason}`);
+  assert(status.runtime === 'wasm', `runtime=${status.runtime}`);
+  const r = await detectSpeechOnnx('wasm.wav', {});
+  assert(r.ok, `推理失败：${r.error?.code} ${r.error?.hint}`);
+  assert(Math.abs(r.duration - 10) < 0.1, `duration=${r.duration}（说明 PCM 没读全）`);
+  // 假音频是 220Hz 正弦，不是人声：真模型必须判空，否则说明它在无脑放行
+  assert(r.speech.length === 0, `把正弦当成人声了：${JSON.stringify(r.speech)}`);
+  return `runtime=wasm duration=${r.duration.toFixed(2)} speech=0（未误判）`;
+});
+
+check('⑲ 真语音素材：内置 wasm 必须检出语音段（合成不出来就如实跳过）', async () => {
+  const wav = makeSpeechWav();
+  if (!wav) return '本机合成不出语音素材（System.Speech 不可用），如实跳过';
+  resetVad();
+  resetVadOnnx();
+  configureVadOnnx({});
+  const r = await detectSpeechOnnx(wav, {});
+  assert(r.ok, `推理失败：${r.error?.code} ${r.error?.hint}`);
+  assert(r.speech.length >= 1, `没检出语音段：${JSON.stringify(r.speech)}`);
+  const spans = r.speech.map((s) => `${s.start.toFixed(2)}-${s.end.toFixed(2)}`).join(',');
+  return `语音 ${r.speech.length} 段 ${spans}`;
+});
+
+/* ── 执行 ── */
+
+check('⑱ wasm 与原生 onnxruntime-node 逐段结果必须一致（换运行时不许改变结论）', async () => {
+  const wav = makeSpeechWav();
+  if (!wav) return '本机合成不出语音素材，如实跳过';
+  resetVad();
+  resetVadOnnx();
+  configureVadOnnx({});
+  const viaWasm = await detectSpeechOnnx(wav, {});
+  assert(viaWasm.ok, `wasm 失败：${viaWasm.error?.hint}`);
+  assert(viaWasm.speech.length >= 1, 'wasm 没检出语音，无法做一致性对比');
+  let native = null;
+  try {
+    native = await import('onnxruntime-node');
+  } catch {
+    return '本机没有原生运行时，跳过对比（wasm 已在 ⑲ 单独验证）';
+  }
+  configureVadOnnx({ loadOrt: () => native.default ?? native });
+  const viaNative = await detectSpeechOnnx(wav, {});
+  assert(viaNative.ok, `原生失败：${viaNative.error?.hint}`);
+  const key = (list) => JSON.stringify(list.map((s) => [Number(s.start.toFixed(3)), Number(s.end.toFixed(3))]));
+  assert(key(viaWasm.speech) === key(viaNative.speech), `不一致：wasm=${key(viaWasm.speech)} native=${key(viaNative.speech)}`);
+  return `一致：${key(viaWasm.speech)}`;
 });
 
 /* ── 执行 ── */

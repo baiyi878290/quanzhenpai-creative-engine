@@ -6,7 +6,7 @@
  * 兜底（只看音量、不看语音特征，长静音里模型幻觉出来的台词它分不出来）。
  *
  * 这里改成：仓库自带 silero_vad.onnx（MIT，2.2MB，`assets/silero-vad/`）+ 复用项目已有的
- * ONNX Runtime（`ortRuntime.ts` 的同一份运行时，抠像/超分/姿态已在用它的能力包），
+ * ONNX Runtime（内置 onnxruntime-web / wasm，零原生依赖，不依赖「AI 推理运行时」能力包），
  * 全程不碰 Python，音频解码走 ffmpeg 输出裸 PCM 管道，不落临时文件。
  *
  * 输入 512 样本/窗口（16kHz = 32ms），循环状态在窗口之间传递，得到逐窗语音概率，
@@ -17,6 +17,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 export const WINDOW = 512;
 export const SAMPLE_RATE = 16000;
@@ -84,7 +85,10 @@ export interface OnnxVadResult {
   error?: { code: string; hint: string };
 }
 
+export type OrtRuntimeKind = 'wasm' | 'native' | 'none';
+
 let deps: VadOnnxDeps = {};
+let ortRuntime: OrtRuntimeKind = 'none';
 let statusCache: { ok: boolean; reason: string } | null = null;
 let ortCache: OrtLike | null = null;
 let sessionCache: { modelPath: string; session: OrtSessionLike } | null = null;
@@ -99,11 +103,12 @@ export function resetVadOnnx(): void {
   deps = {};
   statusCache = null;
   ortCache = null;
+  ortRuntime = 'none';
   sessionCache = null;
 }
 
 export const VAD_ONNX_RUNTIME_HINT =
-  '缺少能力包「AI 推理运行时」（约 294MB）：请在 设置 → 存储与能力包 中下载安装后重试；不装也能用，切点会退回 ffmpeg 静音检测（精度较低）';
+  '内置语音检测运行时（wasm）加载失败：安装包可能不完整（缺 resources/ort-wasm）；切点会退回 ffmpeg 静音检测（精度较低）';
 
 /** 模型候选路径：发行版在 resources/silero-vad，开发态在仓库 assets/silero-vad */
 export function modelCandidates(): string[] {
@@ -116,6 +121,23 @@ export function modelCandidates(): string[] {
   return Array.from(new Set(list));
 }
 
+/** 内置 wasm 运行时目录：发行版在 resources/ort-wasm，开发态在 node_modules */
+export function wasmDirCandidates(): string[] {
+  const list: string[] = [];
+  const resources = (process as unknown as { resourcesPath?: string }).resourcesPath;
+  if (resources) list.push(path.join(resources, 'ort-wasm'));
+  list.push(path.join(process.cwd(), 'node_modules', 'onnxruntime-web', 'dist'));
+  list.push(path.join(process.cwd(), '..', 'node_modules', 'onnxruntime-web', 'dist'));
+  return Array.from(new Set(list));
+}
+
+export function pickWasmDir(exists: (file: string) => boolean = fs.existsSync): string | null {
+  for (const dir of wasmDirCandidates()) {
+    if (exists(path.join(dir, 'ort-wasm-simd-threaded.wasm'))) return dir;
+  }
+  return null;
+}
+
 export function pickModelPath(exists: (file: string) => boolean = fs.existsSync): string | null {
   for (const file of modelCandidates()) {
     if (exists(file)) return file;
@@ -123,43 +145,67 @@ export function pickModelPath(exists: (file: string) => boolean = fs.existsSync)
   return null;
 }
 
-async function loadOrt(): Promise<OrtLike> {
-  if (ortCache) return ortCache;
+/**
+ * 默认运行时：内置 onnxruntime-web（wasm）。
+ *
+ * 为什么不用 onnxruntime-node：它是原生二进制，要解包 asar、依赖 VC++ 运行库，
+ * 每次升级 Electron 都得重建，出问题时还分不清是环境还是代码——普通用户机器上最难排查的正是这类。
+ * wasm 版多花约 2.7 倍时间（13.6s 素材 154ms vs 57ms，仍是 90× 以上实时），
+ * 换来的是零原生依赖、跨平台同一份产物，实测两边语音段逐段完全一致。
+ *
+ * 两个 Windows 上必须注意的点：
+ *   ① wasmPaths 必须给 file:// URL，给绝对路径会报 ERR_UNSUPPORTED_ESM_URL_SCHEME；
+ *   ② file:// 下没有 COOP/COEP 头，多线程 wasm 起不来，只能单线程(numThreads=1)。
+ */
+async function loadRuntime(): Promise<OrtLike> {
   if (deps.loadOrt) {
     ortCache = (await deps.loadOrt()) as OrtLike;
     return ortCache;
   }
-  // 与 ortRuntime.ts 一致：优先内置，发行版由能力包提供（由主进程注入 loadOrt）
-  const mod = (await import('onnxruntime-node')) as unknown as OrtLike;
+  const dir = pickWasmDir();
+  if (!dir) {
+    throw new Error(`缺少内置推理运行时文件（ort-wasm），寻找位置：${wasmDirCandidates().join(' | ')}`);
+  }
+  const entry = path.join(dir, 'ort.node.min.mjs');
+  if (!fs.existsSync(entry)) {
+    throw new Error(`内置推理运行时缺少入口文件：${entry}`);
+  }
+  const mod = (await import(pathToFileURL(entry).href)) as unknown as OrtLike & {
+    env?: { wasm?: { numThreads?: number; wasmPaths?: string } };
+  };
+  if (mod.env && mod.env.wasm) {
+    mod.env.wasm.numThreads = 1;
+    mod.env.wasm.wasmPaths = pathToFileURL(dir.endsWith(path.sep) ? dir : dir + path.sep).href;
+  }
   ortCache = mod;
+  ortRuntime = 'wasm';
   return ortCache;
 }
 
 /** 运行时 + 模型是否都就绪；原因写成用户能看懂的一句话 */
-export async function onnxStatus(): Promise<{ ok: boolean; reason: string; modelPath: string }> {
+export async function onnxStatus(): Promise<{ ok: boolean; reason: string; modelPath: string; runtime: OrtRuntimeKind }> {
   const model = pickModelPath();
   if (!model) {
     statusCache = { ok: false, reason: `缺少内置语音检测模型（${VAD_ONNX_MODEL}），安装包可能不完整` };
-    return { ...statusCache, modelPath: '' };
+    return { ...statusCache, modelPath: '', runtime: 'none' };
   }
-  if (statusCache) return { ...statusCache, modelPath: model };
+  if (statusCache) return { ...statusCache, modelPath: model, runtime: ortRuntime };
   try {
-    await loadOrt();
-    statusCache = { ok: true, reason: 'silero VAD（内置 ONNX）可用' };
+    await loadRuntime();
+    statusCache = { ok: true, reason: `silero VAD（内置 ONNX / ${ortRuntime}）可用` };
   } catch (err) {
     const detail = (err as Error).message || String(err);
-    // ortRuntime 抛的本来就是「缺能力包」那句，别把同一句话拼两遍
     statusCache = {
       ok: false,
-      reason: detail.includes('能力包') ? detail : `${VAD_ONNX_RUNTIME_HINT}（原始信息：${detail.slice(0, 120)}）`,
+      reason: `${VAD_ONNX_RUNTIME_HINT}（原始信息：${detail.slice(0, 120)}）`,
     };
   }
-  return { ...statusCache, modelPath: model };
+  return { ...statusCache, modelPath: model, runtime: ortRuntime };
 }
 
 async function getSession(modelPath: string): Promise<OrtSessionLike> {
   if (sessionCache && sessionCache.modelPath === modelPath) return sessionCache.session;
-  const ort = await loadOrt();
+  const ort = await loadRuntime();
   const session = await ort.InferenceSession.create(modelPath, { intraOpNumThreads: 1, interOpNumThreads: 1 });
   for (const name of ['input', 'state', 'sr']) {
     if (!session.inputNames.includes(name)) {
@@ -333,7 +379,7 @@ export async function detectSpeechOnnx(file: string, options: OnnxVadOptions = {
   let session: OrtSessionLike;
   let ort: OrtLike;
   try {
-    ort = await loadOrt();
+    ort = await loadRuntime();
     session = await getSession(status.modelPath);
   } catch (err) {
     return fail('vad_onnx_runtime_missing', `ONNX 运行时或模型加载失败：${(err as Error).message.slice(0, 200)}`);

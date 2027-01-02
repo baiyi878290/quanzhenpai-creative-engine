@@ -147,6 +147,12 @@ contextBridge.exposeInMainWorld('studio', {
     ipcRenderer.invoke(CH_MEDIA.card, req),
   audioSpeechCuts: (req: { id: string; file: string; language?: string }) =>
     ipcRenderer.invoke(CH_MEDIA.speechCuts, req),
+  /** 缩略图缓存：同一张图只算一次，渲染层拿小图，不再逐张解码 4K 原图 */
+  mediaThumb: (req: { id: string; file: string; maxEdge?: number; quality?: number }) =>
+    ipcRenderer.invoke(CH_MEDIA.thumb, req),
+  mediaThumbs: (req: { id: string; files: string[]; maxEdge?: number; quality?: number }) =>
+    ipcRenderer.invoke(CH_MEDIA.thumbs, req),
+  mediaThumbStats: () => ipcRenderer.invoke(CH_MEDIA.thumbStats),
   /** 音视频处理套件：op 决定算子（probe / extract_frames / concat / subtitle_burn / make_srt / loudnorm / export_prores） */
   mediaKit: (req: {
     op: string;

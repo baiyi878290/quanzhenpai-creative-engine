@@ -117,6 +117,10 @@ export const CH_MEDIA = {
   chroma: 'mcodex:media:chroma',
   card: 'mcodex:media:card',
   speechCuts: 'mcodex:media:speech-cuts',
+  /** 缩略图缓存：单张 / 批量（主进程算一次落盘，渲染层只读小图） */
+  thumb: 'mcodex:media:thumb',
+  thumbs: 'mcodex:media:thumbs',
+  thumbStats: 'mcodex:media:thumb-stats',
 } as const;
 
 /** 音视频处理套件（mediaKit）：探测 / 抽帧 / 拼接 / 烧字幕 / 生成 SRT / 响度归一 / ProRes 导出

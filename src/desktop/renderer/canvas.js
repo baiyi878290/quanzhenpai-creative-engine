@@ -6983,6 +6983,35 @@
       .filter(Boolean);
   }
 
+  /** 原图 src → 缩略图 URL：同一张图只问主进程要一次 */
+  const thumbUrlCache = new Map();
+
+  /**
+   * 节点上真正显示哪张图。
+   * 大项目里一屏可能有几十张 4K 图，直接读原图会把渲染层的解码队列打满；
+   * 项目内的图片先取主进程缓存的小图，失败就继续用原图（不阻塞、不报错）。
+   * node.src 本身不改：导出、生成、下游连线用的仍然是原图。
+   */
+  function displaySrcFor(node, img) {
+    const src = node.src;
+    if (node.type !== 'image' || !src || !/^file:\/\//i.test(src)) return src;
+    const hit = thumbUrlCache.get(src);
+    if (hit) return hit;
+    const id = projectId();
+    const apiRef = typeof api !== 'undefined' && api && api.mediaThumb ? api : null;
+    if (!id || !apiRef) return src;
+    apiRef
+      .mediaThumb({ id, file: src, maxEdge: 640 })
+      .then((res) => {
+        if (!res || !res.ok || !res.url) return;
+        thumbUrlCache.set(src, res.url);
+        // 节点可能已经换图或重渲染：只在仍是同一张图时替换，避免把旧缩略图贴到新节点上
+        if (node.src === src && img.isConnected) img.src = res.url;
+      })
+      .catch(() => {});
+    return src;
+  }
+
   function refreshNodeImage(node, el) {
     if (!el) return;
     const holder = el.querySelector('.ph');
@@ -6997,7 +7026,7 @@
       scheduleMeasure();
       updateSelbar();
     };
-    img.src = node.src;
+    img.src = displaySrcFor(node, img);
     if (holder) holder.replaceWith(img);
     else if (!img.parentElement) {
       const anchor = el.querySelector(node.type === 'image' ? '.cv-port' : '.cv-foot');

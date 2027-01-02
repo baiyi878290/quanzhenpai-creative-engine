@@ -23,6 +23,7 @@ import { runMediaKit } from './mediaKit.js';
 import { configureAsr, pickModelDir } from './asrKit.js';
 import { configureOtio } from './otio.js';
 import { alignCuts, configureVad, detectSpeech } from './vadKit.js';
+import { configureThumbs, ensureThumb, ensureThumbs, thumbStats } from './thumbCache.js';
 import { runEditKit } from './editProject.js';
 import { createNotifier } from './notify.js';
 import {
@@ -4000,6 +4001,20 @@ configureVad({
   },
 });
 
+/* ── 缩略图缓存：主进程算一次落盘，渲染层只读小图（并发受控，缓存有体积上限） ── */
+configureThumbs({
+  cacheDir: path.join(app.getPath('userData'), 'thumb-cache'),
+  concurrency: 4,
+  maxEdge: 640,
+  quality: 4,
+  maxBytes: 512 * 1024 * 1024,
+  ffmpeg: async (args, timeoutMs) => {
+    const lines: string[] = [];
+    const ok = await runFfmpeg(args, (line) => lines.push(line), undefined, timeoutMs);
+    return { ok, logs: lines };
+  },
+});
+
 /* ── 统一 ASR：把本地 faster-whisper 通道交给 asrKit，工具层与界面共用同一条链路 ──
    注入而非写死：asrKit 不依赖 Electron，模型定位（能力包/内置/开发态）与 Python 执行留在主进程。 */
 configureAsr({
@@ -4125,10 +4140,17 @@ interface ExportRequest {
   gif?: { fps?: number; width?: number; loop?: boolean };
 }
 
-function runFfmpeg(args: string[], onLog: (line: string) => void, cwd?: string): Promise<boolean> {
+function runFfmpeg(args: string[], onLog: (line: string) => void, cwd?: string, timeoutMs?: number): Promise<boolean> {
   return new Promise((resolve) => {
     const child = spawn('ffmpeg', args, { windowsHide: true, cwd });
     activeFfmpeg = child;
+    // 可选超时：只杀自己这一个子进程，避免缩略图这类短任务挂死时留孤儿进程
+    const timer = timeoutMs && timeoutMs > 0
+      ? setTimeout(() => {
+        onLog(`ffmpeg 超时（${timeoutMs}ms），已终止`);
+        try { child.kill() } catch { /* 进程可能已退出 */ }
+      }, timeoutMs)
+      : null;
     const push = (chunk: Buffer): void => {
       const text = chunk.toString('utf8');
       for (const line of text.split('\n')) {
@@ -4137,7 +4159,9 @@ function runFfmpeg(args: string[], onLog: (line: string) => void, cwd?: string):
     };
     child.stdout.on('data', push);
     child.stderr.on('data', push);
+    child.on('close', () => { if (timer) clearTimeout(timer); });
     child.on('error', (err) => {
+      if (timer) clearTimeout(timer);
       activeFfmpeg = null;
       onLog('ffmpeg 启动失败：' + err.message);
       resolve(false);
@@ -5925,6 +5949,74 @@ ipcMain.handle(CH_MEDIA.speechCuts, async (_event, payload: { id: string; file: 
     fs.rmSync(wav, { force: true });
   }
 });
+
+/**
+ * 缩略图源校验：只接受项目目录内的图片。
+ * 渲染层传来的是 `file:///` URL（画布节点里存的就是这个形态），先还原成本地路径再判断归属。
+ */
+function thumbSource(id: string, file: string): { abs?: string; error?: string } {
+  const projectId = String(id || '').trim();
+  if (!projectId) return { error: '缺少项目 ID' };
+  const raw = String(file || '').trim();
+  if (!raw) return { error: '缺少源图路径' };
+  let local = raw;
+  if (/^file:\/\/\//i.test(raw)) {
+    try {
+      local = decodeURIComponent(raw.replace(/^file:\/\/\//i, '')).replace(/\//g, path.sep);
+    } catch {
+      return { error: '源图路径转义非法' };
+    }
+  }
+  let root = '';
+  try {
+    root = path.resolve(store().dir(projectId)) + path.sep;
+  } catch (err) {
+    return { error: `项目目录不可用：${(err as Error).message}` };
+  }
+  const abs = path.resolve(local);
+  if (!abs.startsWith(root)) return { error: '源图必须位于当前项目目录内' };
+  if (!fs.existsSync(abs)) return { error: '源图不存在' };
+  const stat = fs.statSync(abs);
+  if (!stat.isFile()) return { error: '源图不是文件' };
+  if (stat.size > 200 * 1024 * 1024) return { error: '源图超过 200MB，不适合做缩略图' };
+  return { abs };
+}
+
+/** 单张缩略图：命中缓存直接回小图路径，没有缓存才拉起一次 ffmpeg */
+ipcMain.handle(
+  CH_MEDIA.thumb,
+  async (_event, payload: { id: string; file: string; maxEdge?: number; quality?: number }) => {
+    const src = thumbSource(payload?.id, payload?.file);
+    if (!src.abs) return { ok: false, error: src.error };
+    if (!hasFfmpeg()) return { ok: false, error: FFMPEG_MISSING };
+    const res = await ensureThumb({ file: src.abs, maxEdge: payload?.maxEdge, quality: payload?.quality });
+    if (!res.ok) return { ok: false, code: res.error?.code || 'thumb_failed', error: res.error?.hint || '缩略图生成失败' };
+    return { ok: true, url: res.url, file: res.file, bytes: res.bytes, cached: Boolean(res.cached) };
+  },
+);
+
+/** 批量缩略图：保持入参顺序，单张失败只回该张失败，不影响整批 */
+ipcMain.handle(
+  CH_MEDIA.thumbs,
+  async (_event, payload: { id: string; files: string[]; maxEdge?: number; quality?: number }) => {
+    const files = Array.isArray(payload?.files) ? payload.files.slice(0, 128) : [];
+    if (!files.length) return { ok: false, error: '没有要生成缩略图的文件' };
+    if (!hasFfmpeg()) return { ok: false, error: FFMPEG_MISSING };
+    const items = await Promise.all(
+      files.map(async (file) => {
+        const src = thumbSource(payload?.id, file);
+        if (!src.abs) return { ok: false, file, error: src.error };
+        const res = await ensureThumb({ file: src.abs, maxEdge: payload?.maxEdge, quality: payload?.quality });
+        if (!res.ok) return { ok: false, file, code: res.error?.code || 'thumb_failed', error: res.error?.hint };
+        return { ok: true, file, url: res.url, bytes: res.bytes, cached: Boolean(res.cached) };
+      }),
+    );
+    return { ok: true, items };
+  },
+);
+
+/** 缩略图缓存自检：命中/未命中/合并/淘汰计数，供诊断面板与门禁读取 */
+ipcMain.handle(CH_MEDIA.thumbStats, () => ({ ok: true, stats: thumbStats() }));
 
 /** 片段截图：按时间点取一帧 PNG 落到项目 assets */
 ipcMain.handle(CH_MEDIA.frame, (event, payload: { id: string; file: string; at: number }) =>

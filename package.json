@@ -56,6 +56,8 @@
     "verify:asr": "tsx scripts/verify-asr.mjs",
     "verify:otio": "tsx scripts/verify-otio.mjs",
     "verify:vad": "tsx scripts/verify-vad.mjs",
+    "verify:thumb": "tsx scripts/verify-thumb.mjs",
+    "bench:thumb": "tsx scripts/bench-thumb.mjs",
     "verify:assistant-latency": "node scripts/verify-assistant-latency.mjs",
     "verify:errors": "tsx scripts/verify-errors.mjs",
     "verify:recipes": "tsx scripts/verify-recipes.mjs",

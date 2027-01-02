@@ -330,6 +330,15 @@ export const CH_IPC = {
   settingsApiReset: 'settings:api:reset',
   settingsApiSave: 'settings:api:save',
   settingsApiTest: 'settings:api:test',
+  /** 多模型档案：列表 / 保存 / 删除 / 设为当前 / 单条连通测试 */
+  apiProfilesList: 'settings:api:profiles:list',
+  apiProfilesSave: 'settings:api:profiles:save',
+  apiProfilesRemove: 'settings:api:profiles:remove',
+  apiProfilesActive: 'settings:api:profiles:active',
+  apiProfilesTest: 'settings:api:profiles:test',
+  /** 接口调用记录（只读元数据） */
+  apiCallLogList: 'settings:api:calls:list',
+  apiCallLogClear: 'settings:api:calls:clear',
   settingsWebSearch: 'settings:websearch',
   settingsDesktopPolicy: 'settings:desktop-policy',
   settingsClearProxies: 'settings:clearProxies',

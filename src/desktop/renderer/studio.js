@@ -2726,6 +2726,16 @@ const SETTINGS_META_ROWS = [
     ],
     transient: ['sApiSlot'],
   },
+  {
+    // 多模型档案：一页可存多条接口，这些输入框只是表单入口（保存走 apiProfiles.save），
+    // 不直接落盘，所以登记成 transient；单独一行用 instant，避免被标成「需配置」徽标。
+    page: 'models', effect: 'instant',
+    items: [],
+    transient: [
+      'sPrfName', 'sPrfBase', 'sPrfPath', 'sPrfModel', 'sPrfKey', 'sPrfCompat',
+      'sPrfPurposeChat', 'sPrfPurposeStory', 'sPrfPurposeVision', 'sPrfEnabled',
+    ],
+  },
   { page: 'memory', effect: 'instant', items: [['sMemoryEnabled', 'memoryEnabled', true]], transient: ['sMemoryInput'] },
   { page: 'assets', effect: 'instant', items: [] },
   {
@@ -6787,6 +6797,8 @@ async function renderApiConfig() {
   if (sel) apiSlotCurrent = sel.value || 'image';
   fillApiForm();
   fillLlmForm();
+  void refreshApiProfileList();
+  void renderApiCalls();
 }
 
 function fillApiForm() {
@@ -6895,6 +6907,316 @@ $('sApiReset').onclick = async () => {
   fillApiForm();
   toast('该功能接口已恢复默认');
 };
+
+/* ── 多模型档案：一个档案 = 一套接口地址 / 路径 / 模型 / 密钥 ──
+   旧的单槽位只能存一份，接第二个模型就把第一个覆盖掉；这里改成「列表 + 编辑表单」。
+   地址拆分与预览一律走 api.apiEndpoint（与后端同一个 splitEndpoint），界面不再自己拼 /chat/completions。 */
+const PROFILE_PURPOSES = [
+  ['sPrfPurposeChat', 'chat'],
+  ['sPrfPurposeStory', 'storyboard'],
+  ['sPrfPurposeVision', 'vision'],
+];
+const PROFILE_PURPOSE_TEXT = { chat: '对话', storyboard: '分镜', vision: '看图', test: '测试' };
+let apiProfiles = [];
+let apiProfilesActiveId = '';
+let apiProfilesEndpoints = {};
+/** 正在编辑的档案 id；空串表示「新建」 */
+let apiProfileEditingId = '';
+
+/** 地址 / 路径任一变化后：拆一次、回填一次、刷新「实际请求地址」 */
+function syncProfileEndpoint() {
+  const baseBox = $('sPrfBase');
+  const pathBox = $('sPrfPath');
+  if (!baseBox || !pathBox) return;
+  const split = api.apiEndpoint.split({ baseUrl: baseBox.value, path: pathBox.value });
+  // 地址框可以随时写回：粘贴完整接入地址后要立刻看到「地址 / 路径」被拆开。
+  // 路径框正在输入时不写回，否则清空后会立刻被补成默认路径，光标跟着跳到末尾。
+  if (baseBox.value.trim() && baseBox.value !== split.baseUrl) baseBox.value = split.baseUrl;
+  if (pathBox !== document.activeElement && pathBox.value !== split.path) pathBox.value = split.path;
+  $('sPrfEndpoint').textContent = '实际请求地址：' + (api.apiEndpoint.resolve(split) || '（先填接口地址）');
+}
+
+/** 把某条档案填进表单；profile 为空 = 新建 */
+function fillProfileForm(profile) {
+  apiProfileEditingId = profile ? profile.id : '';
+  $('sPrfName').value = profile ? profile.name || '' : '';
+  $('sPrfBase').value = profile ? profile.baseUrl || '' : '';
+  $('sPrfPath').value = (profile && profile.path) || '/chat/completions';
+  $('sPrfModel').value = profile ? profile.model || '' : '';
+  $('sPrfKey').value = profile ? profile.apiKey || '' : '';
+  $('sPrfCompat').value = profile && profile.compat === 'minimal' ? 'minimal' : 'openai';
+  const purposes = profile && Array.isArray(profile.purposes) && profile.purposes.length ? profile.purposes : ['chat'];
+  PROFILE_PURPOSES.forEach(([id, key]) => { $(id).checked = purposes.includes(key); });
+  $('sPrfEnabled').checked = profile ? Boolean(profile.enabled) : true;
+  $('sPrfDelete').disabled = !profile;
+  syncProfileEndpoint();
+  $('sPrfMsg').textContent = profile
+    ? '正在编辑：' + (profile.name || profile.baseUrl)
+    : '新建档案：填好下面的字段后点「保存档案」';
+}
+
+function readProfileForm() {
+  const split = api.apiEndpoint.split({ baseUrl: $('sPrfBase').value, path: $('sPrfPath').value });
+  const purposes = PROFILE_PURPOSES.filter(([id]) => $(id).checked).map(([, key]) => key);
+  const profile = {
+    name: $('sPrfName').value.trim(),
+    baseUrl: split.baseUrl,
+    path: split.path,
+    model: $('sPrfModel').value.trim(),
+    apiKey: $('sPrfKey').value.trim(),
+    compat: $('sPrfCompat').value === 'minimal' ? 'minimal' : 'openai',
+    // 一个用途都没勾时按对话处理，与后端 normalize 的默认保持一致
+    purposes: purposes.length ? purposes : ['chat'],
+    enabled: $('sPrfEnabled').checked,
+  };
+  if (apiProfileEditingId) profile.id = apiProfileEditingId;
+  return profile;
+}
+
+function profileTag(text, bad) {
+  const tag = document.createElement('span');
+  tag.className = 'np-tag' + (bad ? ' bad' : '');
+  tag.textContent = text;
+  return tag;
+}
+
+function profileRowButton(text, onclick) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'np-btn';
+  btn.textContent = text;
+  btn.onclick = onclick;
+  return btn;
+}
+
+async function refreshApiProfileList() {
+  const list = $('sApiProfileList');
+  if (!list) return;
+  let data = null;
+  try {
+    data = await api.apiProfiles.list();
+  } catch (err) {
+    list.textContent = '档案读取失败：' + errText(err);
+    return;
+  }
+  apiProfiles = (data && data.profiles) || [];
+  apiProfilesActiveId = (data && data.activeProfileId) || '';
+  apiProfilesEndpoints = (data && data.endpoints) || {};
+  const stateBadge = $('sApiProfileState');
+  if (stateBadge) stateBadge.textContent = apiProfiles.length ? `共 ${apiProfiles.length} 条` : '未配置';
+  // 正在编辑的档案被删掉后，表单不能停留在已经不存在的数据上
+  if (apiProfileEditingId && !apiProfiles.some((item) => item.id === apiProfileEditingId)) fillProfileForm(null);
+  list.innerHTML = '';
+  if (!apiProfiles.length) {
+    const empty = document.createElement('div');
+    empty.className = 'np-row-desc';
+    empty.textContent = '还没有档案：点下方新建，可同时保存多个模型接口';
+    list.appendChild(empty);
+    return;
+  }
+  apiProfiles.forEach((profile) => {
+    const active = profile.id === apiProfilesActiveId;
+    const row = document.createElement('div');
+    row.className = 'np-row';
+    const main = document.createElement('div');
+    main.className = 'np-row-main';
+    const name = document.createElement('div');
+    name.className = 'np-row-name';
+    if (active) {
+      const flag = document.createElement('span');
+      flag.className = 'settings-badge ok';
+      flag.textContent = '当前使用';
+      name.appendChild(flag);
+    }
+    const nameText = document.createElement('span');
+    nameText.textContent = profile.name || profile.baseUrl;
+    name.appendChild(nameText);
+    name.appendChild(profileTag(profile.enabled ? '已启用' : '已停用', !profile.enabled));
+    (profile.purposes || []).forEach((purpose) => name.appendChild(profileTag(PROFILE_PURPOSE_TEXT[purpose] || purpose, false)));
+    const desc = document.createElement('div');
+    desc.className = 'np-row-desc';
+    desc.textContent = [
+      profile.provider,
+      profile.model || '未填模型',
+      apiProfilesEndpoints[profile.id] || '（地址待补）',
+    ].filter(Boolean).join(' · ');
+    main.append(name, desc);
+    row.append(main);
+    row.appendChild(profileRowButton('编辑', () => {
+      fillProfileForm(profile);
+      $('sPrfName').focus();
+    }));
+    row.appendChild(profileRowButton('测试', async () => {
+      $('sPrfMsg').textContent = '测试中…';
+      const res = await api.apiProfiles.test(profile.id);
+      // 后端已带状态码与耗时，原样显示不改写
+      $('sPrfMsg').textContent = (res && res.msg) || '测试失败';
+      await renderApiCalls();
+    }));
+    if (active) {
+      const current = profileRowButton('已是当前', () => {});
+      current.disabled = true;
+      row.appendChild(current);
+    } else {
+      row.appendChild(profileRowButton('设为当前', async () => {
+        const res = await api.apiProfiles.setActive(profile.id);
+        if (!res || !res.ok) {
+          toast((res && res.error) || '设为当前失败');
+          return;
+        }
+        await refreshApiProfileList();
+        toast('已切换当前档案：' + (profile.name || profile.baseUrl));
+      }));
+    }
+    row.appendChild(profileRowButton('删除', async () => {
+      const label = profile.name || profile.baseUrl;
+      if (!confirm(`删除模型档案「${label}」？只删本机配置，不影响服务商那边。`)) return;
+      const res = await api.apiProfiles.remove(profile.id);
+      if (!res || !res.ok) {
+        toast((res && res.error) || '删除失败');
+        return;
+      }
+      await refreshApiProfileList();
+      state.info = await api.info();
+      applyAppPreferences();
+      refreshUsage();
+      toast('模型档案已删除');
+    }));
+    list.appendChild(row);
+  });
+}
+
+async function saveApiProfile() {
+  const box = $('sPrfMsg');
+  box.textContent = '保存中…';
+  let res = null;
+  try {
+    res = await api.apiProfiles.save(readProfileForm());
+  } catch (err) {
+    res = { ok: false, error: errText(err) };
+  }
+  if (!res || !res.ok) {
+    box.textContent = '✗ ' + ((res && res.error) || '保存失败');
+    toast('模型档案保存失败');
+    return false;
+  }
+  await refreshApiProfileList();
+  if (res.profile) fillProfileForm(res.profile);
+  box.textContent = '✓ 已保存 · 实际请求地址 ' + (res.endpoint || '（未填写）');
+  toast('模型档案已保存');
+  state.info = await api.info();
+  applyAppPreferences();
+  refreshUsage();
+  return true;
+}
+
+/* ── 调用记录：只读元数据，用来排查「到底发出去了没有」 ── */
+async function renderApiCalls() {
+  const list = $('sApiCallsList');
+  if (!list) return;
+  let data = null;
+  try {
+    data = await api.apiCalls.list({ limit: 50 });
+  } catch (err) {
+    list.textContent = '调用记录读取失败：' + errText(err);
+    return;
+  }
+  const dirBox = $('sApiCallsDir');
+  if (dirBox) dirBox.textContent = data && data.dir ? '记录目录：' + data.dir : '';
+  const records = (data && data.records) || [];
+  list.innerHTML = '';
+  if (!records.length) {
+    const empty = document.createElement('div');
+    empty.className = 'np-row-desc';
+    empty.textContent = '还没有调用记录：发一次对话，或点档案行的「测试」后回来刷新';
+    list.appendChild(empty);
+    return;
+  }
+  records.forEach((record) => {
+    const row = document.createElement('div');
+    row.className = 'np-row';
+    const main = document.createElement('div');
+    main.className = 'np-row-main';
+    const head = document.createElement('div');
+    head.className = 'np-row-name';
+    const time = document.createElement('span');
+    time.textContent = String(record.at || '').replace('T', ' ').slice(0, 19) || '未知时间';
+    const model = document.createElement('span');
+    model.textContent = record.model || record.profileName || '未知模型';
+    head.append(time, model);
+    head.appendChild(profileTag(PROFILE_PURPOSE_TEXT[record.purpose] || record.purpose || '对话', false));
+    head.appendChild(profileTag(record.status ? 'HTTP ' + record.status : '无响应', !record.ok));
+    const desc = document.createElement('div');
+    desc.className = 'np-row-desc';
+    const parts = [
+      record.profileName,
+      record.host,
+      Number.isFinite(record.ms) ? record.ms + ' ms' : '',
+      record.stream ? '流式' : '非流式',
+    ].filter(Boolean);
+    if (record.usage && Number.isFinite(record.usage.total)) {
+      parts.push(`tokens ${record.usage.total}（${record.usage.prompt} + ${record.usage.completion}）`);
+    }
+    desc.textContent = parts.join(' · ');
+    main.append(head, desc);
+    if (!record.ok) {
+      const why = document.createElement('div');
+      why.className = 'test-msg settings-err';
+      why.textContent = [record.errorCode, record.errorBrief].filter(Boolean).join(' · ') || '调用失败（无更多信息）';
+      main.appendChild(why);
+    }
+    row.appendChild(main);
+    list.appendChild(row);
+  });
+}
+
+$('sPrfBase').addEventListener('input', syncProfileEndpoint);
+$('sPrfBase').addEventListener('blur', syncProfileEndpoint);
+$('sPrfPath').addEventListener('input', syncProfileEndpoint);
+$('sPrfPath').addEventListener('blur', syncProfileEndpoint);
+$('sPrfSave').onclick = () => saveApiProfile();
+$('sPrfNew').onclick = () => {
+  fillProfileForm(null);
+  $('sPrfName').focus();
+  toast('已清空表单，可以新建档案');
+};
+$('sPrfTest').onclick = async () => {
+  if (!apiProfileEditingId) {
+    $('sPrfMsg').textContent = '先保存档案，再测试连通';
+    return;
+  }
+  const box = $('sPrfMsg');
+  box.textContent = '测试中…';
+  const res = await api.apiProfiles.test(apiProfileEditingId);
+  // 后端已带状态码与耗时，原样显示不改写
+  box.textContent = (res && res.msg) || '测试失败';
+  await renderApiCalls();
+};
+$('sPrfDelete').onclick = async () => {
+  if (!apiProfileEditingId) return;
+  const label = $('sPrfName').value.trim() || $('sPrfBase').value.trim() || '未命名档案';
+  if (!confirm(`删除模型档案「${label}」？只删本机配置，不影响服务商那边。`)) return;
+  const res = await api.apiProfiles.remove(apiProfileEditingId);
+  if (!res || !res.ok) {
+    toast((res && res.error) || '删除失败');
+    return;
+  }
+  fillProfileForm(null);
+  await refreshApiProfileList();
+  state.info = await api.info();
+  applyAppPreferences();
+  refreshUsage();
+  toast('模型档案已删除');
+};
+$('sApiCallsRefresh').onclick = () => { void renderApiCalls(); };
+$('sApiCallsClear').onclick = async () => {
+  if (!confirm('清空全部调用记录？只删本机日志，不影响任何配置。')) return;
+  const res = await api.apiCalls.clear();
+  toast(res && res.removed ? `已清空 ${res.removed} 条调用记录` : '调用记录本来就是空的');
+  await renderApiCalls();
+};
+fillProfileForm(null);
+
 /* ── 模型接入：服务商模板与卡片 ── */
 window.__qfPerf && window.__qfPerf.mark('seg:模型接入');
 const modelPresets = { llm: [], image: [], video: [], tts: [], asr: [], music: [] };

@@ -5466,6 +5466,38 @@
               </div>
             </details>
 
+            <div class="settings-card padded" data-models-group="chat">
+              <div class="settings-card-head"><div class="settings-card-title">模型档案（可同时接入多个模型）</div><span class="settings-badge" id="sApiProfileState">读取中…</span></div>
+              <div class="settings-desc">一个档案 = 一套接口地址 / 路径 / 模型 / 密钥；可以同时保存多条，按用途分工互不覆盖，接第二个模型不再顶掉第一个。</div>
+              <div class="np-list" id="sApiProfileList"></div>
+              <div class="settings-card-title" style="margin-top:14px">编辑档案</div>
+              <div class="field"><label>名称</label><input id="sPrfName" placeholder="yuliapi · gpt-6.1-terra" autocomplete="off" /></div>
+              <div class="field"><label>接口地址（Base URL）</label><input id="sPrfBase" placeholder="https://ai.yuliapi.com/v1/chat/completions" autocomplete="off" /></div>
+              <div class="field"><label>接口路径</label><input id="sPrfPath" placeholder="/chat/completions" autocomplete="off" /></div>
+              <div class="field"><label>模型名</label><input id="sPrfModel" placeholder="gpt-6.1-terra" autocomplete="off" /></div>
+              <div class="field"><label>密钥</label><input id="sPrfKey" type="password" placeholder="sk-..." autocomplete="off" /></div>
+              <div class="field"><label>兼容模式</label><select id="sPrfCompat" class="mini-input" style="width:100%"><option value="openai">标准请求体</option><option value="minimal">最小请求体</option></select></div>
+              <div class="hint" style="margin:6px 0 4px">用途（可多选，决定这条档案服务哪类调用）</div>
+              <label class="ck"><input type="checkbox" id="sPrfPurposeChat" /> 对话</label>
+              <label class="ck"><input type="checkbox" id="sPrfPurposeStory" /> 分镜</label>
+              <label class="ck"><input type="checkbox" id="sPrfPurposeVision" /> 看图</label>
+              <label class="ck"><input type="checkbox" id="sPrfEnabled" /> 启用这条档案（参与实际调用）</label>
+              <div class="settings-desc" id="sPrfEndpoint">实际请求地址：—</div>
+              <div class="s-actions"><button class="btn" id="sPrfSave">保存档案</button><button class="btn" id="sPrfNew">新建</button><button class="btn" id="sPrfTest">测试</button><button class="btn" id="sPrfDelete">删除</button></div>
+              <div class="test-msg" id="sPrfMsg"></div>
+            </div>
+
+            <details class="settings-advanced" id="sApiCallsPanel">
+              <summary>调用记录（最近 50 条）<span class="settings-desc">只记时间、模型、状态码、耗时与 token 用量，不含对话内容；用来排查「到底发出去了没有」</span></summary>
+              <div class="settings-advanced-body">
+                <div class="settings-card padded">
+                  <div class="settings-actions" style="margin-top:0"><button class="btn" id="sApiCallsRefresh">刷新</button><button class="btn" id="sApiCallsClear">清空记录</button></div>
+                  <div class="settings-desc" id="sApiCallsDir"></div>
+                  <div class="np-list" id="sApiCallsList"></div>
+                </div>
+              </div>
+            </details>
+
             <div class="settings-actions"><button class="btn primary" id="sSave">保存模型设置</button></div>
             </div>
           </section>

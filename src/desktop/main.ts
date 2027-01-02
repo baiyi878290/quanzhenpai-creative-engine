@@ -30,6 +30,17 @@ import {
   PROVIDER_PRESETS,
   type ApiEndpointConfig,
 } from './apiConfig.js';
+import {
+  blankProfile,
+  normalizeApiProfiles,
+  pickProfileFor,
+  profileForSave,
+  resolveChatEndpoint,
+  splitEndpoint,
+  type ApiProfile,
+  type ApiProfilePurpose,
+} from './apiProfiles.js';
+import { apiCallLogDir, clearApiCalls, configureApiCallLog, pruneApiCalls, readApiCalls } from './apiCallLog.js';
 import { runVideoProvider, type VideoProviderId } from './videoProviders.js';
 import { generateAudio } from './audioProviders.js';
 import {
@@ -273,6 +284,13 @@ interface Settings {
   customVisualPresets: { id: string; name: string; affix: string }[];
   /** 各功能槽位的自定义接口配置，持久化在 settings.json */
   apiConfigs: Record<string, ApiEndpointConfig>;
+  /**
+   * 多模型档案（对话类）：同一台机器可同时保存多个云端模型，按用途（对话/分镜/看图）分工。
+   * 旧的 apiConfigs.llm 保留为兼容回退，不删除。
+   */
+  apiProfiles: ApiProfile[];
+  /** 当前选中的档案 id（空串＝按用途自动匹配或回落旧配置） */
+  activeProfileId: string;
   /** 桌面精灵配置：显示、尺寸与交互行为（位置 x/y 仍是运行时状态，存 pet.json） */
   pet: PetSettings;
 }
@@ -361,6 +379,8 @@ function defaultSettings(): Settings {
       exportDefaults: { ratio: '16:9', fps: 30, duration: 10, quality: 'high', format: 'mp4' },
     },
     apiConfigs: defaultApiConfigs(),
+    apiProfiles: [],
+    activeProfileId: '',
     pet: { ...DEFAULT_PET_SETTINGS },
   };
 }
@@ -562,6 +582,16 @@ function normalizeSettingsPatch(next: Partial<Settings>): Partial<Settings> {
     patch.memories = normalizeMemories(source.memories);
   }
   if (source.apiConfigs !== undefined) patch.apiConfigs = normalizeApiConfigs(source.apiConfigs);
+  // 多模型档案：白名单收敛在 apiProfiles 里，这里只做类型闸门；
+  // 不做收敛的字段会在下一次读取时被 normalize 丢掉，等于"存了就不见"（历史坑）。
+  if (source.apiProfiles !== undefined) {
+    if (!Array.isArray(source.apiProfiles)) throw new Error('模型档案数据无效');
+    patch.apiProfiles = normalizeApiProfiles(source.apiProfiles);
+  }
+  if (source.activeProfileId !== undefined) {
+    if (typeof source.activeProfileId !== 'string') throw new Error('当前模型档案无效');
+    patch.activeProfileId = source.activeProfileId.trim();
+  }
   if (source.pet !== undefined) {
     if (!source.pet || typeof source.pet !== 'object' || Array.isArray(source.pet)) throw new Error('桌面精灵设置无效');
     patch.pet = normalizePetSettings(source.pet, defaultSettings().pet);
@@ -633,7 +663,21 @@ function writeSettings(next: Partial<Settings>): Settings {
   const patch = normalizeSettingsPatch(next);
   const merged = { ...readSettings(), ...patch };
   fs.mkdirSync(dataDir(), { recursive: true });
-  fs.writeFileSync(settingsFile(), JSON.stringify(merged, null, 2), 'utf8');
+  const target = settingsFile();
+  const tmp = `${target}.tmp`;
+  // 原子写：先写同目录临时文件再 rename。原来是直接覆盖写，
+  // 写入过程中崩溃/断电会把 settings.json 截断，用户看到的就是「配置全丢了」。
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(merged, null, 2), 'utf8');
+    fs.renameSync(tmp, target);
+  } catch (err) {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      // 临时文件清不掉不掩盖原始错误
+    }
+    throw err;
+  }
   return merged;
 }
 
@@ -1462,8 +1506,31 @@ function currentPack(): Pack | null {
   return dir ? loadPack(dir) : null;
 }
 
-/** 对话配置：按设置切换云端 OpenAI 兼容接口或本地 Ollama（/v1 兼容层） */
-function chatConfig(workspace: string): ReturnType<typeof loadConfig> {
+/** 把一条模型档案套到运行配置上：地址统一走 resolveChatEndpoint，避免各处再拼一次路径 */
+function applyProfile(cfg: ReturnType<typeof loadConfig>, profile: ApiProfile): void {
+  cfg.baseUrl = profile.baseUrl;
+  cfg.apiKey = profile.apiKey || cfg.apiKey;
+  cfg.model = profile.model || cfg.model;
+  cfg.chatEndpoint = resolveChatEndpoint(profile);
+  cfg.compat = profile.compat;
+  cfg.profileId = profile.id;
+  cfg.profileName = profile.name;
+  cfg.profileProvider = profile.provider;
+}
+
+/** 本轮用途该用哪条档案：先按用途命中，再退到「当前选中」，都没有返回 null */
+function profileFor(purpose: ApiProfilePurpose): ApiProfile | null {
+  const settings = readSettings();
+  const profiles = settings.apiProfiles ?? [];
+  const byPurpose = pickProfileFor(profiles, purpose);
+  if (byPurpose) return byPurpose;
+  const id = (settings.activeProfileId || '').trim();
+  if (!id) return null;
+  return profiles.find((item) => item.id === id && item.enabled) ?? null;
+}
+
+/** 对话配置：多模型档案 > 旧自定义 llm 槽位 > Ollama > 环境/默认 */
+function chatConfig(workspace: string, purpose: ApiProfilePurpose = 'chat'): ReturnType<typeof loadConfig> {
   const cfg = loadConfig({ workspace });
   const settings = readSettings();
   if (settings.chatProvider === 'ollama') {
@@ -1471,17 +1538,60 @@ function chatConfig(workspace: string): ReturnType<typeof loadConfig> {
     cfg.apiKey = 'ollama';
     cfg.model = settings.ollamaModel || 'qwen2.5:7b';
   }
-  // 自定义大语言模型接口优先（设置 → 大语言模型专属配置）
-  const llm = settings.apiConfigs ? settings.apiConfigs.llm : undefined;
-  if (llm && llm.enabled && llm.baseUrl.trim()) {
-    cfg.baseUrl = llm.baseUrl.trim().replace(/\/+$/, '');
-    cfg.apiKey = llm.apiKey || cfg.apiKey;
-    cfg.model = llm.model || cfg.model;
+  // ① 多模型档案（对话/分镜/看图可各绑一条）
+  const profile = profileFor(purpose);
+  if (profile) {
+    applyProfile(cfg, profile);
+  } else {
+    // ② 旧的自定义大语言模型接口（兼容历史配置，不删除）
+    const llm = settings.apiConfigs ? settings.apiConfigs.llm : undefined;
+    if (llm && llm.enabled && llm.baseUrl.trim()) {
+      const endpoint = splitEndpoint({ baseUrl: llm.baseUrl, path: llm.path });
+      cfg.baseUrl = endpoint.baseUrl;
+      cfg.apiKey = llm.apiKey || cfg.apiKey;
+      cfg.model = llm.model || cfg.model;
+      cfg.chatEndpoint = resolveChatEndpoint(endpoint);
+    }
   }
-  // 首页/画布的模型选择：空串或 auto 表示沿用上面的接口默认模型
+  cfg.purpose = purpose;
+  // 首页/画布的模型选择：空串或 auto 表示沿用上面的接口默认模型；
+  // 历史值可能是模型名，也可能被新界面写成档案 id，两种都认。
   const picked = (settings.chatModel || '').trim();
-  if (picked && picked !== 'auto') cfg.model = picked;
+  if (picked && picked !== 'auto') {
+    const byId = (settings.apiProfiles ?? []).find((item) => item.id === picked && item.enabled);
+    if (byId) applyProfile(cfg, byId);
+    else cfg.model = picked;
+  }
   return cfg;
+}
+
+/**
+ * 一次性迁移：旧的「自定义大语言模型接口」升级成第一条模型档案。
+ *
+ * 只搬不改：apiConfigs.llm 原值保留（删掉会让用户失去回滚手段），
+ * 迁移后新链路优先用档案，档案被删光时自动回落旧配置。
+ */
+function migrateApiProfiles(): void {
+  const settings = readSettings();
+  if ((settings.apiProfiles ?? []).length) return;
+  const llm = settings.apiConfigs ? settings.apiConfigs.llm : undefined;
+  if (!llm || !llm.enabled || !String(llm.baseUrl || '').trim()) return;
+  const endpoint = splitEndpoint({ baseUrl: llm.baseUrl, path: llm.path });
+  const profile = blankProfile({
+    name: `${llm.label || '自定义对话模型'}${llm.model ? ` · ${llm.model}` : ''}`,
+    provider: 'openai-compatible',
+    baseUrl: endpoint.baseUrl,
+    path: endpoint.path,
+    model: llm.model,
+    apiKey: llm.apiKey,
+    headers: llm.headers,
+    extra: llm.extra,
+    compat: 'openai',
+    purposes: ['chat'],
+    enabled: true,
+  });
+  writeSettings({ apiProfiles: [profile], activeProfileId: profile.id });
+  console.log(`[api-profiles] 已把旧自定义对话接口迁移为模型档案：${profile.name}`);
 }
 
 async function assistantModels() {
@@ -1967,6 +2077,13 @@ ipcMain.handle(CH_IPC.settingsApiSave, (_event, payload: { slot: string; config:
     enabled: Boolean(payload.config.enabled),
     updatedAt: new Date().toISOString(),
   };
+  // 对话槽位：地址如果是粘贴来的完整接入地址（含 /chat/completions），
+  // 这里就拆开存，避免旧入口继续制造「地址被拼两次」的坏配置。
+  if (slotDef.slot === 'llm') {
+    const endpoint = splitEndpoint({ baseUrl: next.baseUrl, path: next.path });
+    next.baseUrl = endpoint.baseUrl;
+    next.path = endpoint.path;
+  }
   const issues = validateApiConfig(next);
   const errors = issues.filter((issue) => issue.level === 'error');
   if (errors.length) return { ok: false, error: errors.map((issue) => issue.message).join('；'), issues };
@@ -1982,6 +2099,147 @@ ipcMain.handle(CH_IPC.settingsApiReset, (_event, payload: { slot: string }) => {
   const configs = { ...settings.apiConfigs, [slotDef.slot]: defaultApiConfigs()[slotDef.slot] };
   writeSettings({ apiConfigs: configs });
   return { ok: true, config: configs[slotDef.slot] };
+});
+
+/* ── 多模型档案：列表 / 保存 / 删除 / 设为当前 / 单条连通测试 ── */
+
+/** 用一组地址参数真实发一次最小对话请求，返回可读结论（不回传密钥） */
+async function probeChat(target: {
+  baseUrl: string;
+  path: string;
+  model: string;
+  apiKey: string;
+  compat?: 'openai' | 'minimal';
+  profileId?: string;
+  profileName?: string;
+  provider?: string;
+}): Promise<{ ok: boolean; msg: string; endpoint: string; ms: number; text?: string }> {
+  const endpoint = resolveChatEndpoint({ baseUrl: target.baseUrl, path: target.path });
+  if (!endpoint) return { ok: false, msg: '还没有填写接口地址', endpoint: '', ms: 0 };
+  if (!target.model.trim()) return { ok: false, msg: '还没有填写模型名', endpoint, ms: 0 };
+  const started = Date.now();
+  try {
+    const base = loadConfig({ workspace: dataDir() });
+    const res = await chat(
+      {
+        ...base,
+        baseUrl: target.baseUrl,
+        apiKey: target.apiKey,
+        model: target.model,
+        chatEndpoint: endpoint,
+        compat: target.compat ?? 'openai',
+        profileId: target.profileId ?? '',
+        profileName: target.profileName ?? '',
+        profileProvider: target.provider ?? '',
+        purpose: 'test',
+        // 测试不跑思考强度，避免网关因可选参数拒请求
+        reasoningEffort: undefined,
+        temperature: 1,
+      },
+      [{ role: 'user', content: 'ping' }],
+      [],
+      target.model,
+    );
+    const ms = Date.now() - started;
+    const text = (res.text || '').trim().slice(0, 200);
+    return {
+      ok: true,
+      msg: `连通正常 · ${ms}ms · ${endpoint}${text ? ` · 返回：${text}` : ''}`,
+      endpoint,
+      ms,
+      text,
+    };
+  } catch (err) {
+    const ms = Date.now() - started;
+    return { ok: false, msg: `${(err as Error).message} · ${endpoint}`, endpoint, ms };
+  }
+}
+
+ipcMain.handle(CH_IPC.apiProfilesList, () => {
+  const settings = readSettings();
+  return {
+    ok: true,
+    profiles: settings.apiProfiles ?? [],
+    activeProfileId: settings.activeProfileId || '',
+    // 给界面显示「实际请求地址」用，避免前端自己拼
+    endpoints: Object.fromEntries(
+      (settings.apiProfiles ?? []).map((item) => [item.id, resolveChatEndpoint(item)]),
+    ),
+  };
+});
+
+ipcMain.handle(CH_IPC.apiProfilesSave, (_event, payload: { profile?: Partial<ApiProfile> } = {}) => {
+  const input = payload.profile;
+  if (!input || typeof input !== 'object') return { ok: false, error: '缺少档案内容' };
+  const settings = readSettings();
+  const profiles = settings.apiProfiles ?? [];
+  const existing = input.id ? profiles.find((item) => item.id === input.id) : null;
+  const merged = normalizeApiProfiles([
+    profileForSave({ ...(existing ?? blankProfile()), ...input, updatedAt: new Date().toISOString() }),
+  ])[0];
+  if (!merged) return { ok: false, error: '档案校验失败：接口地址必填' };
+  const issues = validateApiConfig({
+    label: merged.name,
+    baseUrl: merged.baseUrl,
+    path: merged.path,
+    method: 'POST',
+    model: merged.model,
+    apiKey: merged.apiKey,
+    headers: merged.headers,
+    extra: merged.extra,
+    enabled: merged.enabled,
+    updatedAt: merged.updatedAt,
+  });
+  const errors = issues.filter((issue) => issue.level === 'error');
+  if (errors.length) return { ok: false, error: errors.map((issue) => issue.message).join('；'), issues };
+  const next = existing
+    ? profiles.map((item) => (item.id === merged.id ? merged : item))
+    : [...profiles, merged];
+  const patch: Partial<Settings> = { apiProfiles: next };
+  if (!(settings.activeProfileId || '').trim()) patch.activeProfileId = merged.id;
+  writeSettings(patch);
+  return { ok: true, profile: merged, endpoint: resolveChatEndpoint(merged), issues };
+});
+
+ipcMain.handle(CH_IPC.apiProfilesRemove, (_event, payload: { id?: string } = {}) => {
+  const id = String(payload.id ?? '').trim();
+  if (!id) return { ok: false, error: '缺少档案 id' };
+  const settings = readSettings();
+  const next = (settings.apiProfiles ?? []).filter((item) => item.id !== id);
+  const patch: Partial<Settings> = { apiProfiles: next };
+  if ((settings.activeProfileId || '') === id) patch.activeProfileId = next[0]?.id ?? '';
+  writeSettings(patch);
+  return { ok: true, profiles: next, activeProfileId: patch.activeProfileId };
+});
+
+ipcMain.handle(CH_IPC.apiProfilesActive, (_event, payload: { id?: string } = {}) => {
+  const id = String(payload.id ?? '').trim();
+  const settings = readSettings();
+  if (id && !(settings.apiProfiles ?? []).some((item) => item.id === id)) {
+    return { ok: false, error: '档案不存在' };
+  }
+  writeSettings({ activeProfileId: id });
+  return { ok: true, activeProfileId: id };
+});
+
+ipcMain.handle(CH_IPC.apiProfilesTest, async (_event, payload: { id?: string } = {}) => {
+  const id = String(payload.id ?? '').trim();
+  const settings = readSettings();
+  const profile = (settings.apiProfiles ?? []).find((item) => item.id === id);
+  if (!profile) return { ok: false, msg: '档案不存在' };
+  return probeChat(profile);
+});
+
+/** 调用记录：只读元数据，界面用于排查「到底发出去了没有」 */
+ipcMain.handle(CH_IPC.apiCallLogList, (_event, payload: { date?: string; limit?: number } = {}) => ({
+  ok: true,
+  dir: apiCallLogDir(),
+  records: readApiCalls(payload || {}),
+}));
+
+ipcMain.handle(CH_IPC.apiCallLogClear, () => {
+  const removed = clearApiCalls();
+  return { ok: true, removed };
 });
 
 /* ── 服务商模板（纯读）与外链（仅 http/https） ── */
@@ -2345,6 +2603,18 @@ ipcMain.handle(CH_IPC.settingsApiTest, async (_event, payload: { slot: string })
   const settings = readSettings();
   const config = settings.apiConfigs[payload.slot];
   if (!config) return { ok: false, msg: '未找到该接口配置' };
+  // 对话槽位必须发一次真实最小请求：历史实现只把 model 塞进 body 发出去，
+  // 地址还被拼了两次也没人发现，于是出现「测试通过、真正对话 404」。
+  if (payload.slot === 'llm') {
+    const result = await probeChat({
+      baseUrl: config.baseUrl,
+      path: config.path,
+      model: config.model,
+      apiKey: config.apiKey,
+      compat: 'openai',
+    });
+    return { ok: result.ok, msg: result.msg };
+  }
   const endpoint = resolveEndpoint(config);
   if (!endpoint) return { ok: false, msg: '还没有填写接口地址' };
   const errors = validateApiConfig(config).filter((issue) => issue.level === 'error');
@@ -4582,7 +4852,7 @@ async function describeImagePrompt(
 ): Promise<{ ok: boolean; prompt?: string; error?: string }> {
   const guarded = guardEditImageFiles(payload.id, payload.file);
   if (!guarded.ok || !guarded.file) return { ok: false, error: guarded.error || '源图片校验失败' };
-  const cfg = chatConfig(path.join(dataDir(), 'projects', payload.id));
+  const cfg = chatConfig(path.join(dataDir(), 'projects', payload.id), 'vision');
   if (!cfg.baseUrl) return { ok: false, error: '未配置大语言模型接口，请在设置 → 模型接入配置模型' };
   if (!cfg.apiKey) return { ok: false, error: '未配置大语言模型 API Key，请在设置 → 模型接入配置模型' };
   try {
@@ -4664,7 +4934,8 @@ const VISION_NOT_CONFIGURED = '未配置视觉模型，请在设置 → 模型�
 
 /** 视觉模型配置：设置里的视觉模型优先，留空则沿用对话模型（同一 baseUrl + Key，可指向本地 Ollama） */
 function visionConfig(workspace: string): { baseUrl: string; apiKey: string; model: string } {
-  const cfg = chatConfig(workspace);
+  // 看图走 'vision' 用途：允许单独绑一条支持图片输入的档案（对话模型可能不支持图片）
+  const cfg = chatConfig(workspace, 'vision');
   const picked = (readSettings().visionModel || '').trim();
   return { baseUrl: (cfg.baseUrl || '').replace(/\/+$/, ''), apiKey: cfg.apiKey || '', model: picked || cfg.model };
 }
@@ -6766,7 +7037,7 @@ async function aiJsonCall(
 ): Promise<{ ok: boolean; data: unknown; raw: string; error: string }> {
   const root = path.join(dataDir(), 'projects');
   const workspace = projectId ? path.join(root, projectId) : root;
-  const cfg = chatConfig(workspace);
+  const cfg = chatConfig(workspace, 'storyboard');
   if (!cfg.apiKey) return { ok: false, error: '未配置对话接口（云端 Key 或本地 Ollama）', data: null, raw: '' };
   const memory = memoryText();
   try {
@@ -7897,6 +8168,19 @@ app.whenReady().then(async () => {
   perf.mark('app-ready');
   // 推理运行时解析根：数据目录确定后立刻注入，后续抠像/超分/姿态都走它找能力包
   configureOrtRuntime({ dataDir: dataDir(), resourcesPath: process.resourcesPath, appPath: app.getAppPath() });
+  // 调用记录落 <dataDir>/api-calls：注入目录并清掉 30 天前的旧文件（清理失败不影响启动）
+  configureApiCallLog(dataDir());
+  try {
+    const pruned = pruneApiCalls();
+    if (pruned > 0) console.log(`[api-call-log] 已清理 ${pruned} 份过期调用记录`);
+  } catch (err) {
+    console.warn('[api-call-log] 清理过期记录失败：', (err as Error).message);
+  }
+  try {
+    migrateApiProfiles();
+  } catch (err) {
+    console.warn('[api-profiles] 迁移旧接口配置失败：', (err as Error).message);
+  }
   try {
     await applyMainProcessSettings(readSettings());
   } catch (err) {

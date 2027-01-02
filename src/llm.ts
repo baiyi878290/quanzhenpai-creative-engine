@@ -1,4 +1,8 @@
 import type { Config, ReasoningEffort } from './config.js';
+// 端点多来源归一与调用记录都是纯 Node 模块（不含 Electron），这里直接复用：
+// 地址只允许有一处拼接逻辑，否则测试、真实调用、日志三处一定会漂移。
+import { CHAT_PATH, collapseChatPath } from './desktop/apiProfiles.js';
+import { hostOf, recordApiCall } from './desktop/apiCallLog.js';
 
 export interface ToolCallPayload {
   id: string;
@@ -262,27 +266,68 @@ export async function chat(
   model: string = cfg.model,
   opts: ChatOptions = {},
 ): Promise<ChatResult> {
+  // 最小请求体模式（compat=minimal）：第三方网关常不认 stream_options / reasoning_effort / tools，
+  // 带上就 400。这里只发 OpenAI 规范里的核心字段，其余留空由服务商默认值决定。
+  const minimal = cfg.compat === 'minimal';
   const body: Record<string, unknown> = {
     model,
     messages,
     temperature: cfg.temperature,
   };
-  if (opts.onDelta) {
-    body.stream = true;
-    // 流式默认不回 usage；显式要求，服务商不支持时会被忽略（不影响其它字段）
-    body.stream_options = { include_usage: true };
-  }
-  const reasoningEffort = opts.reasoningEffort ?? cfg.reasoningEffort;
-  if (reasoningEffort) body.reasoning_effort = reasoningEffort;
-  if (tools.length > 0) {
-    body.tools = tools;
-    body.tool_choice = 'auto';
+  if (minimal) {
+    // 流式是标准字段，保留；但不再要求 include_usage（很多网关不认）
+    if (opts.onDelta) body.stream = true;
+  } else {
+    if (opts.onDelta) {
+      body.stream = true;
+      // 流式默认不回 usage；显式要求，服务商不支持时会被忽略（不影响其它字段）
+      body.stream_options = { include_usage: true };
+    }
+    const reasoningEffort = opts.reasoningEffort ?? cfg.reasoningEffort;
+    if (reasoningEffort) body.reasoning_effort = reasoningEffort;
+    if (tools.length > 0) {
+      body.tools = tools;
+      body.tool_choice = 'auto';
+    }
   }
 
-  const url = `${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`;
+  // 地址只在这里算一次：chatEndpoint 优先（由档案 baseUrl+path 得出），
+  // 否则退回 baseUrl + 标准路径；两种情况都再折叠一次重复的 /chat/completions，
+  // 因为历史 settings.json 里可能已经存着被拼坏的地址。
+  const base = String(cfg.baseUrl ?? '').replace(/\/+$/, '');
+  const url = collapseChatPath(cfg.chatEndpoint || `${base}${CHAT_PATH}`);
+  if (!url) throw new FatalLLMError('没有配置可用的模型接口地址：请在 设置 → 模型接入 中填写接口地址');
+
+  const startedAt = Date.now();
   let lastError: unknown;
   let attempt = 1;
   let reasoningDowngraded = false;
+  /** 扩展参数被服务商拒绝后只清洗重试一次，避免无限重试 */
+  let extrasStripped = false;
+  let logged = false;
+  let lastStatus = 0;
+
+  /** 一条逻辑调用只记一条记录（重试不重复记），且只写元数据 */
+  const logCall = (ok: boolean, status: number, usage?: TokenUsage, error?: string): void => {
+    if (logged) return;
+    logged = true;
+    const brief = error ? error.replace(/\s+/g, ' ').slice(0, 200) : undefined;
+    recordApiCall({
+      at: new Date(startedAt).toISOString(),
+      profileId: cfg.profileId ?? '',
+      profileName: cfg.profileName ?? '',
+      purpose: cfg.purpose ?? 'chat',
+      provider: cfg.profileProvider ?? '',
+      model,
+      host: hostOf(url),
+      status,
+      ok,
+      ms: Date.now() - startedAt,
+      stream: Boolean(opts.onDelta),
+      ...(usage ? { usage: { prompt: usage.prompt, completion: usage.completion, total: usage.total } } : {}),
+      ...(ok ? {} : { errorCode: `HTTP_${status || 'NETWORK'}`, ...(brief ? { errorBrief: brief } : {}) }),
+    });
+  };
 
   while (attempt <= 3) {
     try {
@@ -297,6 +342,7 @@ export async function chat(
         signal: opts.signal,
       });
 
+      lastStatus = res.status;
       if (!res.ok) {
         const detail = (await res.text()).slice(0, 500);
         if (
@@ -310,6 +356,20 @@ export async function chat(
           opts.onNotice?.('当前接口不支持思考强度参数，已按轮次档位运行');
           continue;
         }
+        // 网关常见 400：不认识某个扩展字段。清掉温度/流式参数/工具声明后重试一次，
+        // 只重试一次并明确告知，避免把「参数不被支持」误判成「模型不可用」。
+        if (
+          res.status === 400
+          && !extrasStripped
+          && /unknown|unsupported|unrecognized|unexpected|not support|invalid.*(parameter|field)/i.test(detail)
+        ) {
+          extrasStripped = true;
+          for (const key of ['temperature', 'stream', 'stream_options', 'reasoning_effort', 'tools', 'tool_choice']) {
+            delete body[key];
+          }
+          opts.onNotice?.('当前接口不认部分扩展参数，已改用最小请求体重试');
+          continue;
+        }
         if (res.status === 429 || res.status >= 500) {
           lastError = new Error(`HTTP ${res.status}: ${detail}`);
           if (attempt === 3) break;
@@ -317,12 +377,15 @@ export async function chat(
           attempt++;
           continue;
         }
+        logCall(false, res.status, undefined, detail);
         throw new FatalLLMError(`模型请求失败 HTTP ${res.status}: ${detail}`);
       }
 
       if ((res.headers.get('content-type') ?? '').includes('text/event-stream')) {
         const streamed = await parseEventStream(res, opts.onDelta, opts.signal);
-        return streamed.usage ? streamed : { ...streamed, usage: estimateUsage(body, streamed.text) };
+        const withUsage = streamed.usage ? streamed : { ...streamed, usage: estimateUsage(body, streamed.text) };
+        logCall(true, res.status, withUsage.usage);
+        return withUsage;
       }
 
       const json = (await res.json()) as {
@@ -336,9 +399,14 @@ export async function chat(
       if (msg.content && opts.onDelta) opts.onDelta(msg.content);
       const parsed = resultFromMessage(msg.content ?? null, msg.tool_calls);
       const realUsage = usageFromApi(json.usage);
-      return { ...parsed, usage: realUsage ?? estimateUsage(body, parsed.text) };
+      const usage = realUsage ?? estimateUsage(body, parsed.text);
+      logCall(true, res.status, usage);
+      return { ...parsed, usage };
     } catch (err) {
-      if (isAbort(err, opts.signal)) throw abortError();
+      if (isAbort(err, opts.signal)) {
+        logCall(false, lastStatus, undefined, '请求已取消');
+        throw abortError();
+      }
       if (err instanceof FatalLLMError) throw err;
       lastError = err;
       if (attempt === 3) break;
@@ -347,5 +415,7 @@ export async function chat(
     }
   }
 
+  const message = lastError instanceof Error ? lastError.message : String(lastError);
+  logCall(false, lastStatus, undefined, message);
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }

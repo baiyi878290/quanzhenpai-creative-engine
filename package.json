@@ -65,6 +65,7 @@
     "verify:edge-diff": "node scripts/verify-edge-diff.mjs",
     "verify:pack": "tsx scripts/verify-pack-instinct.mjs",
     "verify:route": "tsx scripts/verify-pack-route.mjs",
+    "verify:api-profiles": "tsx scripts/verify-api-profiles.mjs",
     "verify:native": "tsx scripts/verify-instinct-native.mjs",
     "verify:memory": "tsx scripts/verify-memory.mjs",
     "verify:gate": "tsx scripts/verify-pack-gate.mjs",

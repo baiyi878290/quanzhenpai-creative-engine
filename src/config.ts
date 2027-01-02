@@ -22,6 +22,19 @@ export interface Config {
   verifyCommand: string | null;
   /** 验证失败后允许的最大修复轮次 */
   repairRounds: number;
+  /**
+   * 完整对话请求地址（由 apiProfiles 的 baseUrl + path 算出）。
+   * 设置后优先于 baseUrl，避免调用方各自再拼一次 "/chat/completions"（历史 404 的成因）。
+   */
+  chatEndpoint?: string;
+  /** 请求体风格：minimal 只发标准最小字段，兼容不认扩展参数的第三方网关 */
+  compat?: 'openai' | 'minimal';
+  /** 调用记录用的档案标识（不参与鉴权，只用于日志归类） */
+  profileId?: string;
+  profileName?: string;
+  profileProvider?: string;
+  /** 本次调用用途，仅用于调用记录 */
+  purpose?: 'chat' | 'storyboard' | 'vision' | 'test';
 }
 
 export interface CliFlags {

@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { CH_ASSISTANT, CH_BOX3D, CH_DESKTOP, CH_EVENT, CH_IPC, CH_LOCAL, CH_MEDIA, CH_MEDIA_KIT, CH_VISION } from './bridge/channels.js';
+import { resolveChatEndpoint, splitEndpoint } from './apiProfiles.js';
 import type { AssistantAttachment, AssistantSettings } from './assistant/types.js';
 
 /** 渲染层偏好快照：主进程读一次 JSON 同步返回，之后读写都走内存 */
@@ -87,6 +88,24 @@ contextBridge.exposeInMainWorld('studio', {
     ipcRenderer.invoke(CH_IPC.settingsApiSave, { slot, config }),
   apiConfigReset: (slot: string) => ipcRenderer.invoke(CH_IPC.settingsApiReset, { slot }),
   apiConfigTest: (slot: string) => ipcRenderer.invoke(CH_IPC.settingsApiTest, { slot }),
+  /** 地址拆分/预览：与后端同一份实现，界面不再自己拼 /chat/completions */
+  apiEndpoint: {
+    split: (input: { baseUrl?: string; path?: string }) => splitEndpoint(input || {}),
+    resolve: (input: { baseUrl?: string; path?: string }) => resolveChatEndpoint(input || {}),
+  },
+  /** 多模型档案：一个档案 = 一套 baseUrl/path/model/key，可同时存多条并按用途分工 */
+  apiProfiles: {
+    list: () => ipcRenderer.invoke(CH_IPC.apiProfilesList),
+    save: (profile: Record<string, unknown>) => ipcRenderer.invoke(CH_IPC.apiProfilesSave, { profile }),
+    remove: (id: string) => ipcRenderer.invoke(CH_IPC.apiProfilesRemove, { id }),
+    setActive: (id: string) => ipcRenderer.invoke(CH_IPC.apiProfilesActive, { id }),
+    test: (id: string) => ipcRenderer.invoke(CH_IPC.apiProfilesTest, { id }),
+  },
+  /** 接口调用记录（只有元数据：时间/模型/状态码/耗时/usage） */
+  apiCalls: {
+    list: (query?: { date?: string; limit?: number }) => ipcRenderer.invoke(CH_IPC.apiCallLogList, query || {}),
+    clear: () => ipcRenderer.invoke(CH_IPC.apiCallLogClear),
+  },
   detectLocalTools: () => ipcRenderer.invoke(CH_IPC.toolsDetect),
   canvasLoad: (id: string) => ipcRenderer.invoke(CH_IPC.canvasLoad, { id }),
   canvasImport: (id: string) => ipcRenderer.invoke(CH_IPC.canvasImport, { id }),

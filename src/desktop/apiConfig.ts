@@ -1,4 +1,5 @@
 /** 自定义接口配置：按功能槽位分别存储，持久化在 settings.json 的 apiConfigs 里 */
+import { splitEndpoint } from './apiProfiles.js';
 
 export type ApiSlot = 'llm' | 'image' | 'video' | 'videoKling' | 'videoHappywan' | 'mediaStorage' | 'tts' | 'asr' | 'music' | 'lipsync' | 'comfy';
 
@@ -150,6 +151,13 @@ export function normalizeApiConfigs(raw: unknown): Record<ApiSlot, ApiEndpointCo
     }
     if (item.method === 'GET' || item.method === 'POST') merged.method = item.method;
     merged.enabled = Boolean(item.enabled);
+    // 对话槽位：历史上可能存进了「完整接入地址」（含 /chat/completions），
+    // 这里统一拆成 baseUrl + path，保证后续只有一处拼接逻辑。
+    if (def.slot === 'llm') {
+      const endpoint = splitEndpoint({ baseUrl: merged.baseUrl, path: merged.path });
+      merged.baseUrl = endpoint.baseUrl;
+      merged.path = endpoint.path;
+    }
     base[def.slot] = merged;
   }
   return base;

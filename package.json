@@ -58,6 +58,7 @@
     "verify:vad": "tsx scripts/verify-vad.mjs",
     "verify:thumb": "tsx scripts/verify-thumb.mjs",
     "bench:thumb": "tsx scripts/bench-thumb.mjs",
+    "e2e": "node scripts/e2e/run.mjs",
     "verify:assistant-latency": "node scripts/verify-assistant-latency.mjs",
     "verify:errors": "tsx scripts/verify-errors.mjs",
     "verify:recipes": "tsx scripts/verify-recipes.mjs",
@@ -156,14 +157,15 @@
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.24.2",
+    "onnxruntime-node": "^1.31.1",
+    "playwright-core": "^1.66.1",
     "postject": "^1.0.0-alpha.6",
     "three": "^0.188.0",
     "three-bvh-csg": "^0.0.19",
     "three-mesh-bvh": "^0.10.1",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
-    "ws": "^8.23.4",
-    "onnxruntime-node": "^1.31.1"
+    "ws": "^8.23.4"
   },
   "dependencies": {
     "@volcengine/tos-sdk": "^2.9.1",

@@ -23,8 +23,13 @@ const main = fs.readFileSync(path.join(ROOT, 'src', 'desktop', 'main.ts'), 'utf8
 
 check('画布已实现音乐生成入口', /async function runCanvasMusicMake\(/.test(canvas));
 check('画布复用 ComfyUI 运行接口', /api\.comfyRun\(\{ projectId: projectId\(\), workflow: workflow\.text, prompt \}\)/.test(canvas));
-check('首次需选工作流并本地记住', /pickComfyWorkflow/.test(canvas) && /localStorage\.setItem\('cv\.musicWorkflow'/.test(canvas));
-check('结果落成音频节点', /type: 'audio'[\s\S]{0,200}src: item\.path/.test(canvas));
+// 2027-01-02 修正：b1148a5 把画布音乐生成重构成 addAudioNodeFromPath + qfPrefs 存储，
+// 原断言仍按 localStorage 与 src: item.path 的字面写法匹配，从那天起一直误报失败。
+// 现在按行为断言：选过的工作流要落本地（qfPrefs 或 localStorage 均可），产物要落成音频节点。
+check('首次需选工作流并本地记住', /api\.pickComfyWorkflow\(\)/.test(canvas)
+  && /(?:qfPrefs\.set\('cv\.musicWorkflow'|localStorage\.setItem\('cv\.musicWorkflow')/.test(canvas));
+check('结果落成音频节点', /addAudioNodeFromPath\(\s*item\.path/.test(canvas)
+  && /function addAudioNodeFromPath\([\s\S]{0,240}?type: 'audio'/.test(canvas));
 check('失败回写后端原文', /ComfyUI 音乐生成失败|未返回文件路径/.test(canvas));
 check('面板存在输入与按钮', /id="vdMusicPrompt"/.test(html) && /id="vdRunMusicMake"/.test(html));
 check('preload 暴露 comfyRun / pickComfyWorkflow', /comfyRun:/.test(preload) && /pickComfyWorkflow:/.test(preload));

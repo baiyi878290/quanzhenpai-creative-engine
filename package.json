@@ -104,7 +104,8 @@
     "preflight": "node scripts/preflight.mjs",
     "preflight:pack": "node scripts/preflight.mjs --pack",
     "preflight:push": "node scripts/preflight.mjs --push",
-    "predist:app": "node scripts/preflight.mjs --pack"
+    "predist:app": "node scripts/preflight.mjs --pack",
+    "gate:all": "node scripts/gate-all.mjs"
   },
   "build": {
     "appId": "com.mcodex.desktop",

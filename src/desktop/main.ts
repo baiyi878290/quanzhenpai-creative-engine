@@ -22,6 +22,7 @@ import { runMediaKit } from './mediaKit.js';
 // 语音识别引擎统一走 asrKit：模型定位与执行顺序只保留一份实现
 import { configureAsr, pickModelDir } from './asrKit.js';
 import { configureOtio } from './otio.js';
+import { configureVadOnnx } from './vadOnnx.js';
 import { alignCuts, configureVad, detectSpeech } from './vadKit.js';
 import { configureThumbs, ensureThumb, ensureThumbs, thumbStats } from './thumbCache.js';
 import { runEditKit } from './editProject.js';
@@ -82,7 +83,7 @@ import {
 import { ExportQueue } from './exportJobs.js';
 import { buildZip, collectZipFiles } from './zip.js';
 import { extractZip } from './unzip.js';
-import { configureOrtRuntime, resetOrt } from './ortRuntime.js';
+import { configureOrtRuntime, loadOrt, resetOrt } from './ortRuntime.js';
 import { TaskProgress, type TaskSnapshot } from './taskProgress.js';
 import { uploadHappywanVideo, uploadTosVideo } from './mediaUpload.js';
 import { ActionBus, type ActionHost, type Shot, type VideoExportRequest } from './actions.js';
@@ -3991,7 +3992,7 @@ const runPython = (args: string[], timeoutMs: number): Promise<{ ok: boolean; st
 /* ── OpenTimelineIO：未装 opentimelineio 时 editProject 自动回落原生解析 ── */
 configureOtio(runPython);
 
-/* ── VAD：silero 走 Python，兜底走 ffmpeg silencedetect（复用应用自己的 ffmpeg 解析） ── */
+/* ── VAD：内置 silero ONNX 优先，其次 Python silero，最后 ffmpeg silencedetect ── */
 configureVad({
   python: runPython,
   ffmpeg: async (args) => {
@@ -4000,6 +4001,9 @@ configureVad({
     return { ok, stdout: '', stderr: lines.join('\n') };
   },
 });
+// ONNX 运行时与抠像/超分共用同一份（内置优先，发行版由「AI 推理运行时」能力包提供）；
+// 拿不到时 detectSpeechOnnx 会如实报 vad_onnx_runtime_missing，不阻断智能切分
+configureVadOnnx({ loadOrt });
 
 /* ── 缩略图缓存：主进程算一次落盘，渲染层只读小图（并发受控，缓存有体积上限） ── */
 configureThumbs({
@@ -5929,11 +5933,18 @@ ipcMain.handle(CH_MEDIA.speechCuts, async (_event, payload: { id: string; file: 
     if (vad.ok) {
       const aligned = alignCuts(segments, vad.speech, duration || vad.duration);
       cuts = aligned.cuts.map((cut) => ({ time: cut.time, text: cut.text.slice(0, 24) }));
-      vadNote = `${vad.engine === 'silero' ? 'Silero VAD' : 'ffmpeg 静音检测'}对齐：语音 ${vad.speech.length} 段，丢弃静音段 ${aligned.dropped} 条，夹取 ${aligned.clamped} 条`;
+      // 引擎必须写清楚：内置 ONNX / Python / ffmpeg 兜底三者的精度不在一个档位
+      const engineLabel = vad.engine === 'silero-onnx'
+        ? 'Silero VAD（内置）'
+        : vad.engine === 'silero'
+          ? 'Silero VAD（Python）'
+          : 'ffmpeg 静音检测（兜底，精度较低）';
+      vadNote = `${engineLabel}对齐：语音 ${vad.speech.length} 段，丢弃静音段 ${aligned.dropped} 条，夹取 ${aligned.clamped} 条`;
     } else {
       const fallback = alignCuts(segments, [{ start: 0, end: duration || segments[segments.length - 1].end }], duration);
       cuts = fallback.cuts.map((cut) => ({ time: cut.time, text: cut.text.slice(0, 24) }));
-      vadNote = `VAD 未参与（${vad.error?.code || '未知原因'}）：按句首切`;
+      const why = vad.warnings.filter(Boolean).slice(-1)[0] || vad.error?.hint || vad.error?.code || '未知原因';
+      vadNote = `VAD 未参与（${why}）：按句首切`;
     }
     if (!cuts.length) return { ok: false, error: `只识别到 ${segments.length} 句，没有可用的句间切点` };
     store().touch(payload.id);

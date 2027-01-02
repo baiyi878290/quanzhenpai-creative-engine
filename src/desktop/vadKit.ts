@@ -1,5 +1,5 @@
 /**
- * 语音活动检测（VAD）——卡片 5
+ * 语音活动检测（VAD）——卡片 5 / 2027-01-02 增补内置 ONNX 引擎
  *
  * 为什么需要它：现有「智能切分」直接拿 ASR 的每句起点当切点。
  * 实测痛点有两个：① Whisper 在长静音里会凭空"听出"一句（幻觉），切点落进静音；
@@ -7,14 +7,17 @@
  * VAD 负责给出"真正有人在说话"的区间，ASR 结果按这个区间对齐：
  * 落在静音里的段直接丢掉，切点夹到所属语音段内。
  *
- * 两个引擎（都不引入 npm 依赖）：
- *   ① silero（MIT）：Python + onnxruntime 后端，精度好，需要装 silero-vad
- *   ② silencedetect（ffmpeg 内置滤镜）：零依赖兜底，只看能量不看语音，精度一般但永远可用
+ * 三个引擎（都不引入 npm 依赖）：
+ *   ① silero-onnx（MIT）：内置 silero_vad.onnx + 项目已有的 ONNX Runtime，
+ *      普通用户机器也能用（运行时由能力包提供，缺失时如实说明）
+ *   ② silero（Python）：开发机常见路径，需要 pip 装 silero-vad + torch
+ *   ③ silencedetect（ffmpeg 内置滤镜）：零依赖兜底，只看能量不看语音
  *
  * 本模块不依赖 Electron，所有外部进程通过 runners 注入，门禁可注入假执行器。
  */
+import { detectSpeechOnnx, onnxStatus } from './vadOnnx.js';
 
-export type VadEngine = 'auto' | 'silero' | 'silencedetect';
+export type VadEngine = 'auto' | 'silero-onnx' | 'silero' | 'silencedetect';
 
 export interface SpeechRange {
   start: number;
@@ -51,8 +54,9 @@ export function resetVad(): void {
 
 export const VAD_MISSING_HINT = [
   '没有可用的语音活动检测引擎：',
-  '① 想要更准的切点，执行 pip install silero-vad onnxruntime（MIT，约 20MB，不需要 torch）；',
-  '② 不想装 Python 包也行，内置 ffmpeg silencedetect 兜底（只看音量、不看语音特征）。',
+  '① 内置 silero 模型需要「AI 推理运行时」能力包（设置 → 存储与能力包，约 294MB）；',
+  '② 开发机也可以 pip install silero-vad torch 走 Python 版；',
+  '③ 两者都没有时可用内置 ffmpeg silencedetect 兜底（只看音量、不看语音特征）。',
 ].join('');
 
 const SCRIPT_NAME = 'vad.py';
@@ -72,18 +76,22 @@ async function detectSilero(): Promise<{ ok: boolean; version: string; reason: s
 }
 
 export interface VadStatus {
+  /** 内置 ONNX 引擎（普通用户优先走这条，不需要 Python） */
+  sileroOnnx: { ok: boolean; reason: string };
   silero: { ok: boolean; version: string; reason: string };
   ffmpegSilence: boolean;
-  preferred: 'silero' | 'silencedetect' | null;
+  preferred: 'silero-onnx' | 'silero' | 'silencedetect' | null;
 }
 
 export async function detectVad(): Promise<VadStatus> {
+  const onnx = await onnxStatus();
   const silero = await detectSilero();
   const ffmpegSilence = typeof runners.ffmpeg === 'function';
   return {
+    sileroOnnx: { ok: onnx.ok, reason: onnx.reason },
     silero,
     ffmpegSilence,
-    preferred: silero.ok ? 'silero' : ffmpegSilence ? 'silencedetect' : null,
+    preferred: onnx.ok ? 'silero-onnx' : silero.ok ? 'silero' : ffmpegSilence ? 'silencedetect' : null,
   };
 }
 
@@ -154,7 +162,7 @@ export function normalizeRanges(list: SpeechRange[], gap = 0.08): SpeechRange[] 
 
 export interface VadResult {
   ok: boolean;
-  engine: 'silero' | 'silencedetect' | '';
+  engine: 'silero-onnx' | 'silero' | 'silencedetect' | '';
   speech: SpeechRange[];
   silences: SpeechRange[];
   duration: number;
@@ -185,7 +193,7 @@ const fail = (code: string, hint: string, extra?: Partial<VadResult>): VadResult
 
 /**
  * 检测语音区间。
- * auto：silero → silencedetect；显式指定则不偷偷换引擎，不可用就如实报错。
+ * auto：内置 ONNX → Python silero → silencedetect；显式指定则不偷偷换引擎，不可用就如实报错。
  */
 export async function detectSpeech(file: string, options: VadOptions = {}): Promise<VadResult> {
   const want = options.engine ?? 'auto';
@@ -195,9 +203,33 @@ export async function detectSpeech(file: string, options: VadOptions = {}): Prom
   const status = await detectVad();
   const warnings: string[] = [];
   const duration = Number(options.duration) > 0 ? Number(options.duration) : 0;
-  const order: Array<'silero' | 'silencedetect'> = want === 'auto' ? ['silero', 'silencedetect'] : [want];
+  const order: Array<'silero-onnx' | 'silero' | 'silencedetect'> = want === 'auto'
+    ? ['silero-onnx', 'silero', 'silencedetect']
+    : [want];
 
   for (const engine of order) {
+    if (engine === 'silero-onnx') {
+      if (!status.sileroOnnx.ok) {
+        warnings.push(status.sileroOnnx.reason);
+        if (want !== 'auto') return fail('vad_engine_unavailable', status.sileroOnnx.reason, { warnings, duration });
+        continue;
+      }
+      const res = await detectSpeechOnnx(file, { threshold, minSilence, timeoutMs });
+      if (!res.ok) {
+        warnings.push(res.error?.hint || '内置 silero 推理失败');
+        if (want !== 'auto') return fail(res.error?.code || 'vad_failed', res.error?.hint || '内置 silero 推理失败', { warnings, duration });
+        continue;
+      }
+      const speech = normalizeRanges(res.speech);
+      if (!speech.length) {
+        warnings.push('内置 silero 没有检测到人声');
+        if (want !== 'auto') return fail('vad_empty', '整段没有检测到人声', { warnings, duration });
+        continue;
+      }
+      const total = duration || res.duration;
+      return { ok: true, engine, speech, silences: complement(speech, total), duration: total, warnings };
+    }
+
     if (engine === 'silero') {
       if (!status.silero.ok || !runners.python) {
         warnings.push(status.silero.reason);

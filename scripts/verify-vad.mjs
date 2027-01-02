@@ -7,9 +7,13 @@
  *   ③ 显式指定引擎不可用时不偷偷换引擎
  *   ④ 对齐规则：静音里的幻觉段被丢弃、切点夹到语音段内、首段不切、相邻切点去重
  *   ⑤ 验收口径：3 段语音（含 2 处静音）→ 2 个切点，与人工标注差 ≤1
+ *   ⑥ 内置 ONNX 引擎：可用时优先、缺运行时回落并说明原因、整段静音如实报空
+ *   ⑦ probsToSpeech 规则：短静音合并、孤立尖峰丢弃、留白与边界裁剪
  *
- * 所有外部进程都通过 vadKit 的 runners 注入假实现，跑法：npm run verify:vad
+ * 所有外部进程都通过 vadKit 的 runners 注入假实现，ONNX 也注入假会话，
+ * 门禁不依赖本机是否装了 ONNX 运行时，跑法：npm run verify:vad
  */
+import path from 'node:path';
 import {
   alignCuts,
   configureVad,
@@ -19,6 +23,7 @@ import {
   parseSileroOutput,
   resetVad,
 } from '../src/desktop/vadKit.ts';
+import { configureVadOnnx, detectSpeechOnnx, probsToSpeech, resetVadOnnx } from '../src/desktop/vadOnnx.ts';
 
 const checks = [];
 const results = [];
@@ -51,6 +56,58 @@ const pythonMissing = async (args) => (args.includes('-c')
   : { ok: true, stdout: '{"ok":false,"error":{"code":"vad_missing"}}' });
 const ffmpegOk = async () => ({ ok: true, stdout: '', stderr: FFMPEG_LOG });
 
+/* ── 内置 ONNX 引擎的假件（门禁不依赖本机是否装了 ONNX 运行时） ── */
+const MODEL = path.resolve('assets/silero-vad/silero_vad.onnx');
+/** 关掉 ONNX：让「Python / silencedetect」那几条断言回到可控状态 */
+const offOnnx = () => configureVadOnnx({ modelPath: MODEL, loadOrt: () => { throw new Error('gate：本用例不测 ONNX'); } });
+
+/** 假 ORT：按输入窗口的幅度决定语音概率（>0.05 视为有声音），状态原样透传 */
+function fakeOrt() {
+  const stats = { runs: 0, inputLens: [], firstFeeds: [] };
+  class Tensor {
+    constructor(type, data, dims) {
+      this.type = type;
+      this.data = data;
+      this.dims = dims;
+    }
+  }
+  const session = {
+    inputNames: ['input', 'state', 'sr'],
+    outputNames: ['output', 'stateN'],
+    async run(feeds) {
+      stats.runs += 1;
+      const input = feeds.input.data;
+      stats.inputLens.push(feeds.input.dims[1]);
+      if (stats.runs === 1) stats.firstFeeds.push(Array.from(input.slice(0, 4)));
+      let sum = 0;
+      for (let i = 0; i < input.length; i += 1) sum += Math.abs(input[i]);
+      const level = sum / input.length;
+      const prob = level > 0.05 ? 0.95 : 0.02;
+      return {
+        output: { type: 'float32', dims: [1, 1], data: Float32Array.from([prob]) },
+        stateN: { type: 'float32', dims: [2, 1, 128], data: new Float32Array(256) },
+      };
+    },
+  };
+  return {
+    stats,
+    ort: { Tensor, InferenceSession: { create: async () => session } },
+  };
+}
+
+/** 假 PCM：按「说话/静音」计划合成 16k 单声道 s16le，用于验证整条 ONNX 管线 */
+function fakePcm(plan, totalSeconds) {
+  const samples = Math.round(totalSeconds * 16000);
+  const buffer = Buffer.alloc(samples * 2);
+  for (let i = 0; i < samples; i += 1) {
+    const t = i / 16000;
+    const speaking = plan.some((item) => t >= item.start && t < item.end);
+    const value = speaking ? Math.round(Math.sin(2 * Math.PI * 220 * t) * 0.3 * 32767) : 0;
+    buffer.writeInt16LE(value, i * 2);
+  }
+  return async () => ({ ok: true, pcm: buffer });
+}
+
 /* ── 解析器 ── */
 check('① parseSileroOutput：排序、合并、过滤非法区间', async () => {
   const parsed = parseSileroOutput(JSON.stringify({
@@ -82,6 +139,7 @@ check('③ normalizeRanges：贴得很近的区间合并（换气不另起一段
 /* ── 引擎选择 ── */
 check('④ silero 可用：engine=silero', async () => {
   resetVad();
+  offOnnx();
   configureVad({ python: pythonOk, ffmpeg: ffmpegOk });
   const r = await detectSpeech('x.mp4', { duration: 80 });
   assert(r.ok && r.engine === 'silero', `engine=${r.engine} code=${r.error?.code}`);
@@ -92,6 +150,7 @@ check('④ silero 可用：engine=silero', async () => {
 
 check('⑤ silero 缺失：回落 silencedetect', async () => {
   resetVad();
+  offOnnx();
   configureVad({ python: pythonMissing, ffmpeg: ffmpegOk });
   const r = await detectSpeech('x.mp4', { duration: 80 });
   assert(r.ok && r.engine === 'silencedetect', `engine=${r.engine} code=${r.error?.code}`);
@@ -102,6 +161,7 @@ check('⑤ silero 缺失：回落 silencedetect', async () => {
 
 check('⑥ 两个都没有：vad_missing + 安装指引，且结果为空', async () => {
   resetVad();
+  offOnnx();
   configureVad({ python: pythonMissing });
   const r = await detectSpeech('x.mp4', { duration: 80 });
   assert(!r.ok && r.error?.code === 'vad_missing', `code=${r.error?.code}`);
@@ -112,6 +172,7 @@ check('⑥ 两个都没有：vad_missing + 安装指引，且结果为空', asyn
 
 check('⑦ silencedetect 缺总时长：vad_duration_required（不猜结尾）', async () => {
   resetVad();
+  offOnnx();
   configureVad({ python: pythonMissing, ffmpeg: ffmpegOk });
   const r = await detectSpeech('x.mp4', {});
   assert(!r.ok && r.error?.code === 'vad_duration_required', `code=${r.error?.code}`);
@@ -120,6 +181,7 @@ check('⑦ silencedetect 缺总时长：vad_duration_required（不猜结尾）'
 
 check('⑧ 显式指定不可用引擎：如实报错，不换引擎', async () => {
   resetVad();
+  offOnnx();
   configureVad({ python: pythonMissing, ffmpeg: ffmpegOk });
   const r = await detectSpeech('x.mp4', { duration: 80, engine: 'silero' });
   assert(!r.ok && r.error?.code === 'vad_engine_unavailable', `code=${r.error?.code}`);
@@ -155,6 +217,7 @@ check('⑩ 切点被夹到语音段起点（ASR 起点略早于 VAD 时）', asy
 
 check('⑪ 验收入口：3 段语音（2 处静音）→ 2 个切点，与人工标注差 ≤1', async () => {
   resetVad();
+  offOnnx();
   configureVad({ python: pythonOk, ffmpeg: ffmpegOk });
   const vad = await detectSpeech('x.mp4', { duration: 80 });
   const segments = [
@@ -169,6 +232,82 @@ check('⑪ 验收入口：3 段语音（2 处静音）→ 2 个切点，与人�
   const humanCuts = 4;
   assert(Math.abs(aligned.cuts.length - humanCuts) <= 1, `切点=${aligned.cuts.length} 人工=${humanCuts}`);
   return `cuts=${aligned.cuts.length} 人工=${humanCuts}`;
+});
+
+/* ── 内置 ONNX 引擎（普通用户机器的默认路径） ── */
+check('⑫ 内置 ONNX 可用：engine=silero-onnx，语音段落在合成计划上', async () => {
+  resetVad();
+  resetVadOnnx();
+  const { ort, stats } = fakeOrt();
+  configureVadOnnx({ modelPath: MODEL, loadOrt: () => ort, readPcm: fakePcm([{ start: 0.5, end: 2.5 }, { start: 5, end: 7 }], 10) });
+  // Python 与 ffmpeg 都可用，但 ONNX 优先，不该被用到
+  configureVad({ python: pythonOk, ffmpeg: ffmpegOk });
+  const r = await detectSpeech('fake.wav', { engine: 'auto' });
+  assert(r.ok && r.engine === 'silero-onnx', `engine=${r.engine} code=${r.error?.code}`);
+  assert(r.speech.length === 2, `speech=${JSON.stringify(r.speech)}`);
+  assert(Math.abs(r.speech[0].start - 0.45) < 0.12, `首段起点=${r.speech[0].start}`);
+  assert(Math.abs(r.speech[1].end - 7.04) < 0.12, `末段终点=${r.speech[1].end}`);
+  assert(r.duration > 9.9 && r.duration < 10.1, `duration=${r.duration}`);
+  assert(stats.runs > 300, `推理窗口数=${stats.runs}（10s/32ms 应约 313）`);
+  return `engine=silero-onnx speech=${r.speech.length} runs=${stats.runs}`;
+});
+
+check('⑬ 缺 ONNX 运行时：auto 回落 Python 并说明原因，显式指定则如实报错', async () => {
+  resetVad();
+  resetVadOnnx();
+  configureVadOnnx({
+    modelPath: MODEL,
+    loadOrt: () => { throw new Error('gate：缺少 AI 推理运行时能力包'); },
+    readPcm: fakePcm([{ start: 0, end: 5 }], 10),
+  });
+  configureVad({ python: pythonOk, ffmpeg: ffmpegOk });
+  const auto = await detectSpeech('x.mp4', { duration: 80 });
+  assert(auto.ok && auto.engine === 'silero', `engine=${auto.engine} code=${auto.error?.code}`);
+  assert(auto.warnings.some((w) => w.includes('能力包')), `warnings=${JSON.stringify(auto.warnings)}`);
+  const explicit = await detectSpeech('x.mp4', { duration: 80, engine: 'silero-onnx' });
+  assert(!explicit.ok && explicit.error?.code === 'vad_engine_unavailable', `code=${explicit.error?.code}`);
+  return `auto=${auto.engine} explicit=${explicit.error.code}`;
+});
+
+check('⑭ 整段静音：显式 silero-onnx 返回 vad_empty，不假装切出东西', async () => {
+  resetVad();
+  resetVadOnnx();
+  const { ort } = fakeOrt();
+  configureVadOnnx({ modelPath: MODEL, loadOrt: () => ort, readPcm: fakePcm([], 5) });
+  configureVad({ python: pythonOk, ffmpeg: ffmpegOk });
+  const r = await detectSpeech('silence.wav', { engine: 'silero-onnx' });
+  assert(!r.ok && r.error?.code === 'vad_empty', `code=${r.error?.code}`);
+  assert(r.speech.length === 0, '失败却带回语音段');
+  return `code=${r.error.code}`;
+});
+
+check('⑮ probsToSpeech：短静音合并、孤立尖峰丢弃、留白与裁剪', async () => {
+  const probs = new Array(100).fill(0.9);
+  for (let i = 32; i <= 34; i += 1) probs[i] = 0.1; // 96ms 静音 < 350ms → 应被合并
+  const merged = probsToSpeech(probs, 3.2, { minSilence: 0.35, minSpeech: 0.25, pad: 0.03 });
+  assert(merged.length === 1, `短静音没合并：${JSON.stringify(merged)}`);
+  assert(merged[0].start === 0, `起点应裁到 0，实际 ${merged[0].start}`);
+  assert(Math.abs(merged[0].end - 3.2) < 1e-6, `终点应裁到总时长，实际 ${merged[0].end}`);
+
+  const spike = new Array(50).fill(0.02);
+  spike[10] = 0.9; // 32ms 孤立噪声 < 250ms → 丢弃
+  assert(probsToSpeech(spike, 1.6).length === 0, '孤立 32ms 噪声没有被丢弃');
+  assert(probsToSpeech(new Array(10).fill(0.01), 0.32).length === 0, '全静音应返回空');
+  return `merged=${merged.length} spike=0`;
+});
+
+check('⑯ 每步输入必须是「64 样本上文 + 512 样本」= 576（少拼上文会全判静音）', async () => {
+  resetVad();
+  resetVadOnnx();
+  const { ort, stats } = fakeOrt();
+  configureVadOnnx({ modelPath: MODEL, loadOrt: () => ort, readPcm: fakePcm([{ start: 0, end: 2 }], 4) });
+  const r = await detectSpeechOnnx('ctx.wav', {});
+  assert(r.ok, `期望成功：${r.error?.code} ${r.error?.hint}`);
+  assert(stats.inputLens.length > 10, `窗口数=${stats.inputLens.length}`);
+  assert(stats.inputLens.every((len) => len === 576), `窗口长度=${JSON.stringify([...new Set(stats.inputLens)])}`);
+  // 首个窗口的上文是全零（还没有历史），且第 65 个样本开始才是真实音频
+  assert(stats.firstFeeds[0].every((value) => value === 0), `首窗上文非零：${JSON.stringify(stats.firstFeeds[0])}`);
+  return `窗口 ${stats.inputLens.length} 个，长度全部 576`;
 });
 
 /* ── 执行 ── */

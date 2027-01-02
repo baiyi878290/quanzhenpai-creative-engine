@@ -1,0 +1,15 @@
+silero-vad（语音活动检测模型）
+================================
+
+本目录下的 silero_vad.onnx 来自开源项目 snakers4/silero-vad，用于离线语音活动检测
+（判断哪几段真的有人在说话，供「智能切分」把切点落在语音边界上）。
+
+- 项目地址：https://github.com/snakers4/silero-vad
+- 许可：MIT License
+- 文件：silero_vad.onnx（ONNX Runtime 可直接加载的 v5 模型，约 2.2MB）
+- 输入：input[1,512] float32、state[2,1,128] float32、sr 标量 int64
+- 输出：output[1,1] 语音概率、stateN[2,1,128] 下一窗口的循环状态
+
+推理完全在本机进行，不联网、不上传音频。
+Copyright (c) 2020-present Silero Team
+Licensed under the MIT License.

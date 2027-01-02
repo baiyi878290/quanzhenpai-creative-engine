@@ -12016,7 +12016,7 @@
       audioCutDefaults = audioCuts.map((cut) => Object.assign({}, cut));
       renderAudioCuts();
       drawWaveform();
-      $('vdStatus').textContent = `识别到 ${(res.segments || []).length} 句台词，给出 ${audioCuts.length} 个句间切点（本地 faster-whisper），可逐点微调后按切点切分`;
+      $('vdStatus').textContent = `识别到 ${(res.segments || []).length} 句台词，给出 ${audioCuts.length} 个句间切点（本地 faster-whisper），可逐点微调后按切点切分${res.vad && res.vad.note ? `；${res.vad.note}` : ''}`;
     } catch (err) {
       resetAudioCuts();
       $('vdStatus').textContent = '失败：' + (err && err.message ? err.message : String(err));

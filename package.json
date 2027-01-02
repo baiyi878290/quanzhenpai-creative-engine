@@ -1,6 +1,6 @@
 {
   "name": "mcodex",
-  "version": "0.53.0",
+  "version": "0.54.0",
   "private": true,
   "description": "全帧引擎 QuanFrame：多 Agent 编排的编码 Agent（桌面创作套件内置）",
   "type": "module",

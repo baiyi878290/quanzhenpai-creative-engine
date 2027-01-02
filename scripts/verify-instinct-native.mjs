@@ -28,6 +28,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { loadPack } from '../src/pack/loader.ts';
+import { isSkip, skip } from './lib/gate.mjs';
 import { prefetchKnowledge } from '../src/desktop/assistant/prefetch.ts';
 import { routeRole } from '../src/desktop/assistant/route.ts';
 
@@ -103,7 +104,7 @@ function digestDir(root) {
 
 check('镜像一致：源包与 pack/ 的文件集合与内容哈希相同', () => {
   if (!fs.existsSync(sourceRoot)) {
-    return `跳过（未找到源包 ${sourceRoot}）`;
+    return skip(`未找到源包 ${sourceRoot}`);
   }
   const subdirs = ['references', 'agents', 'checklists', 'scripts'];
   const diffs = [];
@@ -231,11 +232,14 @@ check('本能层不脱节：美学/调度问法仍判到岗位，且注入块带
 // ---------------------------------------------------------------- 收尾
 
 const failed = results.filter((r) => !r.ok);
+const skippedCount = results.filter((r) => r.skipped).length;
 for (const r of results) {
-  console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? `  — ${r.detail}` : ''}`);
+  const tag = r.ok ? (r.skipped ? 'SKIP' : 'PASS') : 'FAIL';
+  console.log(`${tag}  ${r.name}${r.detail ? `  — ${r.detail}` : ''}`);
 }
 console.log(
-  `\n${results.length - failed.length}/${results.length} 通过`
+  `\n${results.length - failed.length - skippedCount}/${results.length - skippedCount} 通过`
+  + (skippedCount ? `，跳过 ${skippedCount}` : '')
   + (failed.length ? `，失败：${failed.map((r) => r.name).join('、')}` : ''),
 );
 process.exit(failed.length ? 1 : 0);

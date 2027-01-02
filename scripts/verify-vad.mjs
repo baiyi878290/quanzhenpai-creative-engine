@@ -27,6 +27,7 @@ import {
   resetVad,
 } from '../src/desktop/vadKit.ts';
 import { configureVadOnnx, detectSpeechOnnx, onnxStatus, probsToSpeech, resetVadOnnx } from '../src/desktop/vadOnnx.ts';
+import { runChecks, skip } from './lib/gate.mjs';
 
 const checks = [];
 const results = [];
@@ -345,7 +346,7 @@ check('⑰ 默认运行时是内置 wasm：真模型跑通，且不把纯正弦�
 
 check('⑲ 真语音素材：内置 wasm 必须检出语音段（合成不出来就如实跳过）', async () => {
   const wav = makeSpeechWav();
-  if (!wav) return '本机合成不出语音素材（System.Speech 不可用），如实跳过';
+  if (!wav) return skip('本机合成不出语音素材（System.Speech 不可用）');
   resetVad();
   resetVadOnnx();
   configureVadOnnx({});
@@ -356,11 +357,9 @@ check('⑲ 真语音素材：内置 wasm 必须检出语音段（合成不出来
   return `语音 ${r.speech.length} 段 ${spans}`;
 });
 
-/* ── 执行 ── */
-
 check('⑱ wasm 与原生 onnxruntime-node 逐段结果必须一致（换运行时不许改变结论）', async () => {
   const wav = makeSpeechWav();
-  if (!wav) return '本机合成不出语音素材，如实跳过';
+  if (!wav) return skip('本机合成不出语音素材（System.Speech 不可用）');
   resetVad();
   resetVadOnnx();
   configureVadOnnx({});
@@ -371,7 +370,7 @@ check('⑱ wasm 与原生 onnxruntime-node 逐段结果必须一致（换运行�
   try {
     native = await import('onnxruntime-node');
   } catch {
-    return '本机没有原生运行时，跳过对比（wasm 已在 ⑲ 单独验证）';
+    return skip('本机没有原生运行时，跳过对比（wasm 已在 ⑲ 单独验证）');
   }
   configureVadOnnx({ loadOrt: () => native.default ?? native });
   const viaNative = await detectSpeechOnnx(wav, {});
@@ -382,22 +381,6 @@ check('⑱ wasm 与原生 onnxruntime-node 逐段结果必须一致（换运行�
 });
 
 /* ── 执行 ── */
-for (const item of checks) {
-  try {
-    const detail = await item.fn();
-    results.push({ name: item.name, ok: true });
-    console.log(`PASS  ${item.name}${detail ? `  ${detail}` : ''}`);
-  } catch (err) {
-    results.push({ name: item.name, ok: false });
-    console.log(`FAIL  ${item.name}  ${err.message}`);
-  }
-}
+const summary = await runChecks(checks);
 resetVad();
-
-const passed = results.filter((item) => item.ok).length;
-console.log('');
-console.log(`${passed}/${results.length} 通过`);
-if (passed !== results.length) {
-  console.log(`失败项：${results.filter((item) => !item.ok).map((item) => item.name).join(' / ')}`);
-  process.exitCode = 1;
-}
+if (summary.failed.length) process.exitCode = 1;

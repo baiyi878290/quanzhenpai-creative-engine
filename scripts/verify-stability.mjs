@@ -24,6 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { configureThumbs, ensureThumb, thumbStats } from '../src/desktop/thumbCache.ts';
 import { configureVadOnnx, detectSpeechOnnx, resetVadOnnx } from '../src/desktop/vadOnnx.ts';
+import { runChecks, skip } from './lib/gate.mjs';
 
 const checks = [];
 const results = [];
@@ -151,7 +152,7 @@ check('④ 源图内容改变后缓存失效，产物哈希必须变化', async 
 /* ── ⑤ 真实 VAD 同素材 5 次：逐位一致 ── */
 check('⑤ 真实 VAD（wasm）同一素材跑 5 次：语音段逐位一致', async () => {
   const wav = makeSpeechWav();
-  if (!wav) return { skip: true, detail: '本机合成不出语音素材（System.Speech 不可用）' };
+  if (!wav) return skip('本机合成不出语音素材（System.Speech 不可用）');
   resetVadOnnx();
   configureVadOnnx({});
   const keys = [];
@@ -223,7 +224,7 @@ check('⑦ 切换模型路径必须重建会话（不许复用旧模型）', asy
 /* ── ⑧ 连续调用内存受控 ── */
 check('⑧ 连续 20 次 VAD：RSS 增长受控', async () => {
   const wav = makeSpeechWav();
-  if (!wav) return { skip: true, detail: '本机合成不出语音素材（System.Speech 不可用）' };
+  if (!wav) return skip('本机合成不出语音素材（System.Speech 不可用）');
   resetVadOnnx();
   configureVadOnnx({});
   await detectSpeechOnnx(wav, {}); // 预热，排除首次建模开销
@@ -239,19 +240,6 @@ check('⑧ 连续 20 次 VAD：RSS 增长受控', async () => {
 });
 
 /* ── 执行 ── */
-console.log(`运行时稳定性门禁（真实二进制）：${checks.length} 条\n`);
-let failed = 0;
-for (const item of checks) {
-  try {
-    const detail = await item.fn();
-    results.push({ name: item.name, ok: true, detail });
-    console.log(`PASS ${item.name}\n     ${detail}`);
-  } catch (err) {
-    failed += 1;
-    results.push({ name: item.name, ok: false, detail: err.message });
-    console.log(`FAIL ${item.name}\n     ${err.message}`);
-  }
-}
-console.log(`\n${checks.length - failed}/${checks.length} 通过`);
+const summary = await runChecks(checks, { label: '运行时稳定性门禁（真实二进制）' });
 fs.rmSync(WORK, { recursive: true, force: true });
-if (failed) process.exit(1);
+if (summary.failed.length) process.exit(1);

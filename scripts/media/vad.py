@@ -12,8 +12,10 @@ Silero VAD 脚本（MIT 许可，onnxruntime 后端，不需要 torch）
 """
 import argparse
 import json
+import os
 import subprocess
 import sys
+import tempfile
 
 
 def fail(code, hint):
@@ -49,8 +51,14 @@ def main():
 
     # silero 6.x 自带的 read_audio 需要 torchaudio/torchcodec（两个都是几百 MB 的重依赖）。
     # 这里改成「ffmpeg 转 16k 单声道 wav + 标准库 wave 解码 + torch 张量」，不引入额外依赖。
-    wav_path = args.input + ".16k.wav"
+    # 临时文件必须每次唯一：同一素材并发跑多路时，固定文件名会被另一路删掉/覆盖，
+    # 实测表现为「音频解码失败：No such file or directory」。放系统临时目录，也不写进用户素材目录。
+    handle_fd = -1
+    wav_path = ""
     try:
+        handle_fd, wav_path = tempfile.mkstemp(prefix="qf-vad-", suffix=".16k.wav")
+        os.close(handle_fd)
+        handle_fd = -1
         proc = subprocess.run(
             ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", args.input,
              "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", wav_path],
@@ -74,10 +82,10 @@ def main():
         fail("vad_decode_failed", "音频解码失败：%s" % exc)
         return
     finally:
+        # 临时文件只在本次进程内有效：删掉自己这一份，不碰别人的
         try:
-            import os
-
-            os.remove(wav_path)
+            if wav_path:
+                os.remove(wav_path)
         except Exception:
             pass
 

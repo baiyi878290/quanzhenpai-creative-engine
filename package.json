@@ -98,7 +98,8 @@
     "verify:quanzai-mcp-shell": "node scripts/verify-quanzai-mcp-shell.mjs",
     "verify:quanzai-p4": "tsx scripts/verify-quanzai-p4.mjs",
     "verify:quanzai-p4-shell": "node scripts/verify-quanzai-p4-shell.mjs",
-    "verify:quanzai-plugins": "tsx scripts/verify-quanzai-plugins.mjs"
+    "verify:quanzai-plugins": "tsx scripts/verify-quanzai-plugins.mjs",
+    "stress:cards": "tsx scripts/stress-cards.mjs"
   },
   "build": {
     "appId": "com.mcodex.desktop",

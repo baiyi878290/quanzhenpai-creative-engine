@@ -94,7 +94,7 @@ const RULES: Rule[] = [
     action: 'timeline.setClipDuration',
     desc: '修改某个镜头的时长（秒）',
     example: '把第3镜时长改成 2.5 秒',
-    match: /(时长|改成|调整为)/,
+    match: /时长[^。！？]{0,10}(改成|调整为|调到|设为|变成)|(改成|调整为|调到|设为)[^。！？]{0,10}时长/,
     build: (text) => ({ shot: shotOf(text), duration: secondsOf(text) }),
   },
   {

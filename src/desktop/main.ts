@@ -19,6 +19,9 @@ import { c, type IO } from '../tui.js';
 import type { AgentTool, ToolContext } from '../tools/types.js';
 import { ProjectStore } from './store.js';
 import { runMediaKit } from './mediaKit.js';
+// 语音识别引擎统一走 asrKit：模型定位与执行顺序只保留一份实现
+import { configureAsr, pickModelDir } from './asrKit.js';
+import { configureOtio } from './otio.js';
 import { runEditKit } from './editProject.js';
 import { createNotifier } from './notify.js';
 import {
@@ -3685,11 +3688,7 @@ function asrModelDir(): string {
     appPath: app.getAppPath(),
     legacySubdir: 'asr',
   });
-  return (
-    candidates.find((dir) => {
-      try { return fs.existsSync(path.join(dir, 'model.bin')); } catch { return false; }
-    }) || ''
-  );
+  return pickModelDir(candidates);
 }
 
 /** 内置兜底音色（离线或未装 edge-tts 时使用），含哈萨克语 / 蒙古语 / 朝鲜语 */
@@ -3943,6 +3942,64 @@ ipcMain.handle(
     return result;
   },
 );
+
+/* ── OpenTimelineIO：Python 子进程桥 ──
+   未装 opentimelineio 时 editProject 会自动回落原生解析，不会因此读不了工程。 */
+configureOtio(
+  (args, timeoutMs) =>
+    new Promise((resolve) => {
+      const head = String(args[0] || '');
+      // 两种调用形态：`python -c "..."`（探测）与 `python <脚本> --input ...`（执行）。
+      // 前者首参是选项，不能当成脚本路径去补 resources/media 前缀，否则探测永远失败、OTIO 永远用不上。
+      const isOption = head.startsWith('-');
+      const scriptArg = isOption
+        ? ''
+        : fs.existsSync(head)
+          ? head
+          : path.join(process.resourcesPath || '', 'media', path.basename(head));
+      const finalArgs = isOption ? args : [scriptArg, ...args.slice(1)];
+      let settled = false;
+      let stdout = '';
+      let stderr = '';
+      const finish = (payload: { ok: boolean; stdout: string; error?: string }): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(payload);
+      };
+      const child = spawn('python', finalArgs, {
+        windowsHide: true,
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+      });
+      const timer = setTimeout(() => {
+        try { child.kill() } catch { /* 进程可能已退出 */ }
+        finish({ ok: false, stdout, error: `OTIO 执行超时（${timeoutMs}ms）` });
+      }, timeoutMs);
+      child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8') });
+      child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8') });
+      child.on('error', (err) => finish({ ok: false, stdout, error: `无法启动 python：${err.message}` }));
+      child.on('close', (code) => finish({
+        ok: code === 0,
+        stdout,
+        error: code === 0 ? undefined : (stderr || stdout).slice(-400) || `python 退出码 ${code}`,
+      }));
+    }),
+);
+
+/* ── 统一 ASR：把本地 faster-whisper 通道交给 asrKit，工具层与界面共用同一条链路 ──
+   注入而非写死：asrKit 不依赖 Electron，模型定位（能力包/内置/开发态）与 Python 执行留在主进程。 */
+configureAsr({
+  modelDir: asrModelDir,
+  fasterWhisper: async (input, outSrt, model, language) => {
+    const res = await spawnPython(
+      mediaScript('asr.py'),
+      ['--input', input, '--out', outSrt, '--model', model, '--language', language],
+      'audio:log',
+      { send: () => {} },
+    );
+    return { ok: res.ok, logs: [String(res.output || '').slice(-400)] };
+  },
+});
 
 ipcMain.handle(
   'asr:run',
@@ -5216,7 +5273,8 @@ async function mediaKitRun(payload: Record<string, unknown>): Promise<unknown> {
       error: { code: 'root_outside_projects', hint: '音视频处理只能作用于项目目录内的文件' },
     };
   }
-  return runMediaKit({ ...payload, root });
+  // dataDir 一并下发：whisper 模型默认从 <数据目录>/models/whisper 自动发现
+  return runMediaKit({ ...payload, root, dataDir: dataDir() });
 }
 
 /** 助手工具侧的媒体调用：与 IPC 同一条实现，统一回 JSON 文本 */

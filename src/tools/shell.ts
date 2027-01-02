@@ -60,7 +60,7 @@ export const runShellTool: AgentTool = {
     function: {
       name: 'run_shell',
       description:
-        '在工作区根目录执行 shell 命令（Windows 为 PowerShell），返回 exit code 与合并后的输出。用于跑测试、构建、查看状态。',
+        '在工作区根目录执行 shell 命令，返回 exit code 与合并后的输出。用于跑测试、构建、查看状态。Windows 下由 cmd.exe 执行（不是 PowerShell），管道、重定向、变量用 cmd 语法；需要 PowerShell 时显式写 powershell -Command "..."。',
       parameters: {
         type: 'object',
         properties: {

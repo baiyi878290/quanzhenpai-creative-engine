@@ -17,6 +17,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { hasFfmpeg } from './mediaKit.js';
+// OTIO 优先解析（未装 opentimelineio 时自动回落下面的原生解析）
+import { readWithOtio, writeOtioFile, detectOtio, otioCanRead, type OtioUnreadable } from './otio.js';
 
 export interface EditKitIssue {
   code: string;
@@ -633,14 +635,130 @@ export function parseTimelineFile(
 
 /* ── 算子：读时间线 ── */
 
-function opReadTimeline(root: string, payload: Record<string, unknown>, variant: string): EditKitResult {
+/**
+ * 原生解析不认识的字段：宁可如实列出来，也不要让模型以为「全都读到了」。
+ * 只统计能在文本里稳定识别的（转场/备注/变速/特效/标记），不做语义猜测。
+ */
+function nativeUnreadable(format: EditFormat, text: string): OtioUnreadable[] {
+  const out: OtioUnreadable[] = [];
+  if (format === 'edl') {
+    // CMX3600 的叠化事件形如 `003  AX  V  D  025  00:00:...`：事件码 D 是第 4 列，后面跟转场帧数
+    const transitions = (text.match(/^\d{3,6}\s+\S+\s+\S+\s+D\s+\d+\s/gm) || []).length;
+    if (transitions) out.push({ field: 'transitions', count: transitions, reason: 'EDL 的 D（叠化）事件未纳入统一模型' });
+    const comments = (text.match(/^\*\s+/gm) || []).length;
+    if (comments) out.push({ field: 'comments', count: comments, reason: 'EDL 备注行（* 开头）未纳入统一模型' });
+    const motion = (text.match(/\bM2\s+/g) || []).length;
+    if (motion) out.push({ field: 'motion', count: motion, reason: '变速（M2 运动内存）未纳入统一模型' });
+  }
+  if (format === 'fcpxml') {
+    const effects = (text.match(/<effect\b/gi) || []).length;
+    if (effects) out.push({ field: 'effects', count: effects, reason: 'FCPXML effect 节点未纳入统一模型' });
+    const transitions = (text.match(/<transition\b/gi) || []).length;
+    if (transitions) out.push({ field: 'transitions', count: transitions, reason: 'FCPXML transition 节点未纳入统一模型' });
+    const markers = (text.match(/<marker\b/gi) || []).length;
+    if (markers) out.push({ field: 'markers', count: markers, reason: 'FCPXML marker 未纳入统一模型' });
+  }
+  return out;
+}
+
+/**
+ * 读时间线：OTIO 优先，原生解析兜底。
+ *
+ * OTIO 能读的是 EDL / FCPXML / .otio（行业标准格式）；达芬奇 JSON 与 SRT 仍走原生解析
+ * （OTIO 对这两类没有稳定适配器，硬塞进去只会多做一次格式转换）。
+ *
+ * 帧率绝不猜：EDL 与 OTIO 都可能读不到帧率，这时返回 fps_required 让调用方显式给，
+ * 因为按 25 折算 23.976 的素材，出来的每一帧时间码都是错的。
+ */
+async function opReadTimeline(root: string, payload: Record<string, unknown>, variant: string): Promise<EditKitResult> {
   const input = inputFile(root, payload.file, '时间线');
   if (!input.abs) return fail(input.error!.code, input.error!.hint);
   const read = readTextFile(input.abs);
   if (read.text === undefined) return fail(read.error!.code, read.error!.hint);
   const fpsOverride = Number(payload.fps) > 0 ? Number(payload.fps) : undefined;
+  const ext = path.extname(input.abs).toLowerCase();
+  const warnings: string[] = [];
+
+  const xmlIsFcpxml = ext === '.xml' && /<fcpxml\b/i.test(read.text);
+  const suffixExt = xmlIsFcpxml ? '.fcpxml' : ext;
+  // 注意：OTIO 核心包只带 .otio 适配器，EDL/FCPXML 要装插件包（实测 0.18.1 上 True）。
+  // 所以"能 import"不等于"能读这个格式"，这里按实际支持的扩展名判断，缺适配器就回落原生并在 notes 里说明。
+  const status = await detectOtio();
+  // EDL 且没显式给 fps 时不走 OTIO：OTIO 的 CMX3600 适配器会把无帧率 EDL 一律按 24fps 算，
+  // 实测同一份 25fps EDL 在两条链路上得到 192 帧 vs 200 帧——这正是"自猜"。
+  // 这种情况交给原生解析（它能从 FCM 头读到真实帧率），读不到就报 fps_required。
+  const edlNeedsFps = suffixExt === '.edl' && !fpsOverride;
+  // FCPXML 不走 OTIO：实测 OTIO 的 FCPXML 适配器会把没有素材引用的 generator/title 片段丢掉
+  // （同一份工程：内置解析 2 个片段 → OTIO 1 个），这属于"静默少读"，比多写一套适配更危险。
+  const isFcpxml = suffixExt === '.fcpxml';
+  const otioEligible = otioCanRead(status, suffixExt) && !edlNeedsFps && !isFcpxml;
+  if (!otioEligible) {
+    if (isFcpxml) {
+      warnings.push('OTIO 未参与解析：FCPXML 用内置解析（OTIO 会丢掉无素材引用的 generator/title 片段）');
+    } else if (edlNeedsFps && otioCanRead(status, suffixExt)) {
+      warnings.push('OTIO 未参与解析：EDL 没有显式给 fps，改用原生解析（OTIO 会把无帧率 EDL 当 24fps）');
+    } else if (status.ok) {
+      warnings.push(
+        `OTIO 未参与解析：已装 ${status.version || 'OpenTimelineIO'}，但不支持 .${suffixExt.replace('.', '') || '未知'}（EDL/FCPXML 需另装 otio-cmx3600-adapter / otio-fcpx-xml-adapter）`,
+      );
+    } else {
+      warnings.push(`OTIO 未参与解析：${status.reason}`);
+    }
+  }
+  if (suffixExt === '.otio' && !otioEligible) {
+    return fail('otio_missing', status.ok ? `OTIO 无法读取 .otio：${status.reason}` : status.reason);
+  }
+
+  if (otioEligible) {
+    const otio = await readWithOtio(input.abs, { fps: fpsOverride });
+    if (otio.ok && otio.timeline) {
+      const timeline = otio.timeline;
+      if (!(timeline.fps > 0)) {
+        if (variant === 'loose') {
+          warnings.push('工程文件里没有帧率信息');
+        } else {
+          return fail('fps_required', '这个工程文件里没有帧率信息，请显式传 fps（例如 25 / 23.976）——按默认值折算会让时间码全错');
+        }
+      }
+      const fps = timeline.fps > 0 ? timeline.fps : fpsOverride || 0;
+      const clipCount = timeline.tracks.reduce((sum, track) => sum + track.clips.length, 0);
+      // 交付 .otio：只有明确要求时才写，读操作不该偷偷在项目里生成文件
+      let otioFile: string | null = null;
+      if (payload.exportOtio === true) {
+        const outDir = path.join(root, 'exports');
+        const target = path.join(outDir, `${path.basename(input.abs, ext)}.otio`);
+        const written = await writeOtioFile(input.abs, target);
+        if (written.ok) otioFile = relPath(root, target);
+        else warnings.push(`.otio 未产出：${written.error?.hint || '写出失败'}`);
+      }
+      return {
+        ok: true,
+        data: {
+          op: 'read_timeline',
+          variant: variant === 'loose' ? 'loose' : 'default',
+          engine: 'otio',
+          file: relPath(root, input.abs),
+          format: ext === '.otio' ? 'otio' : ext.replace('.', '') || 'otio',
+          fps,
+          durationFrames: timeline.durationFrames,
+          durationSeconds: fps > 0 ? Number((timeline.durationFrames / fps).toFixed(3)) : null,
+          trackCount: timeline.tracks.length,
+          clipCount,
+          tracks: timeline.tracks,
+          unreadable: timeline.unreadable,
+          otioVersion: timeline.otioVersion,
+          ...(otioFile ? { otioFile } : {}),
+          notes: warnings,
+        },
+      };
+    }
+    // OTIO 读不了：.otio 只能靠它，其余格式回落原生解析
+    warnings.push(`OTIO 未参与解析：${otio.error?.hint || '未知原因'}`);
+    if (ext === '.otio') return fail(otio.error?.code || 'otio_failed', otio.error?.hint || '.otio 文件需要 OpenTimelineIO 才能读取');
+  }
+
   const parsed = parseTimelineFile(input.abs, read.text, { fps: fpsOverride, loose: variant === 'loose' });
-  const notes = [...parsed.notes];
+  const notes = [...parsed.notes, ...warnings];
   if (parsed.error) {
     if (variant !== 'loose') return fail(parsed.error.code, parsed.error.hint);
     // loose 档：解析不出来不算失败，但必须如实说「一条都没读到」，不能编造片段
@@ -649,14 +767,22 @@ function opReadTimeline(root: string, payload: Record<string, unknown>, variant:
       data: {
         op: 'read_timeline',
         variant: 'loose',
+        engine: 'native',
         file: relPath(root, input.abs),
         format: parsed.format ?? null,
-        fps: fpsOverride ?? 25,
+        fps: fpsOverride ?? 0,
         durationFrames: 0,
         tracks: [],
+        unreadable: [],
         notes: [...notes, `宽松解析仍失败：${parsed.error.hint}`],
       },
     };
+  }
+  // EDL 帧率必须显式给：全崽在 2027-01-02 问询里明确要求「绝不自猜」。
+  // 但 FCM 头或注释里已声明帧率的 EDL 不算自猜，那种情况解析器能读到真实值，不拦。
+  const edlDeclaresRate = /^FCM:/im.test(read.text) || /\b\d{2}(?:\.\d+)?\s*fps\b/i.test(read.text);
+  if (parsed.format === 'edl' && !fpsOverride && !edlDeclaresRate && variant !== 'loose') {
+    return fail('fps_required', '这条 EDL 没有声明帧率（无 FCM 头），请显式传 fps（例如 25 / 23.976）——按默认值折算会让时间码全错');
   }
   const timeline = parsed.timeline!;
   const clipCount = timeline.tracks.reduce((sum, track) => sum + track.clips.length, 0);
@@ -665,6 +791,7 @@ function opReadTimeline(root: string, payload: Record<string, unknown>, variant:
     data: {
       op: 'read_timeline',
       variant: variant === 'loose' ? 'loose' : 'default',
+      engine: 'native',
       file: relPath(root, input.abs),
       format: parsed.format,
       fps: timeline.fps,
@@ -673,6 +800,7 @@ function opReadTimeline(root: string, payload: Record<string, unknown>, variant:
       trackCount: timeline.tracks.length,
       clipCount,
       tracks: timeline.tracks,
+      unreadable: nativeUnreadable(parsed.format as EditFormat, read.text),
       notes,
     },
   };
@@ -942,7 +1070,7 @@ export async function runEditKit(payload: Record<string, unknown>): Promise<Edit
   const variant = String(payload?.variant ?? 'default');
   try {
     return op === 'read_timeline'
-      ? opReadTimeline(root, payload, variant)
+      ? await opReadTimeline(root, payload, variant)
       : await opWriteDelivery(root, payload, variant);
   } catch (err) {
     return fail('exception', `${op} 执行异常：${(err as Error).message}`);

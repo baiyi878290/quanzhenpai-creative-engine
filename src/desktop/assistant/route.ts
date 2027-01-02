@@ -242,6 +242,19 @@ const CAPABILITY_WORDS: ReadonlyArray<{ group: CapabilityGroup; words: readonly 
   },
 ];
 
+/**
+ * 需要正则的能力语汇：口语里夹数字或空格时纯词表匹配会漏。
+ * 实测两例（门禁 verify:tool-surface 里就是这两条）：
+ *   「帮我抽 4 帧看看画面」——「抽」「4」「帧」之间都有空格，词表里的「抽帧」匹配不上，
+ *   结果只挂了视觉工具、没挂 media_extract_frames，抽帧这一步直接做不了；
+ *   「把第2镜改成3秒」——镜号带数字，词表里的「镜号」「第几个镜」都匹配不上，
+ *   字段级写入 board_patch 不会挂载。
+ */
+const CAPABILITY_PATTERNS: ReadonlyArray<{ group: CapabilityGroup; pattern: RegExp }> = [
+  { group: 'media', pattern: /[抽截]\s*[0-9一两二三四五六七八九十]*\s*帧/ },
+  { group: 'board', pattern: /第\s*[0-9]+\s*(?:个)?\s*镜/ },
+];
+
 /** 总览性问法：这些句子的「答案」就是能力清单，必须全量挂载 */
 const OVERVIEW_WORDS = [
   '你能做什么', '你会做什么', '能做什么', '能干什么', '会干什么', '有什么能力', '有哪些能力',
@@ -268,6 +281,9 @@ export function capabilityIntent(text: string): CapabilityPick {
   const groups: CapabilityGroup[] = [];
   for (const item of CAPABILITY_WORDS) {
     if (item.words.some((word) => word && input.includes(word))) groups.push(item.group);
+  }
+  for (const item of CAPABILITY_PATTERNS) {
+    if (item.pattern.test(input) && !groups.includes(item.group)) groups.push(item.group);
   }
   return { groups, overview: false };
 }

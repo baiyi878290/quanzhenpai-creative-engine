@@ -128,6 +128,18 @@ registerCapability({
 });
 
 registerCapability({
+  id: 'media.transcribe',
+  title: '语音转字幕（faster-whisper 优先 / whisper.cpp 兜底）',
+  when: '要把音频或视频里的说话内容变成带时间码的 SRT 时用',
+  tier: 2,
+  requires: [],
+  // 转写耗时随素材时长线性增长，这里给足预算；底层还有 30 分钟的硬上限
+  timeoutMs: 900_000,
+  run: (args, ctx) => callMedia(ctx, { op: 'transcribe', ...args }),
+  fallbacks: [],
+});
+
+registerCapability({
   id: 'media.make_srt',
   title: '生成 SRT 字幕',
   when: '要把分镜台词（board.json）或一段纯文本变成标准 SRT 时用',
@@ -376,15 +388,18 @@ export const mediaMakeSrtTool: AgentTool = {
       name: 'media_make_srt',
       description: [
         '生成标准 SRT 字幕文件（时间码 hh:mm:ss,mmm），落到项目 exports/。',
-        '两个来源：source=board 读 board.json 的 dialogue，按每镜 seconds 累计时间轴；',
-        'source=text 把 text 里每行当一句，按语速（charsPerSecond，默认 4.5）折算时长。',
+        '三个来源：source=board 读 board.json 的 dialogue，按每镜 seconds 累计时间轴；',
+        'source=text 把 text 里每行当一句，按语速（charsPerSecond，默认 4.5）折算时长；',
+        'source=asr 对 file 做语音识别自动出时间轴（内部走 media_transcribe，同一套引擎回落）。',
         '什么时候该用：要交付字幕、或者要接着用 media_subtitle_burn 烧进画面。',
       ].join(''),
       parameters: {
         type: 'object',
         properties: {
-          source: { type: 'string', enum: ['board', 'text'], description: '台词来源，默认 board' },
+          source: { type: 'string', enum: ['board', 'text', 'asr'], description: '台词来源，默认 board' },
           text: { type: 'string', description: 'source=text 时的台词，一行一句' },
+          file: { type: 'string', description: 'source=asr 时要识别的音频或视频文件' },
+          language: { type: 'string', description: 'source=asr 时的语言代码，默认 auto' },
           boardFile: { type: 'string', description: '可选：分镜表路径，默认 board.json' },
           name: { type: 'string', description: '可选：产物文件名，默认 subtitle.srt' },
           charsPerSecond: { type: 'number', description: '可选：语速，默认 4.5 字/秒' },
@@ -396,6 +411,22 @@ export const mediaMakeSrtTool: AgentTool = {
   risk: () => 'Agent 要在项目 exports/ 生成字幕文件',
   async run(args, ctx) {
     if (!ctx.mediaKit) return NO_BRIDGE;
+    // source=asr：不在这里重复实现，直接交给 media.transcribe 走同一套引擎回落
+    if (args.source === 'asr') {
+      const file = projectPath(ctx, String(args.file || ''));
+      if (!file) return 'source=asr 时必须给 file（要识别的音频或视频）';
+      const asr = await runCapability(
+        'media.transcribe',
+        {
+          file,
+          ...(typeof args.language === 'string' ? { language: args.language } : {}),
+          ...(args.name ? { name: String(args.name) } : {}),
+          ...(args.outDir ? { outDir: projectPath(ctx, args.outDir, 'rw') } : {}),
+        },
+        capContext(ctx),
+      );
+      return render('语音转字幕', asr, ctx.maxOutput);
+    }
     const payload: Record<string, unknown> = {
       source: args.source === 'text' ? 'text' : 'board',
       ...(typeof args.text === 'string' ? { text: args.text } : {}),
@@ -486,12 +517,59 @@ export const mediaExportProresTool: AgentTool = {
   },
 };
 
+export const mediaTranscribeTool: AgentTool = {
+  schema: {
+    type: 'function',
+    function: {
+      name: 'media_transcribe',
+      description: [
+        '对音频或视频做语音识别，产出带时间码的 SRT 字幕，落到项目 exports/。',
+        '引擎顺序：本地 faster-whisper 优先（装了 asr 能力包时），不可用时回落 whisper.cpp；',
+        '两个引擎都没有时返回安装指引，不会假装成功。',
+        '什么时候该用：用户说「给这段配上字幕」「听一下这段录音说了什么」，或要基于台词做剪辑。',
+        '只要把已有台词排成 SRT，用 media_make_srt（source=board 或 text）。',
+      ].join(''),
+      parameters: {
+        type: 'object',
+        properties: {
+          file: { type: 'string', description: '音频或视频文件路径（项目内相对路径或绝对路径）' },
+          language: { type: 'string', description: '语言代码，如 zh / en；默认 auto 自动判定' },
+          engine: {
+            type: 'string',
+            enum: ['auto', 'faster-whisper', 'whisper.cpp'],
+            description: '可选：指定引擎，默认 auto（faster-whisper 优先，失败回落 whisper.cpp）',
+          },
+          name: { type: 'string', description: '可选：产物文件名，默认 subtitle.srt' },
+          outDir: { type: 'string', description: '可选：输出目录（必须在项目内），默认 exports' },
+        },
+        required: ['file'],
+      },
+    },
+  },
+  risk: () => 'Agent 要跑本地语音识别并在项目 exports/ 写字幕文件',
+  async run(args, ctx) {
+    if (!ctx.mediaKit) return NO_BRIDGE;
+    const file = projectPath(ctx, String(args.file || ''));
+    if (!file) return '没有给要识别的文件';
+    const payload: Record<string, unknown> = {
+      file,
+      ...(typeof args.language === 'string' ? { language: args.language } : {}),
+      ...(typeof args.engine === 'string' ? { engine: String(args.engine) } : {}),
+      ...(args.name ? { name: String(args.name) } : {}),
+      ...(args.outDir ? { outDir: projectPath(ctx, args.outDir, 'rw') } : {}),
+    };
+    const result = await runCapability('media.transcribe', payload, capContext(ctx));
+    return render('语音转字幕', result, ctx.maxOutput);
+  },
+};
+
 export const MEDIA_TOOLS: AgentTool[] = [
   mediaProbeTool,
   mediaExtractFramesTool,
   mediaConcatTool,
   mediaSubtitleBurnTool,
   mediaMakeSrtTool,
+  mediaTranscribeTool,
   mediaLoudnormTool,
   mediaExportProresTool,
 ];

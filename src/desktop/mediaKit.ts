@@ -12,7 +12,10 @@
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+// 语音识别引擎选择（faster-whisper 优先 / whisper.cpp 兜底）统一在 asrKit，避免两套定位逻辑各写一遍
+import { configureAsr, transcribe } from './asrKit.js';
 
 export interface MediaKitIssue {
   code: string;
@@ -733,9 +736,80 @@ async function opExportProres(root: string, payload: Record<string, unknown>, va
   };
 }
 
+
+/* ── 字幕转写（引擎选择与执行都交给 asrKit，这里只负责落盘与返回值） ── */
+
+/**
+ * 每进程只注入一次：把 mediaKit 的 ffmpeg 抽取与进程执行器交给 asrKit。
+ * 放懒加载而不是模块顶层，是因为 runProc 需要先拿到默认的 ffmpeg 路径解析结果。
+ */
+let asrWired = false;
+function wireAsr(): void {
+  if (asrWired) return;
+  asrWired = true;
+  configureAsr({
+    extractAudio: (input, wav) =>
+      runProc('ffmpeg', ['-y', '-i', input, '-vn', '-ac', '1', '-ar', '16000', wav], 300_000),
+    runProc: (bin, args, timeoutMs) => runProc(bin, args, timeoutMs),
+  });
+}
+
+/**
+ * 语音转字幕：引擎顺序与失败回落由 asrKit 决定（faster-whisper 优先，whisper.cpp 兜底），
+ * 这里只把拿到的时间轴渲染成 SRT 并返回消息给模型。
+ */
+async function opTranscribe(root: string, payload: Record<string, unknown>): Promise<MediaKitResult> {
+  const input = inputFile(root, payload.file);
+  if (input.error) return { ok: false, error: input.error };
+  const out = outputDir(root, payload.outDir);
+  if (out.error) return { ok: false, error: out.error };
+  const name = safeName(payload.name, 'subtitle');
+  const srtName = name.toLowerCase().endsWith('.srt') ? name : `${name}.srt`;
+  const srtAbs = path.join(out.dir as string, srtName);
+  const language = String(payload.language ?? 'auto').trim() || 'auto';
+  const engine = (['auto', 'faster-whisper', 'whisper.cpp'] as const).find((item) => item === payload.engine) ?? 'auto';
+
+  wireAsr();
+  const result = await transcribe(input.abs as string, {
+    language,
+    engine,
+    dataDir: typeof payload.dataDir === 'string' ? payload.dataDir : undefined,
+  });
+  if (!result.ok) {
+    const hint = result.error?.hint || '语音识别失败';
+    const extra = result.warnings.length ? `｜已尝试：${result.warnings.join('；')}` : '';
+    return fail(result.error?.code || 'asr_failed', `${hint}${extra}`);
+  }
+
+  fs.writeFileSync(srtAbs, renderSrt(result.cues), 'utf8');
+  return {
+    ok: true,
+    data: {
+      ...fileEntry(root, srtAbs),
+      op: 'transcribe',
+      engine: result.engine,
+      cues: result.cues.length,
+      language,
+      firstCue: result.cues[0],
+      lastCue: result.cues[result.cues.length - 1],
+      // 回落原因原样带回：模型据此能说清"为什么这次用了兜底引擎"
+      warnings: result.warnings,
+    },
+  };
+}
+
 /* ── 统一入口 ── */
 
-const OPS = new Set(['probe', 'extract_frames', 'concat', 'subtitle_burn', 'make_srt', 'loudnorm', 'export_prores']);
+const OPS = new Set([
+  'probe',
+  'extract_frames',
+  'concat',
+  'subtitle_burn',
+  'make_srt',
+  'transcribe',
+  'loudnorm',
+  'export_prores',
+]);
 
 /**
  * 主进程统一入口：payload = { op, root, variant?, ...参数 }
@@ -762,6 +836,8 @@ export async function runMediaKit(payload: Record<string, unknown>): Promise<Med
         return await opSubtitleBurn(root, payload, variant);
       case 'make_srt':
         return await opMakeSrt(root, payload, variant);
+      case 'transcribe':
+        return await opTranscribe(root, payload);
       case 'loudnorm':
         return await opLoudnorm(root, payload, variant);
       case 'export_prores':

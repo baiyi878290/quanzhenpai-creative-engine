@@ -113,7 +113,11 @@ export const editReadTimelineTool: AgentTool = {
       name: 'edit_read_timeline',
       description: [
         '读剪辑工程的真实结构（文件级解析，不用打开剪辑软件）：fps、总帧数、每条轨道、每个片段的入点/出点/时长/起始帧。',
-        '支持四种格式：EDL（CMX3600）、FCPXML、达芬奇导出的 timeline JSON、SRT（每条字幕算一个字幕轨的片段）。',
+        '支持：OTIO(.otio) / EDL（CMX3600）/ FCPXML / 达芬奇 timeline JSON / SRT（每条字幕算一个字幕轨片段）。',
+        '装了 opentimelineio 时 EDL/FCPXML/.otio 走 OTIO 行业标准解析（engine=otio），没装则用内置解析（engine=native）。',
+        '返回里的 unreadable[] 是本次「读到但没纳入统一模型」的字段（转场/特效/标记/嵌套堆栈），据此判断信息是否够用，',
+        '不要因为字段不在 tracks 里就断定原文件没有。',
+        'EDL 不含帧率：必须显式传 fps，否则返回 fps_required（按默认值折算会让时间码全错，这里不做猜测）。',
         '什么时候该用：用户说「这版剪辑多少帧」「第 3 个镜头在哪」「对一下字幕和画面的时间码」；',
         '或要把工程交给下游（写交付包、对时长、核帧率）之前先读清楚。只读，不改任何文件。',
         '解析失败会指到具体行号或字段，别自己猜时间码。',
@@ -121,8 +125,12 @@ export const editReadTimelineTool: AgentTool = {
       parameters: {
         type: 'object',
         properties: {
-          file: { type: 'string', description: '项目内的工程文件路径，如 exports/timeline.edl、edit/cut.fcpxml、assets/sub.srt' },
-          fps: { type: 'number', description: '可选：EDL/SRT 不含帧率时用来覆盖（如 23.976 / 25 / 29.97 / 30）' },
+          file: { type: 'string', description: '项目内的工程文件路径，如 exports/timeline.edl、edit/cut.fcpxml、edit/timeline.otio、assets/sub.srt' },
+          fps: { type: 'number', description: 'EDL 必填；SRT 可选。如 23.976 / 25 / 29.97 / 30' },
+          exportOtio: {
+            type: 'boolean',
+            description: '可选：同时把工程转成 exports/<同名>.otio 交付（需要本机装了 opentimelineio）',
+          },
         },
         required: ['file'],
       },
@@ -134,6 +142,7 @@ export const editReadTimelineTool: AgentTool = {
     const payload: Record<string, unknown> = {
       file,
       ...(Number(args.fps) > 0 ? { fps: Number(args.fps) } : {}),
+      ...(args.exportOtio === true ? { exportOtio: true } : {}),
     };
     const result = await runCapability('edit.read_timeline', payload, capContext(ctx));
     return render(`读工程 ${path.basename(file)}`, result, ctx.maxOutput);

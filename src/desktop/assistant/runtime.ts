@@ -168,6 +168,25 @@ export class AssistantRuntime {
     return this.memoryStore;
   }
 
+  /**
+   * 工具面留痕：每轮把「实际挂了哪些工具名」写到 <workspace>/.trae/tool-surface.jsonl。
+   *
+   * 只记数量没有用——上一轮的现象是「工具=10」但看不出少了哪几个，
+   * 而能力缺失的故障恰恰表现为「某个工具没被挂上」。这里带上完整名字清单与判定依据（场景/路由层级/能力组）。
+   * 写失败不影响对话；文件超过 2MB 停止追加，避免长期运行把项目目录写大。
+   */
+  private traceToolSurface(workspace: string, record: Record<string, unknown>): void {
+    try {
+      const dir = path.join(workspace, '.trae');
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, 'tool-surface.jsonl');
+      if (fs.existsSync(file) && fs.statSync(file).size > 2 * 1024 * 1024) return;
+      fs.appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), ...record })}\n`, 'utf8');
+    } catch {
+      // 留痕失败不影响这一轮对话
+    }
+  }
+
   send(req: AssistantSendRequest): { ok: boolean; runId?: string; messageId?: string; error?: string } {
     const text = req.text.trim();
     if (!text) return { ok: false, error: '消息不能为空' };
@@ -916,29 +935,37 @@ export class AssistantRuntime {
         const cacheKey = packCacheKey(pack);
         const prefetch = this.injectCache.prefetch(req.sessionId, cacheKey, req.text, () => prefetchKnowledge(pack, req.text));
         const route = this.injectCache.route(req.sessionId, cacheKey, req.text, () => routeRole(pack, req.text, Boolean(prefetch)));
-        const scene = decideScene(req.text);
-        // 视觉意图单独判一次：场景判定只看创作/控制语汇，而「看一下这段画面」既不含创作词
-        // 也不含控制词，会被判成纯问答并把视觉工具整批摘掉，模型只能回「我没有看图能力」。
-        const visualLook = wantsVisualLook(req.text);
-        // 能力意图同理（2027-01-02 真实反馈）：场景判定认不出「记住这个锚点」「读一下时间线」，
-        // 判成纯问答后模型手里没有对应工具，只能回「这些功能没实现」——工具其实一直在装。
-        const capability = capabilityIntent(req.text);
-        const effectivePack = route.level === 5 ? null : pack;
         const selectedPlugins = req.attachments.map((item) => item.pluginId).filter((id): id is string => Boolean(id));
-        const extra = [
-          ...this.deps.mcpTools(),
-          ...integrationAgentTools(selectedPlugins, this.deps.pluginStatuses(), this.deps.runIntegration),
-        ];
-        const tools = this.withCapabilityGuard(toolsFor(effectivePack, {
-          // 场景化裁剪：纯问答不带工作台动作与本机控制，创作不带本机控制，
-          // 只有明确在说「操作电脑」时才挂原生能力（截屏/鼠标/键盘/窗口）
-          app: scene.scene !== 'chat',
-          native: scene.scene === 'control' ? this.deps.nativeTools() : [],
-          extra: scene.scene === 'chat' ? chatExtras(extra, visualLook, capability) : extra,
+        // 工具面装配收敛到 buildToolSurface：与门禁共用同一份实现，避免两边漂移
+        const surface = buildToolSurface(req.text, route.level, {
+          pack,
+          nativeTools: this.deps.nativeTools(),
+          extra: [
+            ...this.deps.mcpTools(),
+            ...integrationAgentTools(selectedPlugins, this.deps.pluginStatuses(), this.deps.runIntegration),
+          ],
           skills: this.deps.skills(),
-        }));
+        });
+        const { scene, visualLook, capability, packWeak } = surface;
+        // 不再按 L5 把专家包整包摘掉：摘掉后模型连「列出岗位/查知识库」都做不到，
+        // 实测表现为「22/30 条能力一条都调不了」；这里只标注弱相关。
+        const effectivePack = pack;
+        const tools = this.withCapabilityGuard(surface.tools);
         const cacheStats = this.injectCache.stats();
-        console.log(`[assistant] 场景=${scene.scene}（${scene.reason}）路由=L${route.level}（${route.reason}）工具=${tools.length} 能力=${capability.overview ? '总览' : (capability.groups.join('+') || '无')} 注入缓存=${cacheStats.hits}命中/${cacheStats.misses}未命中`);
+        console.log(`[assistant] 场景=${scene.scene}（${scene.reason}）路由=L${route.level}（${route.reason}）包=${packWeak ? '弱相关' : '相关'} 工具=${tools.length} 能力=${capability.overview ? '总览' : (capability.groups.join('+') || '无')} 注入缓存=${cacheStats.hits}命中/${cacheStats.misses}未命中`);
+        // 工具面留痕：能力"看不见"的问题只能靠这个复现，光有数量看不出少了哪个
+        this.traceToolSurface(workspace, {
+          runId: base.runId,
+          text: req.text,
+          scene: scene.scene,
+          level: route.level,
+          groups: capability.groups,
+          overview: capability.overview,
+          visualLook,
+          packWeak,
+          count: tools.length,
+          names: tools.map((tool) => tool.schema?.function?.name ?? '').filter(Boolean),
+        });
         const io = {
           isTTY: false,
           print: (text: string) => {
@@ -1366,6 +1393,9 @@ function isVisionTool(tool: { schema: { function: { name: string } } }): boolean
  */
 function chatExtras(extra: AgentTool[], visualLook: boolean, capability: CapabilityPick): AgentTool[] {
   const picked: AgentTool[] = [];
+  // 总览问法（「你能做什么」）的答案本身就是工具清单：必须挂全量工作台动作，
+  // 少挂一个模型就漏答一项，实测会被回答成「这些功能没有实现」。
+  if (capability.overview) picked.push(...APP_TOOLS);
   if (visualLook) picked.push(...VISION_TOOLS, ...extra.filter(isVisionTool));
   for (const tool of APP_TOOLS) {
     const name = tool.schema?.function?.name ?? '';
@@ -1381,4 +1411,45 @@ function chatExtras(extra: AgentTool[], visualLook: boolean, capability: Capabil
     seen.add(name);
     return true;
   });
+}
+
+/* ── 工具面装配（唯一实现） ──
+   为什么抽成导出函数：2027-01-02 的真实问询里，同一个会话的工具数在 10–43 之间波动，
+   全崽因此自述「22/30 条能力一条都调不了」，而代码里这些能力全都在。
+   装配逻辑必须能被门禁（scripts/verify-tool-surface.mjs）按同一份实现断言，
+   否则门禁和运行时各写一套，又会漂移成「门禁绿了、用户还是看不见」。 */
+
+export interface ToolSurfaceDeps {
+  pack: Pack | null;
+  /** 原生本机能力（截屏/鼠标/键盘/窗口），只有控制场景才挂 */
+  nativeTools: AgentTool[];
+  /** MCP 工具 + 集成插件工具 */
+  extra: AgentTool[];
+  skills?: SkillLibrary;
+}
+
+export interface ToolSurface {
+  tools: AgentTool[];
+  scene: ReturnType<typeof decideScene>;
+  visualLook: boolean;
+  capability: CapabilityPick;
+  /** 路由判成与影视创作无关（L5）时只标注弱相关，不再把专家包整包摘掉 */
+  packWeak: boolean;
+}
+
+export function buildToolSurface(text: string, level: number, deps: ToolSurfaceDeps): ToolSurface {
+  const scene = decideScene(text);
+  const visualLook = wantsVisualLook(text);
+  const capability = capabilityIntent(text);
+  const packWeak = level >= 5;
+  const tools = toolsFor(deps.pack, {
+    // 场景化裁剪：纯问答不带工作台动作与本机控制，创作不带本机控制，
+    // 只有明确在说「操作电脑」时才挂原生能力（截屏/鼠标/键盘/窗口）。
+    // 注意：纯问答仍会通过 chatExtras 按能力组补挂工作台动作，不是"什么都不挂"。
+    app: scene.scene !== 'chat',
+    native: scene.scene === 'control' ? deps.nativeTools : [],
+    extra: scene.scene === 'chat' ? chatExtras(deps.extra, visualLook, capability) : deps.extra,
+    skills: deps.skills,
+  });
+  return { tools, scene, visualLook, capability, packWeak };
 }
